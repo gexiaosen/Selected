@@ -252,7 +252,7 @@ struct SettingsView: View {
             // ⚠ 走 `Tok.tint` 而不是裸透明度：三元表达式里的裸透明度（如
             //   `color.opacity(name == nil ? 0.06 : 0.10)`）正好绕过 `theme_tint` 护栏的
             //   正则（它只匹配"括号里直接是数字"），这一处靠自觉。
-            //   `Tok.tint` 只有三档：`.block` 0.08 / `.chip` 0.12 / `.strong` 0.18。
+            //   `Tok.tint` 只有三档：`.block` 0.08 / `.chip` 0.10 / `.strong` 0.18。
             Capsule().fill(Tok.tint(color, name == nil ? .block : .chip))
         )
         .overlay(
@@ -380,9 +380,10 @@ struct SettingsView: View {
                 .padding(.top, 18)
             Text("本应用为信号分析与决策辅助工具，不构成投资建议，不含下单交易功能。"
                  + "所有买卖决策由用户在券商端人工执行，盈亏自负。")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
+                .font(AppFont.detail)
+                .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+                .lineSpacing(2)
                 .frame(maxWidth: 430)
                 .padding(.top, 6)
             Spacer(minLength: 20)

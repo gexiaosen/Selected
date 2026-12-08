@@ -65,15 +65,22 @@ struct ThemeNeutral {
 
 enum ThemeColors {
 
+    /// 语义色四档（浅 / 深 / HC 浅 / HC 深）。
+    ///
+    /// 浅色档只对 `down` / `info` / `tailEnhance` 压暗了一档（色相不变；
+    /// `down` 的彩度同时钉在比例条图形档的要求内），保证语义色文字压在同色 8–10% tint 上仍有 ≥4.5:1；
+    /// tint 档位见 `Tok.Tint`。
+    /// 涨/警示/强调三支在现有 tint 下已达标，保持原色不动（比例条的图形档依赖其彩度）。
+    /// 大面积填充色（`fillLight` / `hcFillLight`）保持原值，不跟着压暗。
     static func base(_ k: SemKey) -> Quad {
         switch k {
         case .up:
             return Quad(0xC12C1F, 0xFB6D5D, 0x8E1D14, 0xFF8878,
                         fillLight: 0xC12C1F, fillDark: 0xEE6152,
                         hcFillLight: 0x8E1D14, hcFillDark: 0xC8382A)
-        case .down:        return Quad(0x0E7C2F, 0x3FC46B, 0x0A5C24, 0x6AE39A)
+        case .down:        return Quad(0x147828, 0x3FC46B, 0x0A5C24, 0x6AE39A)
         case .warn:        return Quad(0x9C5807, 0xEFB03C, 0x7A4205, 0xFFC46B)
-        case .info:        return Quad(0x1D6FBF, 0x5AA9EE, 0x155A9C, 0x7FC0FF)
+        case .info:        return Quad(0x1963AC, 0x5AA9EE, 0x155A9C, 0x7FC0FF)
         case .accent:      return Quad(0x7A3AED, 0xA98BF7, 0x5B24B8, 0xC6AEFB)
         case .brand:
             return Quad(0x2E59A7, 0x6199F9, 0x20447F, 0x6BA3F0,
@@ -83,7 +90,7 @@ enum ThemeColors {
             return Quad(0x2E59A7, 0x6199F9, 0x20447F, 0x6BA3F0,
                         fillLight: 0x2E59A7, fillDark: 0x4A80DE,
                         hcFillLight: 0x20447F, hcFillDark: 0x3568C0)
-        case .tailEnhance: return Quad(0x0D768A, 0x35B6C9, 0x085560, 0x5FD6E6)
+        case .tailEnhance: return Quad(0x0B6C7E, 0x35B6C9, 0x085560, 0x5FD6E6)
         }
     }
 

@@ -116,7 +116,7 @@ struct WatchSearchField: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .background(RoundedRectangle(cornerRadius: 7).fill(Tok.chip))
-        .help("搜索添加自选：支持 A 股与场内基金（按名称模糊匹配）；点结果加到当前分组，"
+        .help("搜索添加自选：支持 A 股、场内基金与港股（按代码/名称模糊匹配）；点结果加到当前分组，"
               + "「+」上停留可选择分组")
         // 结果浮层：锚在输入框右下角、向下展开（同窗口，不用 popover —— 见类型注释）
         .overlay(alignment: .bottomTrailing) {

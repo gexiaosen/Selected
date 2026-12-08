@@ -13,7 +13,8 @@ import SwiftUI
 //
 // **判据**：四档（浅 / 深 / 高对比度浅 / 高对比度深）全部 ≥ **4.5:1**。
 //   这些色都用来显示**文字**，不是仅图形 ⇒ 不能用 3.0。
-// **背景**：单套色值的卡片底（`ThemeColors.neutral(dark:).card`）之上叠 `Tok.rowAlphas`。
+// **背景**：单套色值的卡片底（`ThemeColors.neutral(dark:).card`）之上叠 `Tok.rowAlphas`；
+//   再加测一层 `Tok.tint` 的 block / chip 复合底（彩色文字压同色底的真实场景）。
 //   深色底是**实机取像素**的卡片底，不是"把行底色叠在近黑上"；后者会虚高约 1.4 倍。
 //
 // **色相不能改**：改色相会把一种语义变成另一种（警示橙偏红就成了「危险」）。
@@ -62,6 +63,9 @@ let legacyExempt: Set<String> = []  // 2026-10-22 清空：深色档已用 text/
 struct SemContrastCheck {
     static func main() {
         let keys = SemKey.allCases
+        // 会以「同色文字压同色 tint」出现的语义槽位；brand/selection 只做选中底，不测文字
+        let tintTextKeys: Set<SemKey> = [.up, .down, .warn, .info, .accent, .tailEnhance]
+        let tintLevels: [(String, Tok.Tint)] = [("block", .block), ("chip", .chip)]
         var checked = 0
         var bad: [String] = []
         var exemptHits = 0
@@ -92,6 +96,22 @@ struct SemContrastCheck {
                     } else if legacyExempt.contains(id) {
                         bad.append("⚠ 豁免项已达标，请把它从 legacyExempt 删掉（豁免清单只准变短）：\(id)")
                     }
+
+                    // 第二层：彩色文字压在同色 tint 上（徽章 / 标签的真实场景）
+                    guard tintTextKeys.contains(k) else { continue }
+                    let hc = slot.hasPrefix("hc")
+                    for (levelName, level) in tintLevels {
+                        let ta = Tok.tintAlpha(level, highContrast: hc)
+                        let tintBg = ColorMath.overlay(fg, alpha: ta, over: bg)
+                        checked += 1
+                        let tr = ColorMath.contrast(fg, tintBg)
+                        if tr < targetRatio {
+                            bad.append(String(format: "%@/%@/tint-%@ #%@ → %.2f:1（<%.1f，底 #%@）",
+                                              k.rawValue, slotLabels[slot] ?? slot, levelName,
+                                              ColorMath.hexString(fg), tr, targetRatio,
+                                              ColorMath.hexString(tintBg)))
+                        }
+                    }
                 }
             }
         }
@@ -106,8 +126,8 @@ struct SemContrastCheck {
             exit(1)
         }
 
-        print("单套配色 × \(keys.count) 个语义槽位 × 四档 = \(checked) 项，"
-              + "全部 ≥ \(targetRatio):1（背景=卡片底叠 Tok.row，深色底为实机取像素值）"
+        print("基础 \(keys.count) × 四档 + tint 文字 \(tintTextKeys.count) × \(tintLevels.count) 档 × 四档 = \(checked) 项，"
+              + "全部 ≥ \(targetRatio):1（背景=卡片底叠 Tok.row；tint 文字另叠 block/chip 复合底）"
               + (legacyExempt.isEmpty ? "" : "；豁免 \(legacyExempt.count) 项（只准变短）"))
         exit(0)
     }

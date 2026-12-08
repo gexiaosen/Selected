@@ -352,16 +352,19 @@ enum Tok {
         fileprivate var alpha: Double {
             switch self {
             case .block:  return 0.08
-            case .chip:   return 0.12
+            case .chip:   return 0.10
             case .strong: return 0.18
             }
         }
 
         /// 「提高对比度」外观下的语义底叠加强度
+        ///
+        /// 注意：`.chip` 在 HC 下**不能**继续加深 —— 彩色文字压在加深的同色底上，
+        /// 对比度反而会掉（`sem_contrast` 的 tint 判据会报红）。14% 是实测上限。
         fileprivate var hcAlpha: Double {
             switch self {
             case .block:  return 0.14
-            case .chip:   return 0.20
+            case .chip:   return 0.14
             case .strong: return 0.28
             }
         }
@@ -369,7 +372,7 @@ enum Tok {
 
     /// 把语义色按档位混到底色上（**语义色底的唯一出口**，支持「提高对比度」强化）。
     ///
-    /// 视图里写 `Tok.tint(Sem.warn)` 而不是 `Sem.warn.opacity(0.12)`。
+    /// 视图里写 `Tok.tint(Sem.warn)` 而不是 `Sem.warn.opacity(0.10)`。
     static func tint(_ color: Color, _ level: Tint = .chip) -> Color {
         Color.adaptive(
             light: color.opacity(level.alpha),
@@ -377,6 +380,11 @@ enum Tok {
             highContrastLight: color.opacity(level.hcAlpha),
             highContrastDark: color.opacity(level.hcAlpha)
         )
+    }
+
+    /// 供静态护栏读取的 tint 透明度 —— 与 `tint()` 同源，避免判据漂移。
+    static func tintAlpha(_ level: Tint, highContrast: Bool) -> Double {
+        highContrast ? level.hcAlpha : level.alpha
     }
 
     // MARK: 图表专用（K线 / 分时）—— 色值同样取自 `Palette.swift`

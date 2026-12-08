@@ -15,7 +15,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.0</string>
+	<string>1.0.1</string>
 	<!-- ⚠⚠ 版本号 / 构建号**由 `build_app.sh` 在打包时自动写入**（2026-10-08 起）——
 	     不要再手改这两处：手改必然漂（日期与打包时刻无关；版本号没人记得每次 +1），
 	     而系统「关于」面板会把两键并排显示出来。
@@ -31,7 +31,7 @@
 	       按行替换两个值，并读回校验 + 断言注释仍在（见 build_app.sh）。改这两键请走脚本。
 	     ⚠ 2026-11-24 那次误用 `PlistBuddy -c Set` 把注释全吞了，本段是按旧内容重建的。 -->
 	<key>CFBundleVersion</key>
-	<string>20261124</string>
+	<string>20261208</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
 	<key>NSUserNotificationsUsageDescription</key>

@@ -81,4 +81,15 @@ enum ColorMath {
         }
         return out
     }
+
+    /// 把任意语义色按 alpha 叠加到实底上（`Tok.tint` 的合成语义）
+    static func overlay(_ color: UInt32, alpha: Double, over base: UInt32) -> UInt32 {
+        var out: UInt32 = 0
+        for shift in [16, 8, 0] {
+            let f = Double((color >> UInt32(shift)) & 0xff)
+            let b = Double((base >> UInt32(shift)) & 0xff)
+            out = out << 8 | UInt32((f * alpha + b * (1 - alpha)).rounded())
+        }
+        return out
+    }
 }

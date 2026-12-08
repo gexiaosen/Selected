@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="SelectedApp/Resources/AppIcon.png" width="112" alt="Selected 应用图标">
+</p>
+
 # Selected
 
 A股尾盘量化选股 Mac 应用。
@@ -5,6 +9,10 @@ A股尾盘量化选股 Mac 应用。
 围绕「尾盘买入、次日午前卖出」的短线策略，把选股、验证、复盘和参数迭代串成一条可复现的闭环。原生 Swift + SwiftUI 实现，数据存本地 SQLite，运行时不依赖 Python。
 
 > 仅用于信号分析与决策辅助，不构成投资建议，不含下单交易功能。
+
+<p align="center">
+  <img src="docs/assets/results-light.png" width="100%" alt="选股结果：三轮对比后的一档、二档候选">
+</p>
 
 ## 功能
 
@@ -15,6 +23,12 @@ A股尾盘量化选股 Mac 应用。
 - **收盘数据**：板块热度、涨停统计、资金流向、龙虎榜、指标快照。
 - **参数中心**：参数版本、单域编辑、版本对比、历史重放调优。
 - **菜单栏常驻**：自动调度、任务状态、通知提醒。
+
+## 复盘验证
+
+<p align="center">
+  <img src="docs/assets/review-light.png" width="100%" alt="复盘验证：四层胜率、预测与实际对比">
+</p>
 
 ## 下载与安装
 
@@ -41,7 +55,7 @@ bash SelectedApp/build_app.sh --no-commit
 
 # 只生成 DMG
 bash SelectedApp/Scripts/make-dmg.sh SelectedApp/dist/Selected.app \
-  SelectedApp/dist/Selected-v1.0.0-arm64.dmg
+  SelectedApp/dist/Selected-v1.0.1-arm64.dmg
 ```
 
 发布由 `v*.*.*` tag 触发 GitHub Actions：校验版本、跑回归、出 DMG、签名并生成更新源。

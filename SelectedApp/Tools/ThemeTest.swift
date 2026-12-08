@@ -76,19 +76,21 @@ struct ThemeTest {
     // MARK: - 主题清单（新增 token 必须同步登记，否则第 1/3 条覆盖不到）
 
     /// 语义基础色（浅色原色 / 名称）
+    /// 注：2026-12 只把 down / info / tailEnhance 压暗一档，让语义色文字压在同色 tint 上仍 ≥4.5:1；
+    /// 色相不变，down 的彩度与比例条图形档对齐；其余三支在现有 tint 下已达标，继续钉原色。`SemContrastCheck` 的 tint 判据守住这条线。
     private static let semantics: [(String, Color, RGBA)] = [
         ("Sem.up", Sem.up, hex(0xC1, 0x2C, 0x1F)),
-        ("Sem.down", Sem.down, hex(0x0E, 0x7C, 0x2F)),
+        ("Sem.down", Sem.down, hex(0x14, 0x78, 0x28)),
         // `Sem.warn` 的基线是 0x9C5807（旧值 0xD97A0A 在浅色档实测只有 **2.96:1**，
         //   连大字/图形标准都不到 —— 判据固化在 `Tools/SemContrastCheck.swift`
         //   （护栏 `sem_contrast`），四档（浅/深 × 基础/HC）全部 ≥ 4.5:1，改坏了会报红）。
         //   调这个色只许改**明度**、色相 H≈32° 不许变 ⇒ 仍是同一个"警示橙"语义。
         ("Sem.warn", Sem.warn, hex(0x9C, 0x58, 0x07)),
-        ("Sem.info", Sem.info, hex(0x1D, 0x6F, 0xBF)),
+        ("Sem.info", Sem.info, hex(0x19, 0x63, 0xAC)),
         ("Sem.accent", Sem.accent, hex(0x7A, 0x3A, 0xED)),
         ("Sem.brand", Sem.brand, hex(0x2E, 0x59, 0xA7)),
         ("Sem.selection", Sem.selection, hex(0x2E, 0x59, 0xA7)),
-        ("Sem.tailEnhance", Sem.tailEnhance, hex(0x0D, 0x76, 0x8A)),
+        ("Sem.tailEnhance", Sem.tailEnhance, hex(0x0B, 0x6C, 0x7E)),
     ]
 
     /// 表面 / 线条 / 图表 token
