@@ -56,6 +56,12 @@ public enum ChinaTime {
         hhmmFmt.string(from: date)
     }
 
+    /// HH:mm:ss（北京时间）—— 事件流、CSV 导出的时刻列
+    public static func hhmmss(_ date: Date = Date()) -> String {
+        let c = calendar.dateComponents([.hour, .minute, .second], from: date)
+        return String(format: "%02d:%02d:%02d", c.hour ?? 0, c.minute ?? 0, c.second ?? 0)
+    }
+
     public static func parseDay(_ day: String) -> Date? {
         dayFmt.date(from: day)
     }

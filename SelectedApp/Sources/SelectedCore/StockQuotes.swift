@@ -35,6 +35,13 @@ public struct StockQuote: Equatable, Sendable {
     /// 用途：接口池的"新鲜度"打分 —— 同一时刻两个源一个回 15:00 一个回 14:57，
     /// 光看请求延迟分不出来。拿不到时间戳的源留 `nil`（不参与新鲜度比较）。
     public let quoteTime: Date?
+    /// 外盘 / 内盘（**手**，腾讯 f[7] / f[8]，当日累计）。
+    ///
+    /// 用途：ETF 异动监控的主动方向判据（窗口内外盘增量 vs 内盘增量）。
+    /// ⚠ 港股字段布局不同，一律 `nil`；源缺值时 `nil`（**不能填 0** —— 0 会被当成"无主动买盘"，
+    ///   把"缺数据"错判成"卖方占优"）。
+    public let outerLots: Double?
+    public let innerLots: Double?
 
     /// 带市场前缀的完整代码（sh600519 / sz000001）
     public var fullCode: String { "\(market)\(code)" }
@@ -49,7 +56,8 @@ public struct StockQuote: Equatable, Sendable {
                 turnoverRate: Double?, peRatio: Double?, marketCap: Double?,
                 circulationMarketCap: Double?, amplitude: Double?, volumeRatio: Double?,
                 pbRatio: Double?, limitUp: Double?, limitDown: Double?,
-                quoteTime: Date? = nil) {
+                quoteTime: Date? = nil,
+                outerLots: Double? = nil, innerLots: Double? = nil) {
         self.market = market
         self.code = code
         self.name = name
@@ -72,6 +80,8 @@ public struct StockQuote: Equatable, Sendable {
         self.limitUp = limitUp
         self.limitDown = limitDown
         self.quoteTime = quoteTime
+        self.outerLots = outerLots
+        self.innerLots = innerLots
     }
 }
 
@@ -235,6 +245,8 @@ public enum StockQuotes {
         //   f38 换手率位置上恒为 0、f46 是英文名（不是 PB）、f49 是 52 周低（不是量比）
         //   —— 这三项港股一律留空（宁缺勿错）；振幅 f43 / 市值 f44-45 / PE f39 同位可用
         let isHK = market == "hk"
+        /// 外盘 / 内盘只解析一次（两个字段成对出现，缺一边就都不给）
+        let sides = outerInnerLots(f, isHK: isHK)
 
         return StockQuote(
             market: market,
@@ -274,8 +286,22 @@ public enum StockQuotes {
             // ⚠ 港股同样留空：实测 hk 的 f47/f48 是 52 周高附近的值，不是涨跌停。
             limitUp: isHK ? nil : (f.count > 47 ? Double(f[47]) : nil),
             limitDown: isHK ? nil : (f.count > 48 ? Double(f[48]) : nil),
-            quoteTime: parseQuoteTime(f.count > 30 ? f[30] : "")
+            quoteTime: parseQuoteTime(f.count > 30 ? f[30] : ""),
+            // 外盘 / 内盘（f[7] / f[8]，A 股口径；港股布局不同一律留空）。
+            // ⚠ 两者之和 ≤ 0 视为源缺字段 —— 只给一边也没法算方向差额。
+            outerLots: sides?.outer,
+            innerLots: sides?.inner
         )
+    }
+
+    /// 外盘 / 内盘（f[7] / f[8]，单位手）。港股布局不同、任一字段缺失或合计为 0 → nil。
+    ///
+    /// ⚠ **成对返回**：只给一边会算出 ±100% 的假方向差额，比"没有方向"更误导。
+    public static func outerInnerLots(_ f: [String], isHK: Bool) -> (outer: Double, inner: Double)? {
+        guard !isHK, f.count > 8,
+              let outer = Double(f[7]), let inner = Double(f[8]),
+              outer.isFinite, inner.isFinite, outer >= 0, inner >= 0, outer + inner > 0 else { return nil }
+        return (outer, inner)
     }
 
     /// 腾讯 `quote_time` 有两种形状（实测）：

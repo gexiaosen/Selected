@@ -48,6 +48,11 @@ struct SelectedApp: App {
                     .keyboardShortcut("1", modifiers: .command)
                 Button(Page.watch.title) { Page.select(.watch) }
                     .keyboardShortcut("2", modifiers: .command)
+                // ETF 异动：侧栏位置在「自选」之后，但快捷键用 **⌘0** ——
+                //   插在 ⌘3 会让后面七页整体顺移，改的是全 App 的肌肉记忆；
+                //   ⌘0 原先留空（「九页 + ⌘1…⌘9」的扩展位），正好给它。
+                Button(Page.etf.title) { Page.select(.etf) }
+                    .keyboardShortcut("0", modifiers: .command)
                 Button(Page.indicators.title) { Page.select(.indicators) }
                     .keyboardShortcut("3", modifiers: .command)
                 Button(Page.results.title) { Page.select(.results) }
@@ -206,7 +211,9 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
     /// ⚠ 2026-10-29 去掉 `.compare`（三轮对比并入「选股结果」尾段，见 `CompareSection`）：
     ///   老用户持久域里可能还存着 `"compare"` ⇒ 回落逻辑见 `AppShellView` 的 `category` 同款口径
     ///   （`Page(rawValue:) ?? .dashboard`），窗口不会空白。
-    case dashboard, watch, indicators, results, predict, review, history, board, params
+    /// 2026-12-14 新增 `etf`（ETF 异动）放在「自选」之后。
+    ///   ⚠ 侧栏顺序 = 声明顺序；快捷键映射**不按顺序**（见 `SelectedApp.body` 的 ⌘0 注释）。
+    case dashboard, watch, etf, indicators, results, predict, review, history, board, params
 
     var id: String { rawValue }
 
@@ -232,6 +239,7 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         case .board: return "板块热度"
         case .params: return "参数中心"
         case .watch: return "自选"
+        case .etf: return "ETF 异动"
         }
     }
 
@@ -246,6 +254,7 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         case .board: return "square.3.layers.3d"
         case .params: return "slider.horizontal.3"
         case .watch: return "star.circle"
+        case .etf: return "waveform.path.ecg"
         }
     }
 }
@@ -408,6 +417,7 @@ struct AppShellView: View {
         case .indicators: IndicatorScreenerView()
         case .params: ParamsCenterView()
         case .watch: WatchlistView()
+        case .etf: EtfView()
         }
     }
 }

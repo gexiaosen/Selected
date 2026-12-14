@@ -161,6 +161,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             BoardMonitor.shared.start()
             // 看板盘中数据（四指数 / 昨涨停情绪 / 领涨板块 TopN）—— 60 秒级，独立于全量板块任务
             DashboardLiveMonitor.shared.start()
+            // ETF 异动的盘中采样（5 秒，与自选同节奏；非交易时段零请求）。
+            // ⚠ 同样必须在这里启动：靠 ETF 页 `.task` 驱动的话，切页就静默停采。
+            EtfMonitor.shared.start()
             // 自动更新：Sparkle 约定必须在启动完成之后 start（菜单/绑定尚未就绪）。
             // ⚠ 放在 `startBackgroundWork` 里 = 快照进程不查更新（快照不该有网络副作用）。
             UpdateCenter.shared.start()

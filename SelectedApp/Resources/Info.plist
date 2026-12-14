@@ -31,7 +31,7 @@
 	       按行替换两个值，并读回校验 + 断言注释仍在（见 build_app.sh）。改这两键请走脚本。
 	     ⚠ 2026-11-24 那次误用 `PlistBuddy -c Set` 把注释全吞了，本段是按旧内容重建的。 -->
 	<key>CFBundleVersion</key>
-	<string>20261208</string>
+	<string>20261214</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
 	<key>NSUserNotificationsUsageDescription</key>
