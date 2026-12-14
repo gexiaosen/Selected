@@ -65,7 +65,10 @@ struct EtfView: View {
         }
         .onAppear {
             monitor.reloadConfig()
-            if selected == nil { selected = monitor.pool.first?.code }
+            // 默认选中第一只重点 ETF：判定依据卡一开始就有内容，不用等用户点
+            if selected == nil || !monitor.pool.contains(where: { $0.code == selected }) {
+                selected = (monitor.pool.first { $0.group == .core } ?? monitor.pool.first)?.code
+            }
         }
     }
 
@@ -123,15 +126,15 @@ struct EtfView: View {
             )
             KpiCard(
                 title: "有效覆盖",
-                value: ev.map { String(format: "%.0f%%", $0.coverage * 100) } ?? "—",
-                detail: ev.map { "\($0.validCount)/\($0.coreTotal) 只重点" },
-                tint: (ev?.coverage ?? 0) >= monitor.settings.minCoverage ? Sem.info : Sem.warn
+                value: isLive ? (ev.map { String(format: "%.0f%%", $0.coverage * 100) } ?? "—") : "—",
+                detail: isLive ? ev.map { "\($0.validCount)/\($0.coreTotal) 只重点" } : "收盘后不判窗口",
+                tint: isLive && (ev?.coverage ?? 0) >= monitor.settings.minCoverage ? Sem.info : .secondary
             )
             KpiCard(
                 title: "窗口放量",
-                value: ev?.windowRatio.map { String(format: "%.2f×", $0) } ?? "—",
-                detail: ev?.windowAmountYi.map { String(format: "成交 %.1f 亿", $0) },
-                tint: (ev?.windowRatio ?? 0) >= monitor.settings.volumeRatio ? Sem.warn : .secondary
+                value: isLive ? (ev?.windowRatio.map { String(format: "%.2f×", $0) } ?? "—") : "—",
+                detail: isLive ? ev?.windowAmountYi.map { String(format: "成交 %.1f 亿", $0) } : "收盘后不判窗口",
+                tint: isLive && (ev?.windowRatio ?? 0) >= monitor.settings.volumeRatio ? Sem.warn : .secondary
             )
             KpiCard(
                 title: "今日事件",
@@ -140,33 +143,55 @@ struct EtfView: View {
                 tint: Sem.info
             )
         }
+        .frame(maxWidth: .infinity)
     }
 
     // MARK: - 表
 
-    private var tableCard: some View {
-        Card("监控清单", subtitle: "窗口 = 最近 \(monitor.settings.windowMinutes) 分钟滚动；倍数相对历史同时段均额") {
-            VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    header("名称", width: 150, align: .leading)
-                    header("代码", width: 50, align: .leading)
-                    header("现价", width: 56, align: .trailing)
-                    header("涨跌", width: 56, align: .trailing)
-                    header("放量", width: 48, align: .trailing)
-                    header("窗口成交", width: 62, align: .trailing)
-                    header("窗口涨跌", width: 62, align: .trailing)
-                    header("累计放量", width: 56, align: .trailing)
-                    header("信号", width: 86, align: .leading)
-                }
-                .padding(.horizontal, 8)
-                .frame(height: TableMetrics.headerHeight)
-                TableRule()
+    /// 表格列宽的唯一出口（表头与数据行必须同源，否则列会错位）
+    private enum Col {
+        static let code: CGFloat = 62
+        static let price: CGFloat = 70
+        static let pct: CGFloat = 74
+        static let ratio: CGFloat = 74
+        static let amount: CGFloat = 88
+        static let ret: CGFloat = 84
+        static let cumulative: CGFloat = 80
+        static let signal: CGFloat = 86
+        static let inset: CGFloat = 12
+        static let gap: CGFloat = 6
+    }
 
-                ForEach(monitor.evaluation?.rows ?? [], id: \.fund.code) { row in
-                    rowView(row)
-                    TableRule()
+    private var rows: [EtfRow] { monitor.evaluation?.rows ?? [] }
+    private var coreRows: [EtfRow] { rows.filter { $0.fund.group == .core } }
+    private var watchRows: [EtfRow] { rows.filter { $0.fund.group == .watch } }
+
+    /// 连续交易时段：盘前、午休、收盘都不判窗口（只展示当日累计口径）
+    private var isLive: Bool {
+        guard monitor.settings.enabled else { return false }
+        let session = EtfClock.session(now: Date(), holidays: monitor.settings.holidays)
+        return session == .am || session == .pm
+    }
+
+    private var tableCard: some View {
+        Card("监控清单", subtitle: subtitleText) {
+            VStack(alignment: .leading, spacing: 0) {
+                if !isLive {
+                    HStack(spacing: 6) {
+                        Image(systemName: "moon.zzz")
+                        Text(monitor.settings.enabled
+                             ? "已收盘：窗口放量只在连续交易时段判定，现在看「累计放量」与当日成交额"
+                             : "监测已暂停：参数里可重新开启")
+                        Spacer()
+                    }
+                    .font(AppFont.detailSmall)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, Col.inset)
+                    .padding(.bottom, 6)
                 }
-                if (monitor.evaluation?.rows ?? []).isEmpty {
+                tableHeader
+                TableRule()
+                if rows.isEmpty {
                     Text(monitor.settings.enabled
                          ? "等待采样：连续交易时段每 5 秒一轮，首轮行情与基线就绪后出数"
                          : "监测已暂停（参数里可重新开启）")
@@ -174,76 +199,165 @@ struct EtfView: View {
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.vertical, 28)
+                } else {
+                    if !coreRows.isEmpty {
+                        groupHeader("重点", detail: "参与全池方向与共振", count: coreRows.count)
+                        ForEach(coreRows) { row in
+                            rowView(row)
+                            TableRule()
+                        }
+                    }
+                    if !watchRows.isEmpty {
+                        groupHeader("观察", detail: "只做单只观察", count: watchRows.count)
+                        ForEach(watchRows) { row in
+                            rowView(row)
+                            TableRule()
+                        }
+                    }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // 表格区下沉一层：行与背景分层，避免半透明卡面把上层内容的颜色透上来
+            .background(Tok.sunken, in: RoundedRectangle(cornerRadius: 8))
         }
     }
 
-    private func header(_ title: String, width: CGFloat, align: Alignment) -> some View {
+    private var subtitleText: String {
+        let core = monitor.pool.filter { $0.group == .core }.count
+        let watch = monitor.pool.count - core
+        return "\(monitor.pool.count) 只 · 重点 \(core) / 观察 \(watch)；窗口 \(monitor.settings.windowMinutes) 分钟，倍数相对历史同时段均额"
+    }
+
+    private var tableHeader: some View {
+        HStack(spacing: 0) {
+            cellHeader("名称", align: .leading).frame(maxWidth: .infinity)
+            cellHeader("代码", width: Col.code, align: .leading)
+            cellHeader("现价", width: Col.price, align: .trailing)
+            cellHeader("涨跌", width: Col.pct, align: .trailing)
+            cellHeader("窗口放量", width: Col.ratio, align: .trailing)
+            cellHeader("窗口成交", width: Col.amount, align: .trailing)
+            cellHeader("窗口涨跌", width: Col.ret, align: .trailing)
+            cellHeader("累计放量", width: Col.cumulative, align: .trailing)
+            cellHeader("信号", width: Col.signal, align: .trailing)
+        }
+        .padding(.horizontal, Col.inset)
+        .frame(height: TableMetrics.headerHeight)
+    }
+
+    private func cellHeader(_ title: String, width: CGFloat? = nil, align: Alignment) -> some View {
         Text(title)
             .font(TableMetrics.headerFont)
             .foregroundStyle(TableMetrics.headerColor)
             .lineLimit(1)
+            .padding(.horizontal, Col.gap)
             .frame(width: width, alignment: align)
+    }
+
+    private func groupHeader(_ title: String, detail: String, count: Int) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(AppFont.micro.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text("\(count)")
+                .font(AppFont.monoSmall)
+                .foregroundStyle(.tertiary)
+            Text(detail)
+                .font(AppFont.micro)
+                .foregroundStyle(.tertiary)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Col.inset)
+        .frame(height: 22)
     }
 
     private func rowView(_ row: EtfRow) -> some View {
         let q = row.quote
         let isSelected = selected == row.fund.code
-        return HStack(spacing: 8) {
-            HStack(spacing: 5) {
+        return HStack(spacing: 0) {
+            HStack(spacing: 6) {
                 Text(row.fund.group == .core ? "重" : "观")
                     .font(AppFont.micro)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 14)
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 12)
                     .help(row.fund.group == .core ? "重点：参与全池方向与共振" : "观察：只做单只观察")
+                // 名称 / 代码点开**通用个股详情**（分时、日 K、盘口），与自选、筛选结果同一入口
                 Text(row.fund.name)
                     .font(TableMetrics.rowFont)
                     .lineLimit(1)
+                    .stockDetailTap(code: row.fund.code, name: row.fund.name)
+                if row.early != nil, isLive {
+                    Image(systemName: "bolt.fill")
+                        .font(AppFont.micro)
+                        .foregroundStyle(Sem.warn)
+                        .help("本轮命中早期预警，依据见下方判定依据")
+                }
+                Spacer(minLength: 0)
             }
-            .frame(width: 150, alignment: .leading)
+            .padding(.horizontal, Col.gap)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             Text(row.fund.code)
                 .font(AppFont.mono)
                 .foregroundStyle(.secondary)
-                .frame(width: 50, alignment: .leading)
+                .lineLimit(1)
+                .stockDetailTap(code: row.fund.code, name: row.fund.name)
+                .padding(.horizontal, Col.gap)
+                .frame(width: Col.code, alignment: .leading)
 
-            numeric(q?.price, format: "%.3f", width: 56)
-            numeric(q?.pct, format: "%+.2f%%", width: 56,
+            numeric(q?.price, format: "%.3f", width: Col.price)
+            numeric(q?.pct, format: "%+.2f%%", width: Col.pct,
                     color: (q?.pct ?? 0) >= 0 ? Sem.up : Sem.down)
-            numeric(row.window.ratio, format: "%.2f×", width: 48,
+            numeric(row.window.ratio, format: "%.2f×", width: Col.ratio,
                     color: (row.window.ratio ?? 0) >= monitor.settings.volumeRatio ? Sem.warn : .secondary)
-            numeric(row.window.amountYi, format: "%.2f 亿", width: 62)
-            numeric(row.window.returnPct, format: "%+.2f%%", width: 62,
+            numeric(row.window.amountYi, format: "%.2f 亿", width: Col.amount)
+            numeric(row.window.returnPct, format: "%+.2f%%", width: Col.ret,
                     color: (row.window.returnPct ?? 0) >= 0 ? Sem.up : Sem.down)
-            numeric(row.cumulativeRatio, format: "%.2f×", width: 56)
+            numeric(row.cumulativeRatio, format: "%.2f×", width: Col.cumulative)
 
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(directionColor(row.window.direction))
-                    .frame(width: 5, height: 5)
-                Text(row.early?.label ?? row.window.direction.label)
-                    .font(AppFont.detailSmall)
-                    .foregroundStyle(row.early != nil ? Sem.warn : .secondary)
-                    .lineLimit(1)
-            }
-            .frame(width: 86, alignment: .leading)
+            signalCell(row)
+                .frame(width: Col.signal, alignment: .trailing)
         }
         .frame(minHeight: TableMetrics.rowHeight)
-        .padding(.horizontal, 8)
+        .padding(.horizontal, Col.inset)
         .background(isSelected ? Tok.row : Color.clear)
         .contentShape(Rectangle())
         .onTapGesture { selected = row.fund.code }
         .clickableRow()
-        .help(row.window.reason)
+        .help(row.window.reason.isEmpty ? row.fund.name : row.window.reason)
+    }
+
+    /// 信号列：只在**连续交易时段**给出方向；收盘/预热/数据不足一律「—」，
+    /// 不把「没判」写成「数据不足」重复三十行 —— 那是状态条和判定依据该说的话。
+    @ViewBuilder
+    private func signalCell(_ row: EtfRow) -> some View {
+        if isLive, row.window.direction.isActionable {
+            HStack(spacing: 4) {
+                Spacer(minLength: 0)
+                Circle()
+                    .fill(directionColor(row.window.direction))
+                    .frame(width: 5, height: 5)
+                Text(row.window.direction.shortLabel)
+                    .font(AppFont.detailSmall)
+                    .foregroundStyle(directionColor(row.window.direction))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, Col.gap)
+        } else {
+            Text("—")
+                .font(TableMetrics.rowNumericFont)
+                .foregroundStyle(.tertiary)
+                .padding(.horizontal, Col.gap)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
     }
 
     private func numeric(_ value: Double?, format: String, width: CGFloat,
                          color: Color = .primary) -> some View {
         Text(value.map { String(format: format, $0) } ?? "—")
             .font(TableMetrics.rowNumericFont)
-            .foregroundStyle(value == nil ? .secondary : color)
+            .foregroundStyle(value == nil ? Tok.dim : color)
             .lineLimit(1)
+            .padding(.horizontal, Col.gap)
             .frame(width: width, alignment: .trailing)
     }
 
@@ -252,56 +366,80 @@ struct EtfView: View {
         case .buy: return Sem.up
         case .support: return Sem.warn
         case .sell: return Sem.down
-        case .neutral: return .secondary
-        default: return Tok.dim
+        default: return .secondary
         }
     }
 
     // MARK: - 详情
 
     private var detailCard: some View {
-        let row = (monitor.evaluation?.rows ?? []).first { $0.fund.code == selected }
-        return Card("判定依据", subtitle: row.map { "\($0.fund.name) · \($0.fund.indexName)" }) {
+        let row = rows.first { $0.fund.code == selected }
+        return Card("判定依据", subtitle: row.map { "\($0.fund.name) · \($0.fund.indexName) · \($0.fund.code)" }) {
             VStack(alignment: .leading, spacing: 10) {
                 if let row {
-                    HStack(spacing: 10) {
-                        Text(row.window.direction.label)
-                            .font(AppFont.body.weight(.semibold))
-                            .foregroundStyle(directionColor(row.window.direction))
-                        Text(row.window.reason.isEmpty ? "—" : row.window.reason)
+                    if isLive {
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text(row.window.direction.label)
+                                .font(AppFont.body.weight(.semibold))
+                                .foregroundStyle(directionColor(row.window.direction))
+                            Text(row.window.reason.isEmpty ? "—" : row.window.reason)
+                                .font(AppFont.bodySmall)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                            Spacer(minLength: 0)
+                        }
+                        HStack(spacing: 26) {
+                            MetricCell(label: "窗口成交额",
+                                       value: row.window.amountYi.map { String(format: "%.2f 亿", $0) } ?? "—",
+                                       boxed: true)
+                            MetricCell(label: "放量倍数",
+                                       value: row.window.ratio.map { String(format: "%.2f×", $0) } ?? "—",
+                                       boxed: true)
+                            MetricCell(label: "方向差额",
+                                       value: row.window.imbalance.map { String(format: "%+.1f%%", $0 * 100) } ?? "—",
+                                       valueColor: (row.window.imbalance ?? 0) >= 0 ? Sem.up : Sem.down,
+                                       boxed: true)
+                            MetricCell(label: "窗口涨跌",
+                                       value: row.window.returnPct.map { String(format: "%+.3f%%", $0) } ?? "—",
+                                       valueColor: (row.window.returnPct ?? 0) >= 0 ? Sem.up : Sem.down,
+                                       boxed: true)
+                            MetricCell(label: "基线天数",
+                                       value: "\(row.window.baselineDays) 日" + (row.window.baselineEstimated ? " · 含估算" : ""),
+                                       boxed: true)
+                            MetricCell(label: "今日累计放量",
+                                       value: row.cumulativeRatio.map { String(format: "%.2f×", $0) } ?? "—",
+                                       boxed: true)
+                            Spacer(minLength: 0)
+                        }
+                        if let early = row.early {
+                            Text("\(early.label)：\(early.reason)")
+                                .font(AppFont.detailSmall)
+                                .foregroundStyle(Sem.warn)
+                                .lineLimit(2)
+                        }
+                    } else {
+                        Text(monitor.settings.enabled
+                             ? "已收盘：下面是当日累计口径，窗口类指标在下一个连续交易时段重新判定"
+                             : "监测已暂停：行情仍在，窗口不判定")
                             .font(AppFont.bodySmall)
                             .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                        Spacer()
-                    }
-                    HStack(spacing: 26) {
-                        MetricCell(label: "窗口成交额",
-                                   value: row.window.amountYi.map { String(format: "%.2f 亿", $0) } ?? "—",
-                                   boxed: true)
-                        MetricCell(label: "放量倍数",
-                                   value: row.window.ratio.map { String(format: "%.2f×", $0) } ?? "—",
-                                   boxed: true)
-                        MetricCell(label: "方向差额",
-                                   value: row.window.imbalance.map { String(format: "%+.1f%%", $0 * 100) } ?? "—",
-                                   valueColor: (row.window.imbalance ?? 0) >= 0 ? Sem.up : Sem.down,
-                                   boxed: true)
-                        MetricCell(label: "窗口涨跌",
-                                   value: row.window.returnPct.map { String(format: "%+.3f%%", $0) } ?? "—",
-                                   valueColor: (row.window.returnPct ?? 0) >= 0 ? Sem.up : Sem.down,
-                                   boxed: true)
-                        MetricCell(label: "基线天数",
-                                   value: "\(row.window.baselineDays) 日" + (row.window.baselineEstimated ? " · 含估算" : ""),
-                                   boxed: true)
-                        MetricCell(label: "今日累计放量",
-                                   value: row.cumulativeRatio.map { String(format: "%.2f×", $0) } ?? "—",
-                                   boxed: true)
-                        Spacer(minLength: 0)
-                    }
-                    if let early = row.early {
-                        Text("\(early.label)：\(early.reason)")
-                            .font(AppFont.detailSmall)
-                            .foregroundStyle(Sem.warn)
-                            .lineLimit(2)
+                        HStack(spacing: 26) {
+                            MetricCell(label: "现价", value: row.quote.map { String(format: "%.3f", $0.price) } ?? "—", boxed: true)
+                            MetricCell(label: "当日涨跌",
+                                       value: row.quote.map { String(format: "%+.2f%%", $0.pct) } ?? "—",
+                                       valueColor: (row.quote?.pct ?? 0) >= 0 ? Sem.up : Sem.down,
+                                       boxed: true)
+                            MetricCell(label: "当日成交额",
+                                       value: row.quote.map { String(format: "%.1f 亿", $0.amountYuan / 1e8) } ?? "—",
+                                       boxed: true)
+                            MetricCell(label: "累计放量",
+                                       value: row.cumulativeRatio.map { String(format: "%.2f×", $0) } ?? "—",
+                                       boxed: true)
+                            MetricCell(label: "基线天数",
+                                       value: "\(row.window.baselineDays) 日",
+                                       boxed: true)
+                            Spacer(minLength: 0)
+                        }
                     }
                 } else {
                     Text("点击左侧任一行查看窗口、方向与基线依据")

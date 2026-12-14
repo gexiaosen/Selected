@@ -29,6 +29,21 @@ public enum EtfDirection: String, Codable, Sendable, CaseIterable {
     }
 
     public var isActionable: Bool { self == .buy || self == .support || self == .sell }
+
+    /// 表格里的短标签（列宽有限；完整口径看 label 与判定依据）
+    public var shortLabel: String {
+        switch self {
+        case .buy: return "买入"
+        case .support: return "承接"
+        case .sell: return "卖出"
+        case .neutral: return "—"
+        case .insufficient: return "—"
+        case .warming: return "积累"
+        case .observing: return "待确认"
+        case .paused: return "暂停"
+        case .closed: return "已收盘"
+        }
+    }
 }
 
 /// 判定结果（单只、单个窗口）
