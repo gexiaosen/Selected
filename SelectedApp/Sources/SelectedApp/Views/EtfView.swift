@@ -53,6 +53,10 @@ struct EtfView: View {
                 ActionBarButton(title: "清单", icon: "list.bullet.rectangle", secondary: true,
                                 helpText: "管理监控清单与分组（参数在「设置 › ETF 异动」）") { showPool = true }
             }
+            // ⚠ 本页的状态徽章比别的页多（时段 / 行情时刻 / 基线就绪），整条顶栏本来就比
+            //   单颗按钮高，落在 -37 提上来的带区里会更贴窗口上沿（2026-12-15 老板：
+            //   「中午休市的提示太靠边」）⇒ 只在本页补 8pt，别的页保持原样。
+            .padding(.top, 8)
             // ⚠ 版面必须按**可用宽度**选排布，不能写死并排（2026-12-15 实机事故）：
             //   11 列清单的固定列宽合计 ≈ 850，右侧判定依据 470，并排至少要 1340 才装得下。
             //   在 1120 最小窗口里（详情区 976）硬并排 ⇒ 内容比视口宽，而 macOS 的
@@ -253,11 +257,13 @@ struct EtfView: View {
                     .font(AppFont.detailSmall)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, Col.inset)
+                    .padding(.top, 8)
                     .padding(.bottom, 6)
                 }
-                tableHeader
-                TableRule()
                 if rows.isEmpty {
+                    // 空态自己带表头（此时没有横向滚动容器，表头得留在这儿）
+                    tableHeader
+                    TableRule()
                     Text(monitor.settings.enabled
                          ? "等待采样：连续交易时段每 \(monitor.settings.sampleSeconds) 秒一轮，首轮行情与基线就绪后出数"
                          : "监测已暂停（设置 › ETF 异动 里可重新开启）")
