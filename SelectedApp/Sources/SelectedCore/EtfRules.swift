@@ -64,6 +64,14 @@ public struct EtfWindowResult: Codable, Equatable, Sendable {
     public var interpolated = false
     /// "passive_absorption" = 主动卖盘占优但价格横稳（非挂单识别）
     public var evidence: String?
+    /// 窗口内逐分钟成交额（亿元，按时间先后；不足两分钟时为空）
+    /// 只给「分析卡」画柱用，不参与任何判据
+    public var minuteAmountsYi: [Double]?
+    /// 基线同时段的分位分布（亿元）：P10 / 中位 / P90 / 历史最高
+    public var baselineP10Yi: Double?
+    public var baselineP50Yi: Double?
+    public var baselineP90Yi: Double?
+    public var baselineMaxYi: Double?
 
     public init() {}
 
@@ -267,6 +275,22 @@ public enum EtfRules {
         var w = EtfWindowResult()
         w.amountYi = amount / 1e8
         w.returnPct = priceReturn
+        // 逐分钟额：相邻采样点的累计额之差，按实际分钟数均摊（断档时不做假插值）
+        var minutes: [Double] = []
+        for (a, b) in zip(trimmed, trimmed.dropFirst()) {
+            let span = b.ts.timeIntervalSince(a.ts) / 60
+            guard span > 0, span <= 2.5 else { continue }
+            minutes.append((b.amountYuan - a.amountYuan) / 1e8 / span)
+        }
+        if minutes.count >= 2 { w.minuteAmountsYi = minutes }
+        if let samples = expectation?.samples, !samples.isEmpty {
+            let sorted = samples.sorted()
+            let yi = sorted.map { $0 / 1e8 }
+            w.baselineP10Yi = EtfMath.percentileValue(yi, 0.10)
+            w.baselineP50Yi = EtfMath.median(yi)
+            w.baselineP90Yi = EtfMath.percentileValue(yi, 0.90)
+            w.baselineMaxYi = yi.last
+        }
         w.start = old.ts
         w.end = q.ts
         w.baselineDays = expectation?.days ?? 0

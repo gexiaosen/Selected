@@ -388,6 +388,17 @@ public enum EtfMath {
         return Double(below) / Double(values.count)
     }
 
+    /// 线性插值分位值（画基线 P10/P50/P90 用）：q ∈ 0…1
+    public static func percentileValue(_ values: [Double], _ q: Double) -> Double? {
+        guard !values.isEmpty else { return nil }
+        let sorted = values.sorted()
+        guard sorted.count > 1 else { return sorted[0] }
+        let pos = Swift.min(Swift.max(q, 0), 1) * Double(sorted.count - 1)
+        let lo = Int(pos.rounded(.down)), hi = Swift.min(lo + 1, sorted.count - 1)
+        let frac = pos - Double(lo)
+        return sorted[lo] * (1 - frac) + sorted[hi] * frac
+    }
+
     /// 按口径取一个代表值
     public static func stat(_ values: [Double], _ kind: EtfBaselineStat) -> Double? {
         guard !values.isEmpty else { return nil }

@@ -98,6 +98,33 @@ final class EtfRulesTests: XCTestCase {
         XCTAssertGreaterThan(w.imbalance ?? 0, 0.12)
     }
 
+    // MARK: - 分析面板用的两个派生量（只画图，不参与判据）
+
+    func testWindowMinuteAmountsFollowCumulativeDeltas() {
+        let (history, q) = windowSeries("sh510300")
+        // 夹具前四分钟每分钟 +0.25 亿，末分钟 2.0 → 3.0 亿（+1.0 亿）
+        let w = EtfRules.window(quote: q, history: history, baseline: baseline("sh510300"),
+                                settings: settings(), now: date("09:35:05"))
+        let minutes = w.minuteAmountsYi ?? []
+        XCTAssertEqual(minutes.count, 5)
+        XCTAssertEqual(minutes[0], 0.25, accuracy: 0.0001)
+        XCTAssertEqual(minutes[3], 0.25, accuracy: 0.0001)
+        XCTAssertEqual(minutes[4], 1.0, accuracy: 0.0001)
+        // 逐分钟额之和必须等于窗口总成交额（这是"有没有多算/漏算"的唯一硬约束）
+        XCTAssertEqual(minutes.reduce(0, +), w.amountYi ?? -1, accuracy: 0.0001)
+    }
+
+    func testWindowBaselineSpreadComesFromDailySamples() {
+        let (history, q) = windowSeries("sh510300")
+        // 每天落在窗口里的只有一个 5 分钟格 = 1 亿，五天完全一致 → 四个分位都是 1 亿
+        let w = EtfRules.window(quote: q, history: history, baseline: baseline("sh510300"),
+                                settings: settings(), now: date("09:35:05"))
+        XCTAssertEqual(w.baselineP10Yi ?? 0, 1, accuracy: 0.01)
+        XCTAssertEqual(w.baselineP50Yi ?? 0, 1, accuracy: 0.01)
+        XCTAssertEqual(w.baselineP90Yi ?? 0, 1, accuracy: 0.01)
+        XCTAssertEqual(w.baselineMaxYi ?? 0, 1, accuracy: 0.01)
+    }
+
     func testSupportWhenPriceStabilizesAfterIntradayDrop() {
         let (history, q) = windowSeries("sh510300", pct: -1.2)
         let w = EtfRules.window(quote: q, history: history, baseline: baseline("sh510300"),

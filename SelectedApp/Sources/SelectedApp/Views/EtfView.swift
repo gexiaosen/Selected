@@ -24,6 +24,12 @@ struct EtfView: View {
     private let monitor = EtfMonitor.shared
 
     @State private var selected: String?
+    /// 指数筛选：nil = 全池；取值 = `EtfFund.indexCategory`
+    @State private var indexFilter: String?
+    /// 详情弹窗（nil = 不显示）
+    @State private var detailCode: String?
+    /// 信号流只看当前选中（指数/单只）
+    @State private var onlyCurrent = false
     @State private var showPool = false
     @State private var reviewDay = ""            // 空 = 跟随今天
     @State private var exportError: String?
@@ -66,7 +72,10 @@ struct EtfView: View {
                 let wide = geo.size.width >= Layout.sideBySideMin
                 ScrollView {
                     VStack(alignment: .leading, spacing: Layout.stackGap) {
-                        kpiStrip
+                        EtfIndexCards(rows: rows, settings: monitor.settings, selection: indexFilter) { picked in
+                            applyIndex(picked)
+                        }
+                        summaryBar
                         if wide {
                             HStack(alignment: .top, spacing: Layout.stackGap) {
                                 tableCard
@@ -94,6 +103,15 @@ struct EtfView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .sheet(isPresented: Binding(get: { detailCode != nil },
+                                    set: { if !$0 { detailCode = nil } })) {
+            if let code = detailCode, let row = rows.first(where: { $0.fund.code == code }) {
+                EtfFundSheetView(row: row, settings: monitor.settings, verdict: verdict(row)) {
+                    detailCode = nil
+                }
+                .presentationSizing(.fitted)
+            }
+        }
         .sheet(isPresented: $showPool) {
             EtfPoolSheet(monitor: monitor, isPresented: $showPool)
                 .presentationSizing(.fitted)
@@ -153,39 +171,43 @@ struct EtfView: View {
 
     // MARK: - 结论条
 
-    private var kpiStrip: some View {
+    /// 一行摘要：方向 / 覆盖 / 中位 / 今日事件 + 当前筛选。指数卡已经承载"分组在看哪里"，
+    /// 这里只补全池口径，所以压成一行（原四格卡在多一张指数卡之后会把清单挤出首屏）。
+    private var summaryBar: some View {
         let ev = monitor.evaluation
-        let dir = ev?.candidate
-        return Card {
-            HStack(spacing: 0) {
-                MetricCell(label: "全池方向",
-                           value: ev?.candidate.label ?? "等待采样",
-                           valueColor: dir == .buy ? Sem.up : (dir == .sell ? Sem.down : .secondary),
-                           trailing: (ev?.strength ?? 0) > 0 ? "强度 \(ev?.strength ?? 0)" : nil)
-                    .help((ev?.reasons ?? []).joined(separator: "；"))
-                stripDivider
-                MetricCell(label: "有效覆盖",
-                           value: isLive ? (ev.map { String(format: "%.0f%%", $0.coverage * 100) } ?? "—") : "—",
-                           valueColor: isLive && (ev?.coverage ?? 0) >= monitor.settings.minCoverage ? Sem.info : .secondary,
-                           trailing: isLive ? ev.map { "\($0.validCount)/\($0.coreTotal) 只" } : "收盘不判窗口")
-                    .help("有完整量价窗口的重点 ETF 占比；方向字段另外统计，源降级时只影响方向判据")
-                stripDivider
-                MetricCell(label: "窗口放量",
-                           value: isLive ? (ev?.medianRatio.map { String(format: "%.2f×", $0) } ?? "—") : "—",
-                           valueColor: isLive && (ev?.medianRatio ?? 0) >= monitor.settings.volumeRatio ? Sem.warn : .secondary,
-                           trailing: isLive ? "中位 · 命中 \(ev?.hitCount ?? 0) 只" : "收盘不判窗口")
-                    .help("命中放量门槛的标的中位倍数（不是总额比值：总额会被一两只大票主导）")
-                stripDivider
-                MetricCell(label: "今日事件",
-                           value: "\(monitor.dayCounts.early + monitor.dayCounts.single) 条",
-                           trailing: "早期 \(monitor.dayCounts.early) · 确认 \(monitor.dayCounts.single) · 全池 \(monitor.dayCounts.pool)")
-                    .help("今日落库的早期预警与单只确认条数（全池信号单列）")
+        return HStack(spacing: 10) {
+            Text(indexFilter ?? "全池")
+                .font(AppFont.detailSmall.weight(.semibold))
+                .foregroundStyle(Sem.info)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(Tok.tint(Sem.info, .chip), in: Capsule())
+            token("方向", ev?.candidate.label ?? "等待采样",
+                  color: ev?.candidate == .buy ? Sem.up : (ev?.candidate == .sell ? Sem.down : .secondary),
+                  help: (ev?.reasons ?? []).joined(separator: "；"))
+            if let strength = ev?.strength, strength > 0 {
+                Text("强度 \(strength)").font(AppFont.micro).foregroundStyle(.tertiary)
             }
+            token("覆盖", isLive ? (ev.map { String(format: "%.0f%%", $0.coverage * 100) } ?? "—") : "—",
+                  color: isLive && (ev?.coverage ?? 0) >= monitor.settings.minCoverage ? Sem.info : .secondary,
+                  help: "有完整量价窗口的重点 ETF 占比")
+            token("中位放量", isLive ? (ev?.medianRatio.map { String(format: "%.2f×", $0) } ?? "—") : "—",
+                  color: isLive && (ev?.medianRatio ?? 0) >= monitor.settings.volumeRatio ? Sem.warn : .secondary,
+                  help: "命中放量门槛的标的中位倍数（不是总额比值：总额会被一两只大票主导）")
+            if isLive { Text("命中 \(ev?.hitCount ?? 0) 只").font(AppFont.micro).foregroundStyle(.tertiary) }
+            token("今日", "\(monitor.dayCounts.early + monitor.dayCounts.single) 条", color: .secondary,
+                  help: "早期 \(monitor.dayCounts.early) · 确认 \(monitor.dayCounts.single) · 全池 \(monitor.dayCounts.pool)")
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 2)
     }
 
-    private var stripDivider: some View {
-        Rectangle().fill(Tok.hairline).frame(width: 1, height: 34).padding(.horizontal, 14)
+    private func token(_ label: String, _ value: String, color: Color, help: String) -> some View {
+        HStack(spacing: 3) {
+            Text(label).font(AppFont.micro).foregroundStyle(.tertiary)
+            Text(value).font(AppFont.detailSmall.weight(.medium)).foregroundStyle(color).monospacedDigit()
+        }
+        .help(help)
     }
 
     // MARK: - 版面常量
@@ -223,8 +245,28 @@ struct EtfView: View {
     }
 
     private var rows: [EtfRow] { monitor.evaluation?.rows ?? [] }
-    private var coreRows: [EtfRow] { sorted(rows.filter { $0.fund.group == .core }) }
-    private var watchRows: [EtfRow] { sorted(rows.filter { $0.fund.group == .watch }) }
+    /// 当前指数筛选下的行（nil = 全池）。清单与详情都只在这个集合里取。
+    private var visibleRows: [EtfRow] {
+        guard let indexFilter else { return rows }
+        return rows.filter { $0.fund.indexCategory == indexFilter }
+    }
+    private var coreRows: [EtfRow] { sorted(visibleRows.filter { $0.fund.group == .core }) }
+    private var watchRows: [EtfRow] { sorted(visibleRows.filter { $0.fund.group == .watch }) }
+
+    /// 点指数卡：选中 → 清单只留该指数并把选中行切到组内第一只；再点同一张 → 回全池。
+    private func applyIndex(_ picked: String?) {
+        let next = (picked == indexFilter) ? nil : picked
+        indexFilter = next
+        let pool = next.map { name in rows.filter { $0.fund.indexCategory == name } } ?? rows
+        if selected == nil || !pool.contains(where: { $0.fund.code == selected }) {
+            selected = pool.first?.fund.code
+        }
+    }
+
+    private func openDetail(_ code: String) {
+        selected = code
+        detailCode = code
+    }
 
     private func sorted(_ list: [EtfRow]) -> [EtfRow] {
         switch sortKey {
@@ -439,6 +481,7 @@ struct EtfView: View {
         .padding(.horizontal, Col.inset)
         .background(isSelected ? Tok.row : Color.clear)
         .contentShape(Rectangle())
+        .onTapGesture(count: 2) { openDetail(row.fund.code) }
         .onTapGesture { selected = row.fund.code }
         .clickableRow()
         .help(row.window.reason.isEmpty ? row.fund.name : row.window.reason)
@@ -493,16 +536,17 @@ struct EtfView: View {
     /// - Parameter width: 并排时的定宽；`nil` = 上下排时吃满整行
     private func detailCard(width: CGFloat?) -> some View {
         let row = rows.first { $0.fund.code == selected }
-        return Card("判定依据", subtitle: row.map { "\($0.fund.name) · \($0.fund.indexName) · \($0.fund.code)" }) {
+        return Card("分析", subtitle: row.map { "\($0.fund.name) · \($0.fund.indexName) · \($0.fund.code)" }) {
             VStack(alignment: .leading, spacing: 12) {
                 if let row {
                     if isLive {
-                        liveDetail(row)
+                        EtfAnalysisPanel(row: row, settings: monitor.settings, isLive: isLive,
+                                         verdict: verdict(row)) { openDetail(row.fund.code) }
                     } else {
                         closedDetail(row)
                     }
                 } else {
-                    Text("点击左侧任一行查看窗口、方向与基线依据")
+                    Text("点上面任一指数卡，再点清单里的一只，这里给出它的名次、逐分钟节奏和基线位置")
                         .font(AppFont.bodySmall)
                         .foregroundStyle(.secondary)
                 }
@@ -514,98 +558,6 @@ struct EtfView: View {
         }
         .frame(width: width)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    @ViewBuilder
-    private func liveDetail(_ row: EtfRow) -> some View {
-        let s = monitor.settings
-        let ratioPass = (row.window.ratio ?? 0) >= s.volumeRatio
-        let amountPass = (row.window.amountYi ?? 0) >= s.activityMinYi
-        let imbPass = abs(row.window.imbalance ?? 0) >= s.imbalance
-
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(row.window.direction.label)
-                .font(AppFont.body.weight(.semibold))
-                .foregroundStyle(directionColor(row.window.direction))
-            Spacer(minLength: 0)
-            if let p = row.window.percentile {
-                Text(String(format: "同时段分位 %.0f%%", p * 100))
-                    .font(AppFont.detailSmall)
-                    .foregroundStyle(p >= 0.9 ? Sem.warn : .secondary)
-                    .help("今天的窗口成交额在近 \(s.baselineDays) 个交易日同一时段里的排名（不依赖基线的统计口径）")
-            }
-        }
-
-        // ① 量：每条门槛打勾，未达直接给差值
-        evidenceRow("量", [
-            GateItem(label: "放量倍数",
-                     value: row.window.ratio.map { String(format: "%.2f×", $0) } ?? "—",
-                     threshold: String(format: "门槛 %.2f×", s.volumeRatio),
-                     pass: ratioPass),
-            GateItem(label: "窗口成交额",
-                     value: row.window.amountYi.map { String(format: "%.2f 亿", $0) } ?? "—",
-                     threshold: String(format: "确认线 %.2f 亿", s.activityMinYi),
-                     pass: amountPass),
-            GateItem(label: "今日累计",
-                     value: row.cumulativeRatio.map { String(format: "%.2f×", $0) } ?? "—",
-                     threshold: "相对同时段历史",
-                     pass: nil),
-        ])
-
-        // ② 价
-        evidenceRow("价", [
-            GateItem(label: "窗口涨跌",
-                     value: row.window.returnPct.map { String(format: "%+.3f%%", $0) } ?? "—",
-                     threshold: "买入 ≥ +0.03%",
-                     pass: (row.window.returnPct ?? 0) >= 0.03 ? true : nil),
-            GateItem(label: "日内涨跌",
-                     value: row.quote.map { String(format: "%+.2f%%", $0.pct) } ?? "—",
-                     threshold: "下跌中的企稳才算承接",
-                     pass: nil),
-            GateItem(label: "现价",
-                     value: row.quote.map { String(format: "%.3f", $0.price) } ?? "—",
-                     threshold: (row.quote?.book?.imbalance).map {
-                         String(format: "近价五档 %+.0f%%", $0 * 100)
-                     } ?? "五档缺失",
-                     pass: nil),
-        ])
-
-        // ③ 方向
-        evidenceRow("方向", [
-            GateItem(label: "方向差额",
-                     value: row.window.imbalance.map { String(format: "%+.1f%%", $0 * 100) } ?? "—",
-                     threshold: String(format: "门槛 %.0f%%", s.imbalance * 100),
-                     pass: imbPass),
-            GateItem(label: "窗口净额",
-                     value: row.window.netYi.map { String(format: "%+.2f 亿", $0) } ?? "—",
-                     threshold: "成交额 × 差额占比（估算）",
-                     pass: nil),
-            GateItem(label: "基线",
-                     value: "\(row.window.baselineDays) 日",
-                     threshold: row.window.baselineEstimated
-                         ? "含估算 · \(s.baselineStat.title)"
-                         : s.baselineStat.title,
-                     pass: row.window.baselineDays >= s.baselineMinDays),
-        ])
-
-        VStack(alignment: .leading, spacing: 4) {
-            Text(verdict(row))
-                .font(AppFont.bodySmall)
-                .foregroundStyle(row.window.direction.isActionable ? directionColor(row.window.direction) : .secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if let early = row.early {
-                Text("\(early.label)：\(early.reason)")
-                    .font(AppFont.detailSmall)
-                    .foregroundStyle(Sem.warn)
-                    .lineLimit(2)
-            }
-            HStack(spacing: 10) {
-                confidenceChip(row.window.baselineDays >= s.baselineMinDays,
-                               "基线 \(row.window.baselineDays)/\(s.baselineDays) 日")
-                confidenceChip(!row.window.baselineEstimated, row.window.baselineEstimated ? "含估算额" : "真实成交额")
-                confidenceChip(row.fresh, row.fresh ? "行情新鲜" : "行情延迟")
-            }
-        }
     }
 
     private func closedDetail(_ row: EtfRow) -> some View {
@@ -638,57 +590,6 @@ struct EtfView: View {
         }
     }
 
-    private struct GateItem {
-        let label: String
-        let value: String
-        let threshold: String
-        let pass: Bool?
-    }
-
-    private func evidenceRow(_ title: String, _ items: [GateItem]) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title)
-                .font(AppFont.micro.weight(.semibold))
-                .foregroundStyle(.tertiary)
-            HStack(alignment: .top, spacing: 10) {
-                ForEach(items.indices, id: \.self) { i in
-                    let item = items[i]
-                    VStack(alignment: .leading, spacing: 1) {
-                        HStack(spacing: 3) {
-                            Text(item.label)
-                                .font(AppFont.detailSmall)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                            if let pass = item.pass {
-                                Image(systemName: pass ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                    .font(AppFont.micro)
-                                    .foregroundStyle(pass ? Sem.info : Sem.warn)
-                            }
-                        }
-                        Text(item.value)
-                            .font(AppFont.mono.weight(.semibold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                        Text(item.threshold)
-                            .font(AppFont.micro)
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-        }
-    }
-
-    private func confidenceChip(_ ok: Bool, _ text: String) -> some View {
-        HStack(spacing: 4) {
-            Circle().fill(ok ? Sem.info : Sem.warn).frame(width: 5, height: 5)
-            Text(text).font(AppFont.micro).foregroundStyle(.secondary)
-        }
-    }
-
-    /// 一句话说清"为什么没触发"：把没过的门槛按判断顺序列出来，带差值
     private func verdict(_ row: EtfRow) -> String {
         let s = monitor.settings
         let d = row.window.direction
@@ -886,6 +787,10 @@ struct EtfView: View {
             GlassSegmented(selection: $mode, options: [
                 (value: .timeline, label: "时间线"), (value: .symbol, label: "按标的"),
             ])
+            Toggle("只看当前", isOn: $onlyCurrent)
+                .toggleStyle(.checkbox)
+                .font(AppFont.detailSmall)
+                .help(indexFilter.map { "只看「\($0)」这一组" } ?? "只看清单里当前选中那一只")
             Toggle("只看强信号", isOn: $strongOnly)
                 .toggleStyle(.checkbox)
                 .font(AppFont.detailSmall)
@@ -967,6 +872,16 @@ struct EtfView: View {
                e.ratio < monitor.settings.volumeRatio * 2 { return false }
             if !search.isEmpty,
                !e.name.contains(search), !e.code.contains(search) { return false }
+            if onlyCurrent {
+                // 跟着上面的层级走：指数优先（看这一组），否则看当前选中的单只
+                if let index = indexFilter {
+                    if !rows.contains(where: { $0.fund.code == e.code && $0.fund.indexCategory == index }) {
+                        return false
+                    }
+                } else if let code = selected, e.code != code {
+                    return false
+                }
+            }
             return true
         }
     }
