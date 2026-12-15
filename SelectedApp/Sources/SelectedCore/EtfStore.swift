@@ -15,7 +15,8 @@ import Foundation
 public enum EtfStore {
 
     public static let settingsKey = "etf_settings"
-    public static let poolKey = "etf_pool"
+    /// ⚠ 带版本：2026-12-15 换成「全指数全 ETF」清单，旧的自定义清单（30 只）不再生效
+    public static let poolKey = "etf_pool_v2"
     public static let lastEvaluationKey = "etf_last_evaluation"
 
     public static let createSQL = """

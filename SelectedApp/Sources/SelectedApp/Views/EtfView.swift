@@ -30,7 +30,6 @@ struct EtfView: View {
     @State private var detailCode: String?
     /// 信号流只看当前选中（指数/单只）
     @State private var onlyCurrent = false
-    @State private var showPool = false
     @State private var reviewDay = ""            // 空 = 跟随今天
     @State private var exportError: String?
     @State private var sortKey: EtfSortKey = .none
@@ -56,8 +55,6 @@ struct EtfView: View {
                                 helpText: "立即补采一轮（非交易时段也可手动核对）") {
                     monitor.refreshNow()
                 }
-                ActionBarButton(title: "清单", icon: "list.bullet.rectangle", secondary: true,
-                                helpText: "管理监控清单与分组（参数在「设置 › ETF 异动」）") { showPool = true }
             }
             // ⚠ 本页的状态徽章比别的页多（时段 / 行情时刻 / 基线就绪），整条顶栏本来就比
             //   单颗按钮高，落在 -37 提上来的带区里会更贴窗口上沿（2026-12-15 老板：
@@ -80,9 +77,10 @@ struct EtfView: View {
                         }
                         summaryBar
                         HStack(alignment: .top, spacing: Layout.stackGap) {
-                            tableCard
+                            tableCard.frame(maxWidth: .infinity)
                             detailCard(width: panelWidth)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .frame(height: Layout.monitorRowHeight)
                         feedCard
                         Text("公开行情不披露交易者身份。以上为监控清单内 ETF 的规则观察信号，不确认任何特定机构的操作；"
@@ -107,10 +105,6 @@ struct EtfView: View {
                 }
                 .presentationSizing(.fitted)
             }
-        }
-        .sheet(isPresented: $showPool) {
-            EtfPoolSheet(monitor: monitor, isPresented: $showPool)
-                .presentationSizing(.fitted)
         }
         .onAppear {
             monitor.reloadConfig()
@@ -217,7 +211,7 @@ struct EtfView: View {
         static let sideBySideMin: CGFloat = 1360
         static let detailWidth: CGFloat = 430
         /// 清单内容的真实最小宽：10 列固定宽 674 + 名称列 150 + 左右 inset 24
-        static let tableMinWidth: CGFloat = 848
+        static let tableMinWidth: CGFloat = 860
         static let monitorRowHeight: CGFloat = 430
         static let stackedTableHeight: CGFloat = 380
     }
@@ -225,17 +219,20 @@ struct EtfView: View {
     // MARK: - 表
 
     /// 表格列宽的唯一出口（表头与数据行必须同源，否则列会错位）
+    /// 列宽：去掉「代码」（和名称重复、且列表里作用不大），把省下的空间给
+    /// 「当日额 / 净额 / 五档」——这三列是收盘态也仍然有效、能直接读的字段。
     private enum Col {
-        static let code: CGFloat = 58
-        static let price: CGFloat = 66
-        static let pct: CGFloat = 70
-        static let ratio: CGFloat = 66
-        static let percentile: CGFloat = 52
-        static let amount: CGFloat = 82
-        static let ret: CGFloat = 74
-        static let imbalance: CGFloat = 70
-        static let cumulative: CGFloat = 64
-        static let signal: CGFloat = 72
+        static let price: CGFloat = 62
+        static let pct: CGFloat = 64
+        static let turnover: CGFloat = 74
+        static let ratio: CGFloat = 60
+        static let percentile: CGFloat = 48
+        static let ret: CGFloat = 66
+        static let imbalance: CGFloat = 60
+        static let net: CGFloat = 68
+        static let cumulative: CGFloat = 56
+        static let book: CGFloat = 56
+        static let signal: CGFloat = 64
         static let inset: CGFloat = 12
         static let gap: CGFloat = 4
     }
@@ -246,8 +243,8 @@ struct EtfView: View {
         guard let indexFilter else { return rows }
         return rows.filter { $0.fund.indexCategory == indexFilter }
     }
-    private var coreRows: [EtfRow] { sorted(visibleRows.filter { $0.fund.group == .core }) }
-    private var watchRows: [EtfRow] { sorted(visibleRows.filter { $0.fund.group == .watch }) }
+    /// 不再分「重点 / 观察」：一张清单、一套门槛
+    private var allRows: [EtfRow] { sorted(visibleRows) }
 
     /// 点指数卡：选中 → 清单只留该指数并把选中行切到组内第一只；再点同一张 → 回全池。
     private func applyIndex(_ picked: String?) {
@@ -316,19 +313,9 @@ struct EtfView: View {
                             TableRule()
                             ScrollView {
                                 LazyVStack(spacing: 0) {
-                                    if !coreRows.isEmpty {
-                                        groupHeader("重点", detail: "参与全池方向与共振", count: coreRows.count)
-                                        ForEach(coreRows) { row in
-                                            rowView(row)
-                                            TableRule()
-                                        }
-                                    }
-                                    if !watchRows.isEmpty {
-                                        groupHeader("观察", detail: "只做单只观察", count: watchRows.count)
-                                        ForEach(watchRows) { row in
-                                            rowView(row)
-                                            TableRule()
-                                        }
+                                    ForEach(allRows) { row in
+                                        rowView(row)
+                                        TableRule()
                                     }
                                 }
                             }
@@ -346,25 +333,25 @@ struct EtfView: View {
     }
 
     private var subtitleText: String {
-        let core = monitor.pool.filter { $0.group == .core }.count
-        let watch = monitor.pool.count - core
         let sortName = sortKey.title
-        return "\(monitor.pool.count) 只 · 重点 \(core) / 观察 \(watch)；窗口 \(monitor.settings.windowMinutes) 分钟，"
+        let scope = indexFilter.map { "\($0) · " } ?? ""
+        return "\(scope)\(monitor.pool.count) 只 · 窗口 \(monitor.settings.windowMinutes) 分钟，"
             + "倍数相对 \(monitor.settings.baselineDays) 日同时段\(monitor.settings.baselineStat.title) · 排序：\(sortName)"
     }
 
     private var tableHeader: some View {
         HStack(spacing: 0) {
             cellHeader("名称", align: .leading).frame(maxWidth: .infinity)
-            cellHeader("代码", width: Col.code, align: .leading)
             cellHeader("现价", width: Col.price, align: .trailing)
             cellHeader("涨跌", width: Col.pct, align: .trailing)
+            cellHeader("当日额", width: Col.turnover, align: .trailing, key: .amount)
             cellHeader("放量", width: Col.ratio, align: .trailing, key: .ratio)
             cellHeader("分位", width: Col.percentile, align: .trailing, key: .percentile)
-            cellHeader("成交", width: Col.amount, align: .trailing, key: .amount)
             cellHeader("窗涨跌", width: Col.ret, align: .trailing)
             cellHeader("差额", width: Col.imbalance, align: .trailing, key: .imbalance)
+            cellHeader("净额", width: Col.net, align: .trailing)
             cellHeader("累计", width: Col.cumulative, align: .trailing)
+            cellHeader("五档", width: Col.book, align: .trailing)
             cellHeader("信号", width: Col.signal, align: .trailing)
         }
         .padding(.horizontal, Col.inset)
@@ -402,34 +389,12 @@ struct EtfView: View {
         }
     }
 
-    private func groupHeader(_ title: String, detail: String, count: Int) -> some View {
-        HStack(spacing: 6) {
-            Text(title)
-                .font(AppFont.micro.weight(.semibold))
-                .foregroundStyle(.secondary)
-            Text("\(count)")
-                .font(AppFont.monoSmall)
-                .foregroundStyle(.tertiary)
-            Text(detail)
-                .font(AppFont.micro)
-                .foregroundStyle(.tertiary)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, Col.inset)
-        .frame(height: 22)
-    }
-
     private func rowView(_ row: EtfRow) -> some View {
         let q = row.quote
         let isSelected = selected == row.fund.code
         return HStack(spacing: 0) {
             HStack(spacing: 6) {
-                Text(row.fund.group == .core ? "重" : "观")
-                    .font(AppFont.micro)
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 12)
-                    .help(row.fund.group == .core ? "重点：参与全池方向与共振" : "观察：只做单只观察")
-                // 名称 / 代码点开**通用个股详情**（分时、日 K、盘口），与自选、筛选结果同一入口
+                // 名称点开**通用个股详情**（分时、日 K、盘口），与自选、筛选结果同一入口
                 Text(row.fund.name)
                     .font(TableMetrics.rowFont)
                     .lineLimit(1)
@@ -445,27 +410,24 @@ struct EtfView: View {
             .padding(.horizontal, Col.gap)
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Text(row.fund.code)
-                .font(AppFont.mono)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .stockDetailTap(code: row.fund.code, name: row.fund.name)
-                .padding(.horizontal, Col.gap)
-                .frame(width: Col.code, alignment: .leading)
-
             numeric(q?.price, format: "%.3f", width: Col.price)
             numeric(q?.pct, format: "%+.2f%%", width: Col.pct,
                     color: (q?.pct ?? 0) >= 0 ? Sem.up : Sem.down)
+            numeric(q.map { $0.amountYuan / 1e8 }, format: "%.1f 亿", width: Col.turnover)
             numeric(row.window.ratio, format: "%.2f×", width: Col.ratio,
                     color: (row.window.ratio ?? 0) >= monitor.settings.volumeRatio ? Sem.warn : .secondary)
             numeric(row.window.percentile.map { $0 * 100 }, format: "%.0f%%", width: Col.percentile,
                     color: (row.window.percentile ?? 0) >= 0.9 ? Sem.warn : .secondary)
-            numeric(row.window.amountYi, format: "%.2f 亿", width: Col.amount)
             numeric(row.window.returnPct, format: "%+.2f%%", width: Col.ret,
                     color: (row.window.returnPct ?? 0) >= 0 ? Sem.up : Sem.down)
             numeric(row.window.imbalance.map { $0 * 100 }, format: "%+.0f%%", width: Col.imbalance,
                     color: (row.window.imbalance ?? 0) >= 0 ? Sem.up : Sem.down)
+            numeric(row.window.netYi, format: "%+.2f 亿", width: Col.net,
+                    color: (row.window.netYi ?? 0) >= 0 ? Sem.up : Sem.down)
             numeric(row.cumulativeRatio, format: "%.2f×", width: Col.cumulative)
+            // 五档买卖失衡：收盘后盘口为空，显示「—」
+            numeric(q?.book?.imbalance.map { $0 * 100 }, format: "%+.0f%%", width: Col.book,
+                    color: (q?.book?.imbalance ?? 0) >= 0 ? Sem.up : Sem.down)
 
             signalCell(row)
                 .frame(width: Col.signal, alignment: .trailing)
@@ -544,10 +506,8 @@ struct EtfView: View {
                 } else {
                     // 没选具体基金：这里给这一组（或全池）的整体画像
                     breadcrumb
-                    EtfGroupPanel(title: groupTitle, rows: visibleRows, settings: monitor.settings,
-                                  isLive: isLive) { code in
-                        selected = code
-                    }
+                    EtfGroupPanel(title: groupTitle, rows: visibleRows,
+                                  settings: monitor.settings, isLive: isLive)
                 }
                 Spacer(minLength: 0)
             }
@@ -556,7 +516,7 @@ struct EtfView: View {
             .frame(maxWidth: width == nil ? 820 : .infinity, alignment: .leading)
         }
         .frame(width: width)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
     }
 
     /// 全池 › 当前指数 › 当前这只；每一段都能点回去
@@ -799,13 +759,9 @@ struct EtfView: View {
 
     private var filterRow: some View {
         HStack(spacing: 10) {
+            // 只留三件必要的：阶段、视图形态、当前范围；方向族/强信号这类二级筛选去掉
             GlassSegmented(selection: $stage, options: [
-                (value: .all, label: "全部"), (value: .pool, label: "全池"),
-                (value: .single, label: "确认"), (value: .early, label: "早期"),
-            ])
-            GlassSegmented(selection: $family, options: [
-                (value: .all, label: "全部方向"), (value: .entry, label: "介入"),
-                (value: .pressure, label: "抛压"), (value: .watch, label: "待辨"),
+                (value: .all, label: "全部"), (value: .single, label: "确认"), (value: .early, label: "早期"),
             ])
             GlassSegmented(selection: $mode, options: [
                 (value: .timeline, label: "时间线"), (value: .symbol, label: "按标的"),
@@ -814,10 +770,6 @@ struct EtfView: View {
                 .toggleStyle(.checkbox)
                 .font(AppFont.detailSmall)
                 .help(indexFilter.map { "只看「\($0)」这一组" } ?? "只看清单里当前选中那一只")
-            Toggle("只看强信号", isOn: $strongOnly)
-                .toggleStyle(.checkbox)
-                .font(AppFont.detailSmall)
-                .help("倍数 ≥ 门槛 ×2 的条目")
             HStack(spacing: 5) {
                 Image(systemName: "magnifyingglass").font(AppFont.detailSmall).foregroundStyle(.tertiary)
                 TextField("代码或名称", text: $search)

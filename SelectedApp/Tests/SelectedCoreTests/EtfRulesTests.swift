@@ -543,7 +543,14 @@ final class EtfRulesTests: XCTestCase {
         XCTAssertTrue(EtfPool.isValidCode("159915"))
         XCTAssertFalse(EtfPool.isValidCode("600519"))
         XCTAssertFalse(EtfPool.isValidCode("51030"))
-        XCTAssertEqual(EtfPool.builtin.filter { $0.group == .core }.count, 20)
-        XCTAssertEqual(EtfPool.builtin.count, 30)
+        // 2026-12-15 起：清单 = 13 个宽基指数的全部场内 ETF，不再分重点/观察
+        XCTAssertGreaterThan(EtfPool.builtin.count, 100)
+        XCTAssertEqual(EtfPool.builtin.filter { $0.group == .core }.count, EtfPool.builtin.count)
+        // 每只都必须：代码合法、代码唯一、指数类别非空
+        XCTAssertEqual(Set(EtfPool.builtin.map { $0.code }).count, EtfPool.builtin.count)
+        XCTAssertTrue(EtfPool.builtin.allSatisfy { EtfPool.isValidCode($0.code) })
+        XCTAssertTrue(EtfPool.builtin.allSatisfy { !$0.indexCategory.isEmpty })
+        // 覆盖的指数类别要够宽（宽基 + 板块）
+        XCTAssertGreaterThanOrEqual(Set(EtfPool.builtin.map { $0.indexCategory }).count, 12)
     }
 }

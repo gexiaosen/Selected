@@ -3,11 +3,14 @@ import SelectedCore
 
 // MARK: - 指数卡片行
 //
-// 全池 30 只按「跟踪指数」归类，一张卡一个指数：命中只数当大数字，下面是这组里
-// 每只的放量倍数迷你柱（命中=靛蓝）。点卡 = 清单只看这个指数，再点同卡回全池。
+// 一张卡一个跟踪指数：命中只数当大数字，下面是组内每只的倍数迷你柱（命中=靛蓝）。
+// 点卡 = 清单只看这个指数，再点同卡回全池。
 //
-// ⚠ 版面口径：卡宽 152 / 高 86，整行**横向滚动**而不是换行 —— 换行会把下面清单挤下去，
-//   而且 13 个指数在不同窗口宽度下会变成 2~4 行，页面高度跟着跳。
+// 排序口径（老板要求「按权威性」）：不按命中数，按**指数在市场里的地位**：
+//   ① 沪深300（最通用的业绩基准）② 上证50（沪市核心蓝筹）③ 中证A500（新一代行业中性宽基）
+//   ④ 中证500 ⑤ 中证1000（中盘 / 小盘基准）⑥ 中证800（大中盘合并）
+//   ⑦ 创业板指 ⑧ 创业板50 ⑨ 科创50（成长板块）⑩ 深证100 ⑪ 上证180 ⑫ 上证综指
+//   ⑬ 上证180金融（单一行业，垫底）
 struct EtfIndexCards: View {
     let rows: [EtfRow]
     let settings: EtfSettings
@@ -15,6 +18,11 @@ struct EtfIndexCards: View {
     let isLive: Bool
     let selection: String?
     let onSelect: (String?) -> Void
+
+    private static let authority = [
+        "沪深300", "上证50", "中证A500", "中证500", "中证1000", "中证800",
+        "创业板", "创业板50", "科创50", "深证100", "上证180", "上证综合", "上证180金融",
+    ]
 
     private struct Group: Identifiable {
         let id: String
@@ -29,12 +37,13 @@ struct EtfIndexCards: View {
         for row in rows { byIndex[row.fund.indexCategory, default: []].append(row) }
         return byIndex.map { name, list in
             let ratios = list.compactMap { ratio($0) }
-            let hits = list.filter { hit($0) }.count
-            return Group(id: name, count: list.count, hits: hits,
+            return Group(id: name, count: list.count, hits: list.filter { hit($0) }.count,
                          medianRatio: EtfMath.median(ratios), ratios: ratios)
         }
-        .sorted {
-            ($0.hits, $0.medianRatio ?? 0, $0.count) > ($1.hits, $1.medianRatio ?? 0, $1.count)
+        .sorted { a, b in
+            let ai = Self.authority.firstIndex(of: a.id) ?? Int.max
+            let bi = Self.authority.firstIndex(of: b.id) ?? Int.max
+            return ai == bi ? a.id < b.id : ai < bi
         }
     }
 
@@ -55,13 +64,11 @@ struct EtfIndexCards: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                card(id: nil, title: "全部指数", detail: "\(rows.count) 只",
-                     hits: totalHits, count: rows.count,
+                card(id: nil, title: "全部指数", hits: totalHits, count: rows.count,
                      median: EtfMath.median(rows.compactMap { ratio($0) }),
                      ratios: rows.compactMap { ratio($0) })
                 ForEach(groups) { g in
-                    card(id: g.id, title: g.id, detail: "\(g.count) 只",
-                         hits: g.hits, count: g.count,
+                    card(id: g.id, title: g.id, hits: g.hits, count: g.count,
                          median: g.medianRatio, ratios: g.ratios)
                 }
             }
@@ -71,8 +78,8 @@ struct EtfIndexCards: View {
         .scrollIndicators(.hidden)
     }
 
-    private func card(id: String?, title: String, detail: String,
-                      hits: Int, count: Int, median: Double?, ratios: [Double]) -> some View {
+    private func card(id: String?, title: String, hits: Int, count: Int,
+                      median: Double?, ratios: [Double]) -> some View {
         let isOn = selection == id
         let hit = hits > 0
         return Button { onSelect(id) } label: {
@@ -117,7 +124,7 @@ struct EtfIndexCards: View {
         .buttonStyle(.plain)
         .offset(y: isOn ? -2 : 0)
         .motionAware(Mot.value, value: isOn)
-        .help("\(title)：\(detail)，命中 \(hits) 只；点一下让清单只看这一组，再点回全池")
+        .help("\(title)：命中 \(hits) / \(count) 只；点一下让清单只看这一组，再点回全池")
     }
 }
 
@@ -148,11 +155,11 @@ struct EtfMiniBars: View {
 
 // MARK: - 单只分析面板
 //
-// 清单里已经有现价/涨跌，这里不再重复。面板只回答四件事：
+// 清单里已经有现价/涨跌/当日额，这里不重复罗列，而是回答四个问题：
 //   ① 今天这 5 分钟在历史里算多大（分位 + 基线分布）
 //   ② 这 5 分钟的钱是怎么进的（逐分钟柱）
-//   ③ 价、量、方向三条门槛各差多少（紧凑勾选）
-//   ④ 结论一句话
+//   ③ 价、量、方向三条门槛各差多少
+//   ④ 这只今天出过哪些信号（时间轴）
 struct EtfAnalysisPanel: View {
     let row: EtfRow
     let settings: EtfSettings
@@ -160,43 +167,37 @@ struct EtfAnalysisPanel: View {
     let verdict: String
     let onExpand: () -> Void
 
+    @State private var timeline: [Signal] = []
+
+    struct Signal: Identifiable {
+        let id: String
+        let ts: Date
+        let kind: String
+        let label: String
+        let ratio: Double
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 10) {
             header
-            HStack(spacing: 8) {
-                InsightMetric(label: "窗口涨跌",
-                              value: row.window.returnPct.map { String(format: "%+.3f%%", $0) } ?? "—",
-                              color: (row.window.returnPct ?? 0) >= 0 ? Sem.up : Sem.down)
-                InsightMetric(label: "方向差额",
-                              value: row.window.imbalance.map { String(format: "%+.0f%%", $0 * 100) } ?? "—",
-                              color: abs(row.window.imbalance ?? 0) >= settings.imbalance ? Sem.info : .secondary)
-                InsightMetric(label: "今日累计",
-                              value: row.cumulativeRatio.map { String(format: "%.2f×", $0) } ?? "—",
-                              color: (row.cumulativeRatio ?? 0) >= 1.5 ? Sem.warn : .secondary)
+            metrics
+            if isLive {
+                baselineBlock
+                minuteBlock
+                gateBlock
+            } else {
+                closedBlock
             }
-
-            baselineBlock
-            minuteBlock
-            gateBlock
-
+            timelineBlock
             Text(verdict)
-                .font(AppFont.bodySmall)
+                .font(AppFont.detailSmall)
                 .foregroundStyle(row.window.direction.isActionable ? Sem.info : .secondary)
                 .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: 8) {
-                Button("展开完整详情", action: onExpand)
-                    .btnSecondary()
-                    .help("看基线分布、逐分钟额与今天的信号时间轴；双击清单行同样打开")
-                Spacer(minLength: 0)
-                if let early = row.early {
-                    Text(early.label)
-                        .font(AppFont.micro)
-                        .foregroundStyle(Sem.warn)
-                        .lineLimit(1)
-                }
-            }
+            Button("展开完整详情", action: onExpand)
+                .btnSecondary()
+                .help("更大的分布图与逐分钟图；双击清单行同样打开")
         }
+        .task(id: "\(row.fund.code)-\(isLive)") { loadTimeline() }
     }
 
     private var header: some View {
@@ -212,13 +213,58 @@ struct EtfAnalysisPanel: View {
             }
             Spacer(minLength: 0)
             if let p = row.window.percentile {
-                Text(String(format: "同时段分位 %.0f%%", p * 100))
+                Text(String(format: "分位 %.0f%%", p * 100))
                     .font(AppFont.detailSmall)
                     .foregroundStyle(p >= 0.9 ? Sem.warn : .secondary)
                     .monospacedDigit()
-            } else {
-                Text("分位 —").font(AppFont.detailSmall).foregroundStyle(.tertiary)
             }
+        }
+    }
+
+    // 指标：清单里没有的那几项（现价/涨跌清单已有，不重复）
+    private var metrics: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                InsightMetric(label: "窗口成交额",
+                              value: row.window.amountYi.map { String(format: "%.2f 亿", $0) } ?? "—")
+                InsightMetric(label: "窗口涨跌",
+                              value: row.window.returnPct.map { String(format: "%+.3f%%", $0) } ?? "—",
+                              color: (row.window.returnPct ?? 0) >= 0 ? Sem.up : Sem.down)
+                InsightMetric(label: "方向差额",
+                              value: row.window.imbalance.map { String(format: "%+.0f%%", $0 * 100) } ?? "—",
+                              color: abs(row.window.imbalance ?? 0) >= settings.imbalance ? Sem.info : .secondary)
+            }
+            HStack(spacing: 6) {
+                InsightMetric(label: "窗口净额",
+                              value: row.window.netYi.map { String(format: "%+.2f 亿", $0) } ?? "—",
+                              color: (row.window.netYi ?? 0) >= 0 ? Sem.up : Sem.down)
+                InsightMetric(label: "累计放量",
+                              value: row.cumulativeRatio.map { String(format: "%.2f×", $0) } ?? "—",
+                              color: (row.cumulativeRatio ?? 0) >= settings.volumeRatio ? Sem.warn : .secondary)
+                InsightMetric(label: "基线天数",
+                              value: "\(row.window.baselineDays) 日",
+                              color: row.window.baselineDays >= settings.baselineMinDays ? .secondary : Sem.warn)
+            }
+        }
+    }
+
+    // 收盘：窗口类指标不存在，改说当日与基线状态，不留大片空白
+    private var closedBlock: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                InsightMetric(label: "当日成交额",
+                              value: row.quote.map { String(format: "%.1f 亿", $0.amountYuan / 1e8) } ?? "—")
+                InsightMetric(label: "日内涨跌",
+                              value: row.quote.map { String(format: "%+.2f%%", $0.pct) } ?? "—",
+                              color: (row.quote?.pct ?? 0) >= 0 ? Sem.up : Sem.down)
+                InsightMetric(label: "五档失衡",
+                              value: row.quote?.book?.imbalance.map { String(format: "%+.0f%%", $0 * 100) } ?? "—",
+                              color: (row.quote?.book?.imbalance ?? 0) >= 0 ? Sem.up : Sem.down)
+            }
+            Text("已收盘：窗口类指标（放量倍数、分位、逐分钟）在下一个连续交易时段重新判定，现在看当日累计口径。")
+                .font(AppFont.micro)
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -229,32 +275,30 @@ struct EtfAnalysisPanel: View {
                 Text("基线分布")
                     .font(AppFont.micro.weight(.semibold))
                     .foregroundStyle(.tertiary)
-                Text("\(row.window.baselineDays) 日同时段 · \(settings.baselineStat.title)")
+                Text("\(row.window.baselineDays) 日同时段")
                     .font(AppFont.micro)
                     .foregroundStyle(.tertiary)
                 Spacer(minLength: 0)
                 if let a = row.window.amountYi, let m = row.window.baselineP50Yi, m > 0 {
-                    Text(String(format: "%.2f 亿 · 中位的 %.1f 倍", a, a / m))
+                    Text(String(format: "中位的 %.1f 倍", a / m))
                         .font(AppFont.micro)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
             }
-            EtfBaselineScale(p10: row.window.baselineP10Yi,
-                             p50: row.window.baselineP50Yi,
-                             p90: row.window.baselineP90Yi,
-                             peak: row.window.baselineMaxYi,
+            EtfBaselineScale(p10: row.window.baselineP10Yi, p50: row.window.baselineP50Yi,
+                             p90: row.window.baselineP90Yi, peak: row.window.baselineMaxYi,
                              today: row.window.amountYi)
             HStack(spacing: 10) {
-                scaleLegend("P10", row.window.baselineP10Yi)
-                scaleLegend("中位", row.window.baselineP50Yi)
-                scaleLegend("P90", row.window.baselineP90Yi)
-                scaleLegend("最高", row.window.baselineMaxYi)
+                legend("P10", row.window.baselineP10Yi)
+                legend("中位", row.window.baselineP50Yi)
+                legend("P90", row.window.baselineP90Yi)
+                legend("最高", row.window.baselineMaxYi)
             }
         }
     }
 
-    private func scaleLegend(_ label: String, _ value: Double?) -> some View {
+    private func legend(_ label: String, _ value: Double?) -> some View {
         HStack(spacing: 3) {
             Text(label).font(AppFont.micro).foregroundStyle(.tertiary)
             Text(value.map { String(format: "%.2f", $0) } ?? "—")
@@ -278,7 +322,7 @@ struct EtfAnalysisPanel: View {
                         .font(AppFont.micro).foregroundStyle(.secondary).monospacedDigit()
                 }
             }
-            EtfMinuteBars(values: row.window.minuteAmountsYi ?? [], height: 34)
+            EtfMinuteBars(values: row.window.minuteAmountsYi ?? [], height: 30)
         }
     }
 
@@ -311,6 +355,60 @@ struct EtfAnalysisPanel: View {
         .background(Tok.chip, in: Capsule())
     }
 
+    // ④ 今日信号时间轴
+    private var timelineBlock: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("今日信号 \(timeline.count)")
+                .font(AppFont.micro.weight(.semibold))
+                .foregroundStyle(.tertiary)
+            if timeline.isEmpty {
+                Text("这只今天还没有落库信号。命中门槛的那一分钟才会写一条。")
+                    .font(AppFont.micro)
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(timeline) { item in
+                            HStack(spacing: 6) {
+                                Text(ChinaTime.hhmmss(item.ts))
+                                    .font(AppFont.monoSmall)
+                                    .foregroundStyle(.secondary)
+                                Text(item.kind == "early" ? "早期" : "确认")
+                                    .font(AppFont.micro)
+                                    .foregroundStyle(item.kind == "early" ? Sem.warn : Sem.info)
+                                    .frame(width: 26, alignment: .leading)
+                                Text(item.label)
+                                    .font(AppFont.micro)
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                                Text(String(format: "%.2f×", item.ratio))
+                                    .font(AppFont.monoSmall)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                            .padding(.vertical, 3)
+                            if item.id != timeline.last?.id { TableRule() }
+                        }
+                    }
+                }
+                .frame(maxHeight: 96)
+            }
+        }
+    }
+
+    private func loadTimeline() {
+        let events = EtfStore.events(day: ChinaTime.day(), limit: 800)
+        var out: [Signal] = []
+        for e in events {
+            guard let data = e.payload.data(using: .utf8),
+                  let o = try? JSONDecoder().decode(EtfObservation.self, from: data),
+                  o.code == row.fund.code else { continue }
+            out.append(Signal(id: "e\(e.id)", ts: e.ts, kind: e.kind, label: o.label, ratio: o.ratio))
+        }
+        timeline = out.sorted { $0.ts > $1.ts }
+    }
+
     private func directionColor(_ d: EtfDirection) -> Color {
         switch d {
         case .buy: return Sem.up
@@ -333,6 +431,7 @@ struct InsightMetric: View {
             Text(label)
                 .font(AppFont.micro)
                 .foregroundStyle(.tertiary)
+                .lineLimit(1)
             Text(value)
                 .font(AppFont.numeric(AppFont.bodySmall).weight(.medium))
                 .foregroundStyle(color)
@@ -346,7 +445,7 @@ struct InsightMetric: View {
     }
 }
 
-/// 基线分布轴：一条灰轨 + P10/中位/P90/最高 四根刻度 + 今天的位置（靛蓝针）
+/// 基线分布轴：一条灰轨 + P10/中位/P90/最高 刻度 + 今天的位置（靛蓝针）
 struct EtfBaselineScale: View {
     let p10: Double?
     let p50: Double?
@@ -427,9 +526,117 @@ struct EtfMinuteBars: View {
     }
 }
 
+// MARK: - 指数 / 全池分析面板
+//
+// 只给**指标**，不列清单（清单在左边已经是了）。
+struct EtfGroupPanel: View {
+    let title: String
+    let rows: [EtfRow]
+    let settings: EtfSettings
+    let isLive: Bool
+
+    private var values: [Double] {
+        rows.compactMap { isLive ? $0.window.ratio : ($0.cumulativeRatio ?? $0.window.ratio) }
+    }
+
+    private var hits: Int {
+        rows.filter { row in
+            if isLive {
+                return (row.window.ratio ?? 0) >= settings.volumeRatio
+                    && (row.window.amountYi ?? 0) >= settings.minWindowYi
+            }
+            return (row.cumulativeRatio ?? 0) >= settings.volumeRatio
+        }.count
+    }
+
+    private var ups: Int { rows.filter { ($0.quote?.pct ?? 0) > 0 }.count }
+    private var downs: Int { rows.filter { ($0.quote?.pct ?? 0) < 0 }.count }
+    private var totalYi: Double { rows.compactMap { $0.quote?.amountYuan }.reduce(0, +) / 1e8 }
+
+    /// 倍数分档：直方图比列表更能一眼看出「是普遍放量，还是个别异常」
+    private var buckets: [(label: String, count: Int)] {
+        let edges: [(String, (Double) -> Bool)] = [
+            ("<1×", { $0 < 1 }),
+            ("1–1.5×", { $0 >= 1 && $0 < 1.5 }),
+            ("1.5–2.5×", { $0 >= 1.5 && $0 < 2.5 }),
+            ("2.5–4×", { $0 >= 2.5 && $0 < 4 }),
+            ("≥4×", { $0 >= 4 }),
+        ]
+        return edges.map { (label, test) in (label, values.filter(test).count) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(AppFont.body.weight(.semibold))
+                Text("\(rows.count) 只")
+                    .font(AppFont.detailSmall)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Text(isLive ? "窗口口径" : "收盘看累计")
+                    .font(AppFont.micro)
+                    .foregroundStyle(.tertiary)
+            }
+
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    InsightMetric(label: isLive ? "命中" : "累计达标",
+                                  value: "\(hits) / \(rows.count)",
+                                  color: hits > 0 ? Sem.info : .secondary)
+                    InsightMetric(label: isLive ? "中位放量" : "中位累计",
+                                  value: EtfMath.median(values).map { String(format: "%.2f×", $0) } ?? "—",
+                                  color: (EtfMath.median(values) ?? 0) >= settings.volumeRatio ? Sem.warn : .secondary)
+                    InsightMetric(label: "当日合计", value: String(format: "%.0f 亿", totalYi))
+                }
+                HStack(spacing: 6) {
+                    InsightMetric(label: "最高", value: values.max().map { String(format: "%.2f×", $0) } ?? "—",
+                                  color: (values.max() ?? 0) >= settings.volumeRatio ? Sem.warn : .secondary)
+                    InsightMetric(label: "最低", value: values.min().map { String(format: "%.2f×", $0) } ?? "—")
+                    InsightMetric(label: "上涨 / 下跌", value: "\(ups) / \(downs)",
+                                  color: ups >= downs ? Sem.up : Sem.down)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(isLive ? "倍数分布（窗口）" : "倍数分布（累计）")
+                    .font(AppFont.micro.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                let peak = max(buckets.map { $0.count }.max() ?? 1, 1)
+                ForEach(Array(buckets.enumerated()), id: \.offset) { _, b in
+                    HStack(spacing: 6) {
+                        Text(b.label)
+                            .font(AppFont.micro)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 52, alignment: .leading)
+                            .monospacedDigit()
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Tok.dim.opacity(0.28)).frame(height: 6)
+                                Capsule()
+                                    .fill(b.label == "<1×" ? Tok.dim : Sem.info)
+                                    .frame(width: max(b.count == 0 ? 0 : 3,
+                                                      geo.size.width * CGFloat(b.count) / CGFloat(peak)),
+                                           height: 6)
+                            }
+                            .frame(height: 6)
+                        }
+                        .frame(height: 6)
+                        Text("\(b.count)")
+                            .font(AppFont.micro)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .frame(width: 22, alignment: .trailing)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // MARK: - 完整详情弹窗
 //
-// 比分析卡多出来的：六格指标全览 + 更大的分布轴/逐分钟图 + 今天这只的信号时间轴。
+// 比分析卡多出来的：更大的分布轴/逐分钟图 + 今天这只的完整信号时间轴。
 struct EtfFundSheetView: View {
     let row: EtfRow
     let settings: EtfSettings
@@ -523,7 +730,7 @@ struct EtfFundSheetView: View {
                                     Text(ChinaTime.hhmmss(item.ts))
                                         .font(AppFont.monoSmall)
                                         .foregroundStyle(.secondary)
-                                    Text(item.kind == "early" ? "早期" : (item.kind == "pool" ? "全池" : "确认"))
+                                    Text(item.kind == "early" ? "早期" : "确认")
                                         .font(AppFont.micro)
                                         .foregroundStyle(item.kind == "early" ? Sem.warn : Sem.info)
                                         .frame(width: 30, alignment: .leading)
@@ -563,8 +770,7 @@ struct EtfFundSheetView: View {
     }
 
     private func loadTimeline() {
-        let events = EtfStore.events(day: ChinaTime.day(), limit: 600)
-            .filter { $0.symbol == row.fund.code || $0.symbol.isEmpty == false && $0.symbol == row.fund.code }
+        let events = EtfStore.events(day: ChinaTime.day(), limit: 800)
         var out: [(Date, String, String, Double)] = []
         for e in events {
             guard let data = e.payload.data(using: .utf8),
@@ -573,129 +779,5 @@ struct EtfFundSheetView: View {
             out.append((e.ts, e.kind, o.label, o.ratio))
         }
         timeline = out.sorted { $0.0 > $1.0 }
-    }
-}
-// MARK: - 指数 / 全池概览面板
-//
-// 「点指数卡 → 右边跟着变」显示的就是这块：这一组整体在干什么。
-// 没有选具体基金时占位，选了具体基金后换成 `EtfAnalysisPanel`。
-struct EtfGroupPanel: View {
-    let title: String                 // 指数名 或「全池」
-    let rows: [EtfRow]                // 已按指数筛过的行
-    let settings: EtfSettings
-    let isLive: Bool
-    let onPick: (String) -> Void      // 点组内某只 → 切到它的分析
-
-    private struct Item: Identifiable {
-        let id: String
-        let name: String
-        let code: String
-        let value: Double?            // 盘中=放量倍数，收盘=累计放量
-        let amount: Double?
-        let hit: Bool
-    }
-
-    private var items: [Item] {
-        rows.map { row in
-            let v = isLive ? row.window.ratio : (row.cumulativeRatio ?? row.window.ratio)
-            let hit = isLive
-                ? (row.window.ratio ?? 0) >= settings.volumeRatio && (row.window.amountYi ?? 0) >= settings.minWindowYi
-                : (row.cumulativeRatio ?? 0) >= settings.volumeRatio
-            return Item(id: row.fund.code, name: row.fund.name, code: row.fund.code,
-                        value: v, amount: row.window.amountYi, hit: hit)
-        }
-        .sorted { ($0.value ?? -1) > ($1.value ?? -1) }
-    }
-
-    private var hits: Int { items.filter { $0.hit }.count }
-    private var median: Double? { EtfMath.median(items.compactMap { $0.value }) }
-    private var totalYi: Double? {
-        let list = rows.compactMap { $0.window.amountYi }
-        return list.isEmpty ? nil : list.reduce(0, +)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(title)
-                    .font(AppFont.body.weight(.semibold))
-                Text("\(rows.count) 只")
-                    .font(AppFont.detailSmall)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-                Text(isLive ? "窗口口径" : "收盘看累计")
-                    .font(AppFont.micro)
-                    .foregroundStyle(.tertiary)
-            }
-
-            HStack(spacing: 8) {
-                InsightMetric(label: isLive ? "命中" : "累计达标",
-                              value: "\(hits) / \(rows.count)",
-                              color: hits > 0 ? Sem.info : .secondary)
-                InsightMetric(label: isLive ? "中位放量" : "中位累计",
-                              value: median.map { String(format: "%.2f×", $0) } ?? "—",
-                              color: (median ?? 0) >= settings.volumeRatio ? Sem.warn : .secondary)
-                InsightMetric(label: "合计额",
-                              value: totalYi.map { String(format: "%.1f 亿", $0) } ?? "—")
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(isLive ? "组内放量倍数（门槛 \(String(format: "%.2f", settings.volumeRatio))×）"
-                            : "组内累计放量（门槛 \(String(format: "%.2f", settings.volumeRatio))×）")
-                    .font(AppFont.micro.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(items) { item in
-                            Button { onPick(item.code) } label: {
-                                HStack(spacing: 6) {
-                                    Circle()
-                                        .fill(item.hit ? Sem.info : Tok.dim)
-                                        .frame(width: 4, height: 4)
-                                    Text(item.name)
-                                        .font(AppFont.detailSmall)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                    Spacer(minLength: 4)
-                                    EtfRatioBar(value: item.value, threshold: settings.volumeRatio)
-                                    Text(item.value.map { String(format: "%.2f×", $0) } ?? "—")
-                                        .font(AppFont.micro)
-                                        .foregroundStyle(item.hit ? Sem.info : .secondary)
-                                        .monospacedDigit()
-                                        .frame(width: 40, alignment: .trailing)
-                                }
-                                .padding(.vertical, 3)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .help("看 \(item.name) 的详细分析")
-                            if item.id != items.last?.id { TableRule() }
-                        }
-                    }
-                }
-                .frame(maxHeight: .infinity)
-            }
-        }
-    }
-}
-
-/// 一行小比值条：宽度按该组最大值归一（只在组内比较，不跨组）
-struct EtfRatioBar: View {
-    let value: Double?
-    let threshold: Double
-
-    var body: some View {
-        GeometryReader { geo in
-            let v = value ?? 0
-            let cap = max(threshold * 1.6, 1)
-            ZStack(alignment: .leading) {
-                Capsule().fill(Tok.dim.opacity(0.35)).frame(height: 4)
-                Capsule()
-                    .fill(v >= threshold ? Sem.info : Tok.dim)
-                    .frame(width: max(2, geo.size.width * CGFloat(min(v / cap, 1))), height: 4)
-            }
-            .frame(height: 4)
-        }
-        .frame(width: 46, height: 4)
     }
 }
