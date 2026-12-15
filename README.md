@@ -70,7 +70,7 @@ bash SelectedApp/Scripts/make-dmg.sh SelectedApp/dist/Selected.app \
 ├── scripts/              # 数据备份与校验
 ├── docs/
 │   ├── 功能说明.md        # 功能与口径
-│   └── specs/            # 设计取舍 —— 1 份
+│   └── specs/            # 设计取舍 —— 2 份
 └── README.md
 ```
 

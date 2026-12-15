@@ -16,6 +16,49 @@ struct EmptyStateView: View {
     var action: (() -> Void)?
 
     var body: some View {
+        if compact { compactBody } else { fullBody }
+    }
+
+    /// 紧凑档：卡片里的"这一格还没数据"。
+    ///
+    /// ⚠ 原生 `ContentUnavailableView` 压到 90pt 时，大图标和标题会被挤掉，
+    ///   只剩一行灰字漂在白卡里 —— 看着像渲染失败，不像"等待生成"。
+    ///   这里改成「图标块 + 标题 + 说明」三行左对齐，外面套一块 sunken 底，
+    ///   与白卡分层，读者一眼知道这是"占位"而不是"内容"。
+    private var compactBody: some View {
+        // ⚠ 试过给这块加 `Tok.sunken` 底 + 图标小方块：落在白卡上就是一块灰斑
+        //   （底和卡面明度差太小，只显得脏），反而比一行灰字更像渲染错误。
+        //   最终只留图标 + 两行文字，靠图标和字重区分"占位"，不靠底衬。
+        HStack(alignment: .top, spacing: 9) {
+            Image(systemName: icon)
+                .font(AppFont.glyph(13))
+                .foregroundStyle(Tok.dim)
+                .padding(.top, 1)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(AppFont.body)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Tok.labelSecondary)
+                if let hint {
+                    Text(hint)
+                        .font(AppFont.detailSmall)
+                        .foregroundStyle(Tok.dim)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let actionTitle, let action {
+                    Button(actionTitle, action: action)
+                        .btnSecondary()
+                        .disabled(actionDisabled)
+                        .padding(.top, 3)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var fullBody: some View {
         ContentUnavailableView {
             Label(title, systemImage: icon)
         } description: {

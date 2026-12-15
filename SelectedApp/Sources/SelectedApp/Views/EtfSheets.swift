@@ -1,140 +1,28 @@
 import SwiftUI
 import SelectedCore
 
-// MARK: - ETF 参数
-
-/// 监控阈值编辑。保存后**立即**生效（重载进采样循环），不重启。
-struct EtfSettingsSheet: View {
-    let monitor: EtfMonitor
-    @Binding var isPresented: Bool
-    @State private var draft = EtfSettings()
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("监控参数")
-                .font(.title3.bold())
-            Text("采样固定 5 秒（与自选提醒同一节奏）。阈值改动会重置连续确认计数 —— 旧确认不能沿用新规则。")
-                .font(AppFont.detailSmall)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: 18) {
-                Toggle("开启盘中监测", isOn: $draft.enabled)
-                    .toggleStyle(.switch)
-                Toggle("命中时发系统通知", isOn: $draft.notifyEnabled)
-                    .toggleStyle(.switch)
-            }
-
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 9) {
-                Group {
-                    sectionTitle("标准窗口（\(draft.windowMinutes) 分钟）")
-                    numberRow("窗口长度", "分钟", value: $draft.windowMinutes, format: .number, range: 1...15)
-                    numberRow("放量门槛", "倍", value: $draft.volumeRatio, format: .number.precision(.fractionLength(2)))
-                    numberRow("方向差额门槛", "%", value: percentBinding($draft.imbalance), format: .number.precision(.fractionLength(0)))
-                    numberRow("窗口成交额门槛", "亿元", value: $draft.minWindowYi, format: .number.precision(.fractionLength(1)))
-                    numberRow("有效覆盖门槛", "%", value: percentBinding($draft.minCoverage), format: .number.precision(.fractionLength(0)))
-                    numberRow("共振广度门槛", "%", value: percentBinding($draft.minBreadth), format: .number.precision(.fractionLength(0)))
-                    numberRow("连续确认", "个新分钟", value: $draft.confirmMinutes, format: .number, range: 1...5)
-                    numberRow("同类冷却", "分钟", value: $draft.cooldownMinutes, format: .number, range: 1...120)
-                }
-                Group {
-                    sectionTitle("单只集中放量")
-                    Toggle("开启", isOn: $draft.activityEnabled).toggleStyle(.switch).gridCellColumns(2)
-                    numberRow("放量门槛", "倍", value: $draft.activityVolumeRatio, format: .number.precision(.fractionLength(1)))
-                    numberRow("成交额门槛", "亿元", value: $draft.activityMinYi, format: .number.precision(.fractionLength(1)))
-                }
-                Group {
-                    sectionTitle("早期预警（1 / 3 分钟短窗口）")
-                    Toggle("开启", isOn: $draft.earlyEnabled).toggleStyle(.switch).gridCellColumns(2)
-                    numberRow("1 分钟成交额门槛", "亿元", value: $draft.earlyMinYi, format: .number.precision(.fractionLength(1)))
-                    numberRow("放量门槛", "倍", value: $draft.earlyVolumeRatio, format: .number.precision(.fractionLength(1)))
-                }
-            }
-
-            Text("「重点」ETF 参与全池方向与共振，「观察」只做单只观察。规则强度不是概率；所有结论都是规则观察，不构成身份认定。")
-                .font(AppFont.detailSmall)
-                .foregroundStyle(.tertiary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack {
-                Button("恢复默认") {
-                    draft = EtfSettings()
-                }
-                .btnSecondary()
-                Spacer()
-                Button("取消") { isPresented = false }
-                    .btnSecondary()
-                Button("保存") {
-                    EtfStore.saveSettings(draft)
-                    monitor.reloadConfig()
-                    isPresented = false
-                }
-                .btnPrimary()
-            }
-        }
-        .padding(20)
-        .frame(width: 560)
-        .onAppear { draft = monitor.settings }
-    }
-
-    /// 百分比口径：模型里存 0–1，界面显示 0–100（避免用户按 0.12 填成 0.0012）
-    private func percentBinding(_ value: Binding<Double>) -> Binding<Double> {
-        Binding(get: { value.wrappedValue * 100 },
-                set: { value.wrappedValue = $0 / 100 })
-    }
-
-    private func sectionTitle(_ text: String) -> some View {
-        Text(text)
-            .font(AppFont.detail.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .gridCellColumns(2)
-            .padding(.top, 4)
-    }
-
-    private func numberRow(_ title: String, _ unit: String, value: Binding<Double>,
-                           format: FloatingPointFormatStyle<Double>,
-                           range: ClosedRange<Double>? = nil) -> some View {
-        GridRow {
-            Text(title).font(AppFont.bodySmall)
-            HStack(spacing: 6) {
-                TextField("", value: value, format: format)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 78)
-                    .multilineTextAlignment(.trailing)
-                Text(unit).font(AppFont.detailSmall).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func numberRow(_ title: String, _ unit: String, value: Binding<Int>,
-                           format: IntegerFormatStyle<Int>,
-                           range: ClosedRange<Int>? = nil) -> some View {
-        GridRow {
-            Text(title).font(AppFont.bodySmall)
-            HStack(spacing: 6) {
-                TextField("", value: value, format: format)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 78)
-                    .multilineTextAlignment(.trailing)
-                Text(unit).font(AppFont.detailSmall).foregroundStyle(.secondary)
-            }
-        }
-    }
-}
-
 // MARK: - 监控清单
 
 struct EtfPoolSheet: View {
     let monitor: EtfMonitor
     @Binding var isPresented: Bool
 
-    @State private var funds: [EtfFund] = []
+    // ⚠ 首帧就要有数据：早先用 `@State = []` + `.onAppear { funds = monitor.pool }` 填，
+    //   而 onAppear 跑在 sheet 的出场动画事务里 —— 空列表 → 20 行是在**动画中途**发生的，
+    //   系统会把它当成尺寸变化再补一次弹簧，底部那一排（恢复内置清单/完成）就被顶一下。
+    @State private var funds: [EtfFund]
     @State private var newCode = ""
     @State private var newName = ""
     @State private var newIndex = ""
     @State private var newGroup: EtfGroup = .watch
     @State private var message: String?
     @State private var adding = false
+
+    init(monitor: EtfMonitor, isPresented: Binding<Bool>) {
+        self.monitor = monitor
+        self._isPresented = isPresented
+        self._funds = State(initialValue: monitor.pool)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -144,6 +32,7 @@ struct EtfPoolSheet: View {
                  + "同一跟踪指数可有多只基金，共振按指数类别去重。")
                 .font(AppFont.detailSmall)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             ScrollView {
                 VStack(spacing: 0) {
@@ -203,9 +92,14 @@ struct EtfPoolSheet: View {
                     .disabled(adding)
             }
 
-            if let message {
-                Text(message).font(AppFont.detailSmall).foregroundStyle(Sem.warn)
-            }
+            // ⚠ 固定占位：`if let message` 会在校验失败时把整张 sheet 撑高一格，
+            //   底部按钮跟着上跳 —— 同一类"弹一下"。这里永远占 15pt，只换文字。
+            Text(message ?? " ")
+                .font(AppFont.detailSmall)
+                .foregroundStyle(message == nil ? Color.clear : Sem.warn)
+                .lineLimit(1)
+                .frame(height: 15, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack {
                 Button("恢复内置清单") {
@@ -221,7 +115,12 @@ struct EtfPoolSheet: View {
         }
         .padding(20)
         .frame(width: 640)
-        .onAppear { funds = monitor.pool }
+        .onAppear {
+            if funds.map(\.code) != monitor.pool.map(\.code) {
+                var t = Transaction(); t.disablesAnimations = true
+                withTransaction(t) { funds = monitor.pool }
+            }
+        }
     }
 
     private func bindingGroup(at index: Int) -> Binding<EtfGroup> {

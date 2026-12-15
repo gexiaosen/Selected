@@ -235,10 +235,15 @@ enum Sem {
     /// 信号类型（唯一入口）——入参是 Core 的枚举；
     /// `unverified` 与 `nil`（缺失/空串/未识别）都落灰（≡ 原先的 `default`）
     static func signal(_ type: SignalType?) -> Color {
+        // 三档按**强度**排成梯度：墨 → 靛 → 石墨灰。
+        // ⚠ 2026-12-15：原来是最强=墨 / 持续=石墨 / 脉冲=**橙**。橙色在本 App 已被
+        //   「黄灯 / 中风险 / 失败重试」占用，脉冲只是"轮次间消失"的弱信号，不是警告；
+        //   而它是数量最多的一段（8/12），一条长橙条把整屏的色觉预算全吃掉。
+        //   改成靛青后语义是"强度递减"，也把强调色带进了内容区。
         switch type {
         case .strongest: return accent
-        case .consensus: return info
-        case .pulse: return warn
+        case .consensus: return brand
+        case .pulse: return info
         case .unverified: return .gray
         case nil: return .gray
         }
@@ -278,9 +283,51 @@ enum Tok {
         light: Color(hex: ThemeColors.neutral(dark: false).glass).opacity(0.74),
         dark: Color(hex: ThemeColors.neutral(dark: true).glass).opacity(0.80))
 
-    /// 内容层卡片底：整窗玻璃上的**极淡中性灰**（MiscKit 同款；不再是白色）
-    static let cardFill = Color.adaptive(light: Color.black.opacity(0.04),
-                                         dark: Color.white.opacity(0.055))
+    // MARK: 空气层（air mesh 的四个控制点）
+    //
+    // 规范：空气底不是一块纯灰，是「冷灰 + 冰蓝 + 暖银 + 淡薄荷」四色极淡混合。
+    // ⚠ 只画在 `WindowGlass` 的底衬**之上**、玻璃**之下**，且彩度压到肉眼几乎读不出色相 ——
+    //   它的作用是让"白"有温度、让白卡能浮起来，不是让界面变彩色。
+    //   任何一档 alpha 上调前先看 `sample-dashboard.png` 的观感，别当成调色盘。
+    // ⚠ 2026-12-15 老板实机反馈「背景一块一块发绿」：初版 alpha 0.85–0.95 + 半径 0.55×窗宽，
+    //   在 1900pt 宽窗里直接把色相铺成色斑。这里一律压到 0.30–0.40，半径收到 0.35×宽 ——
+    //   目标是"看不出颜色、只觉得白得不一样"，色相任何一处读得出来就是过头。
+    static let airBase = Color.adaptive(
+        light: Color(hex: 0xEDEFF3), dark: Color(hex: 0x121316))
+    static let airCool = Color.adaptive(
+        light: Color(hex: 0xE4ECF4).opacity(0.40), dark: Color(hex: 0x1B2430).opacity(0.55))
+    static let airWarm = Color.adaptive(
+        light: Color(hex: 0xF1EEEA).opacity(0.38), dark: Color(hex: 0x232120).opacity(0.50))
+    static let airMint = Color.adaptive(
+        light: Color(hex: 0xE3F0EA).opacity(0.30), dark: Color(hex: 0x1A231F).opacity(0.45))
+
+    /// 内容层卡片底：**近白卡面**（Liquid Glass 语言：内容层不透明、空气底透亮，玻璃只留给控制层）
+    /// - 浅色：白 0.92 —— 挡住底层玻璃，仍带 8% 透感，卡片与空气底同处一个光
+    /// - 深色：`#1E1F23` 0.94 —— 比底衬更暗一档，卡片"沉下去"
+    /// - HC：两档各自再压一档不透明度，保证边界看得清
+    static let cardFill = Color.adaptive(light: Color(hex: 0xFFFFFF).opacity(0.92),
+                                         dark: Color(hex: 0x1E1F23).opacity(0.94),
+                                         highContrastLight: Color(hex: 0xFFFFFF).opacity(0.98),
+                                         highContrastDark: Color(hex: 0x1A1A1E).opacity(0.98))
+
+    /// 卡片顶部高光边（0.5pt，白 → 透明）。模仿玻璃边缘受光，
+    /// 让"白卡"和"玻璃控件"看上去被同一束光打亮 —— 少了它白卡会显得像贴纸。
+    static let rim = Color.adaptive(light: Color.white.opacity(0.92),
+                                    dark: Color.white.opacity(0.10),
+                                    highContrastLight: Color.white.opacity(1.0),
+                                    highContrastDark: Color.white.opacity(0.16))
+
+    /// 侧栏底：一档极淡的中性色 + 右缘发丝线。
+    /// 整窗已经是玻璃，侧栏再叠一层"略带灰"的底，内容区的白卡才会从侧栏里浮出来；
+    /// 没有这一层，白卡和侧栏是同一片白，边界只剩一条投影。
+    static let sideRail = Color.adaptive(light: Color.black.opacity(0.035),
+                                        dark: Color.white.opacity(0.045),
+                                        highContrastLight: Color.black.opacity(0.070),
+                                        highContrastDark: Color.white.opacity(0.080))
+
+    /// 卡片投影（浅色极淡、深色加重才看得出轮廓）
+    static let cardShadow = Color.adaptive(light: Color.black.opacity(0.10),
+                                           dark: Color.black.opacity(0.50))
     /// 侧栏选中 pill：浅色用中性灰（不是白），深色用白纱；hover 更淡一档
     static let pillFill = Color.adaptive(light: Color.black.opacity(0.085),
                                          dark: Color.white.opacity(0.12))
@@ -312,7 +359,7 @@ enum Tok {
     static let skeleton = Color.surface(light: 0.100, dark: 0.120,
                                         highContrastLight: 0.160, highContrastDark: 0.220)
     /// 细线（分隔线 / 图表网格线 / 坐标轴）
-    static let hairline = Color.surface(light: 0.120, dark: 0.160,
+    static let hairline = Color.surface(light: 0.080, dark: 0.130,
                                         highContrastLight: 0.220, highContrastDark: 0.300)
     /// 控件描边（输入框 / 日期格 / 进度条槽）
     static let stroke = Color.surface(light: 0.180, dark: 0.240,
@@ -460,6 +507,21 @@ enum AppFont {
     }
     /// 图标字号（SF Symbol：工具栏 16 / 空态与引导 28~52）
     static func glyph(_ size: CGFloat) -> Font { .system(size: size) }
+}
+
+// MARK: - 圆角体系（同心）
+//
+// 公式：内圆角 = 外圆角 − 内边距。桌面窗口比手机小一档，外卡取 22（样张口径），
+// 内嵌块 12（14pt 内边距）、小图标井 9（12pt 内边距）。一律 .continuous。
+enum Radius {
+    /// 内容卡片
+    static let card: CGFloat = 22
+    /// 卡内嵌块 / 表格容器
+    static let tile: CGFloat = 12
+    /// 图标井 / 小徽章底
+    static let well: CGFloat = 9
+    /// 浮层（搜索面板、提示块）
+    static let panel: CGFloat = 16
 }
 
 // MARK: - 弹窗尺寸

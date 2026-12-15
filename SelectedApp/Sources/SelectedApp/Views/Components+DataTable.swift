@@ -14,8 +14,9 @@ enum TableMetrics {
     /// 普通/数字单元格：12pt
     static let rowFont = AppFont.bodySmall
     static let rowNumericFont = AppFont.numeric(AppFont.bodySmall)
-    static let headerHeight: CGFloat = 28
-    static let rowHeight: CGFloat = 30
+    static let headerHeight: CGFloat = 26
+    /// 行高：30 → 34（白卡上给数字一点呼吸；再高就不适合盘中扫表）
+    static let rowHeight: CGFloat = 34
 }
 
 struct TableRule: View {

@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  :root{
+    --ink:#111114; --titanium:#63636A; --label2:#8A8A93;
+    --up:#C12C1F; --down:#147828; --warn:#9C5807;
+    --a1:#2E4A6B; --a1w:rgba(46,74,107,.10);
+    --a2:#24595E; --a2w:rgba(36,89,94,.10);
+    --a3:#4B3F6B; --a3w:rgba(75,63,107,.10);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    width:1980px;font-family:-apple-system,"SF Pro Text","PingFang SC",sans-serif;
+    color:var(--ink);background:#ECEDF0;padding:28px 28px 34px;
+  }
+  /* 空气层：四色极淡 mesh */
+  .air{
+    background:
+      radial-gradient(900px 520px at 12% 4%, rgba(228,236,244,.95), transparent 62%),
+      radial-gradient(760px 460px at 88% 8%, rgba(241,238,234,.95), transparent 60%),
+      radial-gradient(820px 520px at 70% 96%, rgba(227,240,234,.85), transparent 64%),
+      linear-gradient(180deg,#F3F4F6 0%,#F1F2F5 100%);
+  }
+  .airband{height:96px;border-radius:22px;box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 1px 3px rgba(17,17,20,.05);margin-bottom:22px;display:flex;align-items:center;padding:0 22px;gap:14px}
+  .airband span{font-size:12.5px;color:var(--titanium);letter-spacing:.2px}
+  .airband b{font-size:12.5px;font-weight:600;color:var(--ink)}
+
+  .grid{display:flex;gap:22px}
+  .panel{flex:1;border-radius:22px;padding:20px 20px 22px;box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 1px 3px rgba(17,17,20,.06)}
+  .hd{display:flex;align-items:baseline;gap:10px;margin-bottom:16px}
+  .hd b{font-size:15px;font-weight:600}
+  .hd code{font:12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--titanium);background:rgba(255,255,255,.7);padding:4px 7px;border-radius:6px}
+  .hd em{font-style:normal;font-size:12px;color:var(--label2);margin-left:auto}
+
+  .card{
+    background:rgba(255,255,255,.92);border-radius:22px;padding:18px 18px 16px;
+    box-shadow:0 0 0 .5px rgba(17,17,20,.06),0 3px 10px rgba(17,17,20,.06);
+  }
+  .title{display:flex;align-items:center;gap:9px;font-size:17px;font-weight:600;margin-bottom:3px}
+  .bar{width:3px;height:17px;border-radius:2px;display:inline-block}
+  .meta{margin-left:auto;font-size:11.5px;color:var(--label2);font-weight:400}
+
+  .seg{display:inline-flex;background:rgba(17,17,20,.05);border-radius:999px;padding:3px;margin:14px 0 12px}
+  .seg b{font-size:12px;font-weight:500;color:var(--titanium);padding:5px 13px;border-radius:999px}
+  .seg b.on{font-weight:600}
+
+  .line{display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:.5px solid rgba(17,17,20,.06)}
+  .line:last-of-type{border-bottom:none}
+  .code{font:12.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--titanium);width:56px}
+  .nm{font-size:13px;flex:1}
+  .px{font:13px/1 -apple-system;font-variant-numeric:tabular-nums;font-weight:600;width:66px;text-align:right}
+  .up{color:var(--up)} .down{color:var(--down)} .warnc{color:var(--warn)}
+
+  .tags{display:flex;gap:8px;margin:14px 0 4px;flex-wrap:wrap}
+  .tag{font-size:11px;font-weight:500;padding:4px 9px;border-radius:999px;background:rgba(17,17,20,.05);color:var(--titanium)}
+  .tag.on{font-weight:600;background:var(--aw);color:var(--a)}
+  .tag.solid{background:var(--a);color:#fff;font-weight:600}
+
+  .btns{display:flex;align-items:center;gap:10px;margin-top:16px}
+  .btn{font-size:12.5px;font-weight:600;padding:8px 16px;border-radius:999px}
+  .btn.ink{background:var(--ink);color:#fff}
+  .btn.soft{background:var(--aw);color:var(--a)}
+  .link{font-size:12.5px;font-weight:500;color:var(--a);margin-left:auto}
+  .cap{font-size:11.5px;line-height:1.65;color:var(--titanium);margin-top:14px}
+  .cap i{font-style:normal;color:var(--a);font-weight:600}
+
+  .p1{--a:var(--a1);--aw:var(--a1w)}
+  .p2{--a:var(--a2);--aw:var(--a2w)}
+  .p3{--a:var(--a3);--aw:var(--a3w)}
+</style>
+</head>
+<body>
+  <div class="airband air">
+    <b>空气层（四色极淡 mesh）</b>
+    <span>冷灰 #F3F4F6　·　冰蓝 #E4ECF4　·　暖银 #F1EEEA　·　淡薄荷 #E3F0EA</span>
+  </div>
+
+  <div class="grid">
+    <div class="panel p1 air">
+      <div class="hd"><b>① 靛青</b><code>#2E4A6B</code><em>冷 · 稳 · 和石墨同族</em></div>
+      <div class="card">
+        <div class="title"><i class="bar" style="background:var(--a)"></i>选股结果<span class="meta">第 3 轮 · 30 只</span></div>
+        <div class="seg"><b class="on" style="background:var(--a);color:#fff">第 3 轮</b><b>全部轮次</b></div>
+        <div class="line"><span class="code">510310</span><span class="nm">沪深300ETF 易方达</span><span class="px up">+2.14%</span></div>
+        <div class="line"><span class="code">588000</span><span class="nm">科创50ETF 华夏</span><span class="px down">-1.20%</span></div>
+        <div class="tags"><span class="tag on">可调优</span><span class="tag solid">激活版本</span><span class="tag">观察</span></div>
+        <div class="btns"><span class="btn ink">开始选股</span><span class="btn soft">导出</span><span class="link">查看依据 ›</span></div>
+      </div>
+      <div class="cap"><i>用在哪：</i>选中胶囊 · 可调标记 · 激活版本 · 链接。主按钮仍是墨色，一屏只有一个。</div>
+    </div>
+
+    <div class="panel p2 air">
+      <div class="hd"><b>② 青灰</b><code>#24595E</code><em>科技感强 · 偏青</em></div>
+      <div class="card">
+        <div class="title"><i class="bar" style="background:var(--a)"></i>选股结果<span class="meta">第 3 轮 · 30 只</span></div>
+        <div class="seg"><b class="on" style="background:var(--a);color:#fff">第 3 轮</b><b>全部轮次</b></div>
+        <div class="line"><span class="code">510310</span><span class="nm">沪深300ETF 易方达</span><span class="px up">+2.14%</span></div>
+        <div class="line"><span class="code">588000</span><span class="nm">科创50ETF 华夏</span><span class="px down">-1.20%</span></div>
+        <div class="tags"><span class="tag on">可调优</span><span class="tag solid">激活版本</span><span class="tag">观察</span></div>
+        <div class="btns"><span class="btn ink">开始选股</span><span class="btn soft">导出</span><span class="link">查看依据 ›</span></div>
+      </div>
+      <div class="cap"><i>风险：</i>青灰与「尾盘增强」的青 #0B6C7E、以及跌色绿在同一屏容易读混。</div>
+    </div>
+
+    <div class="panel p3 air">
+      <div class="hd"><b>③ 紫灰</b><code>#4B3F6B</code><em>最有品牌感</em></div>
+      <div class="card">
+        <div class="title"><i class="bar" style="background:var(--a)"></i>选股结果<span class="meta">第 3 轮 · 30 只</span></div>
+        <div class="seg"><b class="on" style="background:var(--a);color:#fff">第 3 轮</b><b>全部轮次</b></div>
+        <div class="line"><span class="code">510310</span><span class="nm">沪深300ETF 易方达</span><span class="px up">+2.14%</span></div>
+        <div class="line"><span class="code">588000</span><span class="nm">科创50ETF 华夏</span><span class="px down">-1.20%</span></div>
+        <div class="tags"><span class="tag on">可调优</span><span class="tag solid">激活版本</span><span class="tag">观察</span></div>
+        <div class="btns"><span class="btn ink">开始选股</span><span class="btn soft">导出</span><span class="link">查看依据 ›</span></div>
+      </div>
+      <div class="cap"><i>风险：</i>紫色在金融语境里不常见，但和涨跌两色无冲突，可读性最好。</div>
+    </div>
+  </div>
+</body>
+</html>

@@ -101,17 +101,15 @@ extension DashboardView {
 
         return Card(prominence: .hero) {
             VStack(alignment: .leading, spacing: 14) {
-                // 四指数等宽横排。数字位数变化只影响本格，不推动相邻格。
-                HStack(alignment: .top, spacing: 0) {
+                // 四指数等宽横排：每个指数是**卡内嵌块**（半径 12 = 22 − 10 内边距，同心），
+                // 不再用竖分隔线 —— 白卡上画竖线会把卡面切成四块碎面。
+                HStack(alignment: .top, spacing: 10) {
                     let indices = DashboardPrefs.shared.displayed
                     ForEach(indices, id: \.symbol) { item in
                         indexTile(item)
+                            .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        if item.symbol != indices.last?.symbol {
-                            Divider()
-                                .frame(height: 82)
-                                .padding(.horizontal, 12)
-                        }
+                            .background(Tok.sunken, in: RoundedRectangle(cornerRadius: Radius.tile, style: .continuous))
                     }
                 }
                 Divider()

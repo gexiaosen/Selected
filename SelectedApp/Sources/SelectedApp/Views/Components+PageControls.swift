@@ -157,11 +157,12 @@ struct PageActionBar<Content: View>: View {
 
             HStack(spacing: 8) {
                 if let title {
+                    // 页名：15pt → 22pt（样张里的大标题口径；桌面窗口比手机收一档）
                     Text(title)
-                        .font(.title3.bold())
+                        .font(.title.bold())
                     // 细竖线把「页名」与「数据更新时间」分开（两者不是一回事）
                     // ⚠ 高度 16：配合 15pt 粗体页名（比字面矮一截会看着像断了一角）
-                    Divider().frame(height: 16)
+                    Divider().frame(height: 20)
                 }
                 // 滚动到下方时时间戳退让（"更新 14:23:04" 只在页首需要看清）
                 if showsUpdateStamp {
@@ -266,7 +267,17 @@ private struct ActionBarButtonRole: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         if secondary {
-            content.btnSecondary()
+            // 顶栏是**控制层**：玻璃只在这一层出现（内容层永远是白卡）。
+            // 早先这里是系统 `.bordered`（灰描边），在一排墨色胶囊旁边像"未启用"。
+            content
+                .buttonStyle(.plain)
+                .font(AppFont.body)
+                .foregroundStyle(Tok.label)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(Tok.hairline, lineWidth: 0.5))
+                .contentShape(Capsule())
         } else {
             content.btnPrimary()
         }

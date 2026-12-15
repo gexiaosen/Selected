@@ -75,31 +75,38 @@ enum ThemeColors {
     static func base(_ k: SemKey) -> Quad {
         switch k {
         case .up:
-            return Quad(0xC12C1F, 0xFB6D5D, 0x8E1D14, 0xFF8878,
+            return Quad(0xC12C1F, 0xFB6D5D, 0x8E1D14, 0xFF9385,
                         fillLight: 0xC12C1F, fillDark: 0xEE6152,
                         hcFillLight: 0x8E1D14, hcFillDark: 0xC8382A)
         case .down:        return Quad(0x147828, 0x3FC46B, 0x0A5C24, 0x6AE39A)
         case .warn:        return Quad(0x9C5807, 0xEFB03C, 0x7A4205, 0xFFC46B)
-        case .info:        return Quad(0x1963AC, 0x5AA9EE, 0x155A9C, 0x7FC0FF)
-        case .accent:      return Quad(0x7A3AED, 0xA98BF7, 0x5B24B8, 0xC6AEFB)
+        case .info:        return Quad(0x4A5560, 0x9DA9B6, 0x333C45, 0xC3CDD8)
+        case .accent:      return Quad(0x1C1C22, 0xE6E6EC, 0x0C0C10, 0xFFFFFF)
         case .brand:
-            return Quad(0x2E59A7, 0x6199F9, 0x20447F, 0x6BA3F0,
-                        fillLight: 0x2E59A7, fillDark: 0x4A80DE,
-                        hcFillLight: 0x20447F, hcFillDark: 0x3568C0)
+            // 强调色「靛青」：只承担**交互身份**（选中态 / 可调标记 / 激活版本 / 链接 / 页身份条），
+            // 不承担数据语义。fill 仍指墨色 —— 主操作按钮保持 smoked ink，
+            // 避免"一屏到底全是靛"（2026-12-15 老板：全站黑白了，要回一个真强调色）。
+            return Quad(0x3E6491, 0x8FB0D8, 0x2A4A70, 0xC9D8E8,
+                        fillLight: 0x17171A, fillDark: 0xEDEDF2,
+                        hcFillLight: 0x000000, hcFillDark: 0xFFFFFF)
         case .selection:
-            return Quad(0x2E59A7, 0x6199F9, 0x20447F, 0x6BA3F0,
-                        fillLight: 0x2E59A7, fillDark: 0x4A80DE,
-                        hcFillLight: 0x20447F, hcFillDark: 0x3568C0)
+            return Quad(0x17171A, 0xEDEDF2, 0x000000, 0xFFFFFF,
+                        fillLight: 0x17171A, fillDark: 0xEDEDF2,
+                        hcFillLight: 0x000000, hcFillDark: 0xFFFFFF)
         case .tailEnhance: return Quad(0x0B6C7E, 0x35B6C9, 0x085560, 0x5FD6E6)
         }
     }
 
     static func chart(_ k: ChartKey) -> Quad {
         switch k {
-        case .maShort:   return Quad(0xC8961A, 0xE8C255, 0x9C720D, 0xF7D774)
-        case .maMid:     return Quad(0x9A5B3C, 0xD08A63, 0x7A4228, 0xE6A47E)
-        case .maLong:    return Quad(0x8A5CF6, 0xB79BF9, 0x6739D4, 0xCEBAFC)
-        case .minuteAvg: return Quad(0xD9A21A, 0xF5C542, 0xA87A0B, 0xFFE070)
+        // 2026-12-15：均线原本是琥珀 / 砖红 / 紫灰 / 明黄四支互不相干的颜色，
+        // 和"墨 + 靛 + 涨红 + 跌绿"这套语言放在一张 K 线上像调色盘。
+        // 改成**同族明度梯度**：靛青（短）→ 雾蓝（中）→ 钛灰（长），
+        // 均价线留一支去饱和的琥珀（它属于分时图，不在 K 线上与均线打架）。
+        case .maShort:   return Quad(0x3E6491, 0x8FB0D8, 0x2A4A70, 0xB9CFE6)
+        case .maMid:     return Quad(0x7C8FA6, 0xB6C4D4, 0x5C6C7E, 0xD2DDE8)
+        case .maLong:    return Quad(0x9A9AA4, 0xC7C7D0, 0x74747E, 0xDDDDE4)
+        case .minuteAvg: return Quad(0xA8832E, 0xE0B75A, 0x7E5F1B, 0xF2CE7C)
         }
     }
 
@@ -142,7 +149,7 @@ enum ThemeColors {
         case .up:     return (0xA7_0200, 0xEA_5D4F)
         case .down:   return (0x0F_7D30, 0x3C_C169)
         case .warn:   return (0xC6_7F3C, 0xFF_C352)
-        case .accent: return (0x7A_3AED, 0xA9_8BF7)
+        case .accent: return (0x3A_3A44, 0xB9_B9C2)
         }
     }
 
@@ -156,7 +163,7 @@ enum ThemeColors {
     /// ⚠ 两枚必须成对给：梯度的含义是**浅档卡面亮于底衬、深档卡面暗于底衬**。
     ///   方向由 `theme` 自检第 7 组钉死；底衬不许加彩度（第 8 组）。
     static func neutral(dark: Bool) -> ThemeNeutral {
-        dark ? ThemeNeutral(card: 0x1E1E1E, glass: 0x2B2B2E)
-             : ThemeNeutral(card: 0xFF_FFFF, glass: 0xEC_EDEF)
+        dark ? ThemeNeutral(card: 0x1E1F23, glass: 0x26272B)
+             : ThemeNeutral(card: 0xFF_FFFF, glass: 0xEF_F1F4)
     }
 }

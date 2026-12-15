@@ -116,7 +116,7 @@ extension View {
     func btnPrimary() -> some View {
         // ⚠ 用 `brandFill` 不是 `brand`：borderedProminent 由系统配白字，
         //   抬亮后的文字位会把白字压到 2.83:1。原因见 `Quad.fillDark` 注释。
-        buttonStyle(.borderedProminent).tint(Sem.brandFill)
+        buttonStyle(.borderedProminent).tint(Sem.brandFill).buttonBorderShape(.capsule)
     }
 
     /// 次操作：系统描边（跟随全局品牌 accent；仍低于实底主操作）
@@ -200,7 +200,7 @@ struct SidebarTab: View {
     @State private var hovering = false
 
     private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
+        RoundedRectangle(cornerRadius: 11, style: .continuous)
     }
 
     var body: some View {
@@ -223,8 +223,9 @@ struct SidebarTab: View {
             .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .background(isSelected ? Tok.pillFill : (hovering ? Tok.chip : Color.clear), in: shape)
+        .background(isSelected ? Tok.cardFill : (hovering ? Tok.chip : Color.clear), in: shape)
         .overlay(shape.strokeBorder(isSelected ? Tok.hairline : Color.clear, lineWidth: 0.5))
+
         .onHover { hovering = $0 }
         .animation(Mot.hover, value: hovering)
     }
@@ -369,15 +370,31 @@ struct CardSurface: ViewModifier {
     /// 该子树通过环境关闭描边；主窗口的数据卡保持描边。
     @Environment(\.cardSurfaceBordered) private var bordered
 
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+    }
+
     func body(content: Content) -> some View {
-        // MiscKit 风格：内容层不再叠第二层玻璃，而是一层极淡中性灰 + 0.5pt 描边。
-        // 卡片直接坐在整窗玻璃上，颜色通道只负责"这是一块面"，不再抢玻璃的层次。
+        // 内容层：**近白卡面**（不透明、可读、不抢玻璃）
+        //   + 顶部 0.5pt 受光边（白 → 透明，与玻璃同处一束光）
+        //   + 极淡投影（浅色 0.07 / 深色 0.45，见 Tok.cardShadow）
+        // 玻璃只留给控制层（顶栏圆钮、侧栏、浮条），卡片永不叠玻璃。
+        // ⚠ 投影只挂在**形状层**上（`shape.fill`），不要挂在 content 上：
+        //   挂 content 会把整张卡（含全部文字/图表）先渲成离屏纹理再模糊，
+        //   拖动窗口 / 滚动时每帧重做一次 —— 主窗口十几张卡就是十几张离屏大图，
+        //   实测表现为"拖窗口一卡一卡"。挂在形状上只离屏一个小圆角矩形。
         content
-            .background(Tok.cardFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background {
+                shape.fill(Tok.cardFill)
+                    .shadow(color: Tok.cardShadow, radius: 12, x: 0, y: 4)
+            }
             .overlay {
                 if bordered {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Tok.hairline, lineWidth: 0.5)
+                    shape
+                        .strokeBorder(
+                            LinearGradient(colors: [Tok.rim, Color.clear],
+                                           startPoint: .top, endPoint: .bottom),
+                            lineWidth: 0.5)
                         .allowsHitTesting(false)
                 }
             }
@@ -426,8 +443,8 @@ struct Card<Content: View>: View {
                 // 一处改、所有页面统一 —— 视图里不要再各写一套 section header。
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(AppFont.detail.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .font(AppFont.body.weight(.semibold))
+                        .foregroundStyle(Tok.label)
                     if let subtitle {
                         Text(subtitle)
                             .font(AppFont.detail)
@@ -451,6 +468,48 @@ struct Card<Content: View>: View {
         case .standard: return 14
         case .subtle: return 12
         }
+    }
+}
+
+// MARK: - 胶囊分段（玻璃轨道 + 墨色选中）
+
+/// 时间线 / 视图切换用的分段控件：**原生 segmented 的替代**。
+///
+/// 为什么自绘：系统 `.pickerStyle(.segmented)` 的选中块是系统灰蓝、轨道是实底，
+/// 在"白卡 + 空气底"这套语言里像一块贴上去的塑料片。这里的口径是
+/// **玻璃轨道（ultraThinMaterial + 发丝边）+ 墨色胶囊选中**，与顶栏圆钮、侧栏 pill 同族。
+///
+/// ⚠ 只用在这类「互斥、2–5 项、就地切换」的位置；凡是需要键盘全量导航/系统语义的地方
+///   仍用原生 `Picker`（本组件补了 `.isSelected` 无障碍标记，但不复制 segmented 的全部键位）。
+struct GlassSegmented<T: Hashable>: View {
+    @Binding var selection: T
+    let options: [(value: T, label: String)]
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options.indices, id: \.self) { i in
+                let option = options[i]
+                let on = option.value == selection
+                Button {
+                    withAnimation(Mot.expand) { selection = option.value }
+                } label: {
+                    Text(option.label)
+                        .font(AppFont.body.weight(on ? .semibold : .regular))
+                        .foregroundStyle(on ? Tok.onAccent : Color.secondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 12)
+                        .frame(height: 24)
+                        .background {
+                            if on { Capsule().fill(Sem.brand) }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Tok.hairline, lineWidth: 0.5))
     }
 }
 
@@ -504,12 +563,17 @@ struct SignalTag: View {
         type == .unverified ? .secondary : Sem.signal(type)
     }
 
+    /// 三档口径：最强 = 墨色实心（全屏唯一的重色胶囊），持续/脉冲 = 同色淡底，
+    /// 未验证 = 中性淡底。彩色胶囊不再满屏铺，色相只保留语义，不靠饱和度喊话。
+    private var isSolid: Bool { type == .strongest }
+
     var body: some View {
         Text(text)
             .font(.caption2.bold())
-            .foregroundStyle(color)
+            .foregroundStyle(isSolid ? Tok.onAccent : color)
             .padding(.horizontal, 7).padding(.vertical, 2)
-            .background(Tok.tint(color), in: Capsule())
+            .background(isSolid ? AnyShapeStyle(Sem.accent) : AnyShapeStyle(Tok.tint(color)),
+                        in: Capsule())
     }
 }
 
@@ -715,11 +779,23 @@ struct ScoreBadge: View {
         return score >= t1
     }
 
+    /// 分数本身的颜色：**一律墨色**（2026-12-15 老板拍板）。
+    ///
+    /// 早先按档位染红/橙，一屏里"分数红"和"涨跌幅红"并排出现，
+    /// 两种红含义不同（一个是达标、一个是上涨），读表时互相污染。
+    /// 达标这件事改由**一枚靛青小点**表达（见 `qualifiedDot`）——
+    /// 用形状承载状态，颜色就只剩涨跌一套语义。
     private var color: Color {
-        if suppressed { return Sem.warn }
-        if let t = storedTier { return Sem.scoreColor(tier: t) }
-        guard let t1 = tier1, let t2 = tier2 else { return .secondary }
-        return Sem.scoreColor(score, tier1: t1, tier2: t2)
+        suppressed ? Sem.warn : Tok.label
+    }
+
+    /// 达标标记：4.5pt 靛青圆点，贴在"分"之后
+    private var qualifiedDot: some View {
+        Circle()
+            .fill(Sem.brand)
+            .frame(width: 4.5, height: 4.5)
+            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 3.5 }
+            .padding(.leading, 4)
     }
 
     var body: some View {
@@ -727,9 +803,12 @@ struct ScoreBadge: View {
             Text("—").font(.callout).foregroundStyle(Tok.dim)
         } else if pill {
             if isQualified {
-                RollingNumber(score, font: .callout.bold(), color: color)
-                    .padding(.horizontal, 8).padding(.vertical, 2)
-                    .background(Capsule().fill(Tok.tint(color)))
+                HStack(spacing: 0) {
+                    RollingNumber(score, font: .callout.bold(), color: color)
+                    qualifiedDot
+                }
+                .padding(.horizontal, 8).padding(.vertical, 2)
+                .background(Capsule().fill(Tok.tint(Sem.brand, .chip)))
             } else {
                 // 非达标项用常规字重（胶囊里加粗、胶囊外常规，
                 // 让"有没有胶囊"这一件事同时承载字重差异，不必再叠一层颜色）
@@ -740,11 +819,12 @@ struct ScoreBadge: View {
             //   后缀是 caption2），**不能**换字符串插值 ⇒ 用 `HStack` + `.firstTextBaseline`。
             HStack(alignment: .firstTextBaseline, spacing: 0) {
                 Text("\(score)")
-                    .font(.system(.callout, design: .rounded, weight: .bold))
+                    .font(.system(.title3, design: .rounded, weight: .bold))
                     .monospacedDigit()
                     .foregroundStyle(color)
-                Text(suppressed ? " 分·未多头" : " 分")
+                Text(suppressed ? "分·未多头" : "分")
                     .font(.caption2).foregroundStyle(suppressed ? Sem.warn : .secondary)
+                if isQualified && !suppressed { qualifiedDot }
             }
             // ⚠ 单行钉死：锁档后缀「分·未多头」是 5 个字，列宽一不够就在 32pt 的行高里
             //   折成两行、断在「未/多头」中间（2026-11-04 深选 v2.0 后三档几乎行行带它，
@@ -862,6 +942,11 @@ struct FixedTwoColumnShell<Side: View, Detail: View>: View {
                 side()
                     .frame(width: sidebarWidth)
                     .frame(maxHeight: .infinity)
+                    // 侧栏比内容区暗半档 + 右缘 0.5pt 发丝线：白卡从侧栏里浮出来
+                    .background(Tok.sideRail)
+                    .overlay(alignment: .trailing) {
+                        Rectangle().fill(Tok.hairline).frame(width: 0.5)
+                    }
                 detail()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -872,10 +957,42 @@ struct FixedTwoColumnShell<Side: View, Detail: View>: View {
 
 /// 整窗玻璃（MiscKit 同款）：半透明中性底衬 + 原生 `.glassEffect`。
 /// 底衬控制“透多少 / 白不白”，玻璃本身不上色。
+/// 空气层：四个径向渐变叠在底衬上，做出"有温度的白"。
+///
+/// 为什么必须有这一层：底衬是单一颜色时，白卡贴上去只剩明度差，看着像纸；
+/// 规范里那种"卡浮在空气里"的感觉，一半来自这层极淡的四色混合。
+/// 全部低 alpha + 大半径，只影响色温，不影响可读性。
+struct AirMesh: View {
+    var body: some View {
+        GeometryReader { geo in
+            let w = max(geo.size.width, 1)
+            let h = max(geo.size.height, 1)
+            ZStack {
+                Tok.airBase
+                RadialGradient(colors: [Tok.airCool, .clear],
+                               center: UnitPoint(x: 0.08, y: 0.00),
+                               startRadius: 0, endRadius: w * 0.36)
+                RadialGradient(colors: [Tok.airWarm, .clear],
+                               center: UnitPoint(x: 0.95, y: 0.02),
+                               startRadius: 0, endRadius: w * 0.30)
+                RadialGradient(colors: [Tok.airMint, .clear],
+                               center: UnitPoint(x: 0.78, y: 1.00),
+                               startRadius: 0, endRadius: w * 0.32)
+                // 顶部再压一点冷 —— 标题区不该比内容区更暖
+                RadialGradient(colors: [Tok.airCool.opacity(0.30), .clear],
+                               center: UnitPoint(x: 0.45, y: -0.12),
+                               startRadius: 0, endRadius: h * 0.55)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
 struct WindowGlass: View {
     var body: some View {
         ZStack {
             Tok.windowBacking
+            AirMesh()
             Color.clear.glassEffect(.regular, in: Rectangle())
         }
         .background(WindowTransparencyProbe())

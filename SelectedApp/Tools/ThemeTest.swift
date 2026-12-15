@@ -86,10 +86,10 @@ struct ThemeTest {
         //   （护栏 `sem_contrast`），四档（浅/深 × 基础/HC）全部 ≥ 4.5:1，改坏了会报红）。
         //   调这个色只许改**明度**、色相 H≈32° 不许变 ⇒ 仍是同一个"警示橙"语义。
         ("Sem.warn", Sem.warn, hex(0x9C, 0x58, 0x07)),
-        ("Sem.info", Sem.info, hex(0x19, 0x63, 0xAC)),
-        ("Sem.accent", Sem.accent, hex(0x7A, 0x3A, 0xED)),
-        ("Sem.brand", Sem.brand, hex(0x2E, 0x59, 0xA7)),
-        ("Sem.selection", Sem.selection, hex(0x2E, 0x59, 0xA7)),
+        ("Sem.info", Sem.info, hex(0x4A, 0x55, 0x60)),
+        ("Sem.accent", Sem.accent, hex(0x1C, 0x1C, 0x22)),
+        ("Sem.brand", Sem.brand, hex(0x3E, 0x64, 0x91)),
+        ("Sem.selection", Sem.selection, hex(0x17, 0x17, 0x1A)),
         ("Sem.tailEnhance", Sem.tailEnhance, hex(0x0B, 0x6C, 0x7E)),
     ]
 
@@ -200,8 +200,8 @@ struct ThemeTest {
             ("light(红灯)", Sem.light(.red), Sem.up),
             ("light(nil)", Sem.light(nil), .gray),
             ("signal(strongest)", Sem.signal(.strongest), Sem.accent),
-            ("signal(consensus)", Sem.signal(.consensus), Sem.info),
-            ("signal(pulse)", Sem.signal(.pulse), Sem.warn),
+            ("signal(consensus)", Sem.signal(.consensus), Sem.brand),
+            ("signal(pulse)", Sem.signal(.pulse), Sem.info),
             ("signal(unverified)", Sem.signal(.unverified), .gray),
             ("risk(极高)", Sem.risk(.extreme), Sem.accent),
             ("risk(高)", Sem.risk(.high), Sem.up),

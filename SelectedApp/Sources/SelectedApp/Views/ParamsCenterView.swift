@@ -291,16 +291,23 @@ struct ParamsCenterView: View {
         return Button {
             domain = d
         } label: {
-            HStack(spacing: 8) {
-                Image(systemName: navIcon(d)).frame(width: 16)
-                Text(d.title).font(.callout)
+            HStack(spacing: 9) {
+                Image(systemName: navIcon(d))
+                    .frame(width: 16)
+                    .foregroundStyle(selected ? Sem.brand : Tok.dim)
+                Text(d.title)
+                    .font(AppFont.body)
+                    .fontWeight(selected ? .semibold : .regular)
+                    .foregroundStyle(selected ? Tok.label : Tok.labelSecondary)
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(selected ? Sem.info : Color.primary)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(selected ? AnyShapeStyle(Tok.chip) : AnyShapeStyle(Color.clear),
-                        in: RoundedRectangle(cornerRadius: 6))
+            .padding(.horizontal, 10)
+            .frame(height: 32)
+            // 与一级侧栏同一套选中语言：白胶囊 + 发丝边，而不是灰块
+            .background(selected ? AnyShapeStyle(Tok.cardFill) : AnyShapeStyle(Color.clear),
+                        in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(selected ? Tok.hairline : Color.clear, lineWidth: 0.5))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

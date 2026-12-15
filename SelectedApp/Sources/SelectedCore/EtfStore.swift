@@ -148,14 +148,24 @@ public enum EtfStore {
             String(format: "%.3f", settings.volumeRatio),
             String(format: "%.3f", settings.imbalance),
             String(format: "%.3f", settings.minWindowYi),
+            String(settings.minHitCount),
             String(format: "%.3f", settings.minCoverage),
             String(format: "%.3f", settings.minBreadth),
             String(settings.confirmMinutes),
             String(settings.cooldownMinutes),
-            String(settings.activityVolumeRatio),
-            String(settings.activityMinYi),
-            String(settings.earlyVolumeRatio),
-            String(settings.earlyMinYi),
+            String(format: "%.3f", settings.activityVolumeRatio),
+            String(format: "%.3f", settings.activityMinYi),
+            String(format: "%.3f", settings.earlyVolumeRatio),
+            String(format: "%.3f", settings.earlyMinYi),
+            String(format: "%.3f", settings.early3VolumeRatio),
+            String(format: "%.3f", settings.early3MinYi),
+            String(settings.baselineDays),
+            String(settings.baselineMinDays),
+            String(settings.baselineStaleDays),
+            settings.baselineStat.rawValue,
+            String(settings.freshSeconds),
+            String(settings.windowToleranceSeconds),
+            String(settings.holeSeconds),
             String(settings.sampleSeconds),
             settings.holidays.joined(separator: "|"),
         ].joined(separator: "#")
@@ -283,11 +293,11 @@ public enum EtfStore {
         }
     }
 
-    public static func events(day: String, limit: Int = 200) -> [Event] {
+    public static func events(day: String, limit: Int = 200, offset: Int = 0) -> [Event] {
         ensureTables()
         let rows = reader.query(
-            "SELECT id, ts, day, kind, symbol, payload FROM etf_events WHERE day=? ORDER BY ts DESC LIMIT ?",
-            [day, limit])
+            "SELECT id, ts, day, kind, symbol, payload FROM etf_events WHERE day=? ORDER BY ts DESC LIMIT ? OFFSET ?",
+            [day, limit, offset])
         return rows.compactMap { row in
             guard let id = row["id"] as? Int, let ts = row["ts"] as? Double,
                   let day = row["day"] as? String, let kind = row["kind"] as? String,
@@ -347,12 +357,12 @@ public enum EtfStore {
 
     /// 当日事件导出（页面「导出 CSV」用）。
     public static func exportCSV(day: String) -> String {
-        let header = "时间,类型,代码,名称,窗口,成交额(亿元),放量倍数,窗口涨跌%,方向差额,判定,确认数"
+        let header = "时间,类型,代码,名称,窗口,成交额(亿元),放量倍数,分位,窗口涨跌%,方向差额,判定,确认数"
         var lines = [header]
         for e in events(day: day, limit: 5000).reversed() {
             let time = ChinaTimeStamp.hhmmss(e.ts)
             if e.kind == "pool" {
-                lines.append("\(time),全池,,,\(payloadField(e.payload, "label") ?? ""),,,\(payloadField(e.payload, "imbalance") ?? ""),,\(payloadField(e.payload, "signal") ?? ""),")
+                lines.append("\(time),全池,,,\(payloadField(e.payload, "label") ?? ""),,,,,\(payloadField(e.payload, "imbalance") ?? ""),\(payloadField(e.payload, "signal") ?? ""),")
                 continue
             }
             guard let data = e.payload.data(using: .utf8),
@@ -361,6 +371,7 @@ public enum EtfStore {
                          "\(o.windowMinutes)分钟",
                          String(format: "%.2f", o.amountYi),
                          String(format: "%.2f", o.ratio),
+                         o.percentile.map { String(format: "%.0f%%", $0 * 100) } ?? "",
                          String(format: "%+.3f", o.returnPct),
                          o.imbalance.map { String(format: "%+.1f%%", $0 * 100) } ?? "",
                          o.label, "\(o.confirmCount)"]

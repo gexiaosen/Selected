@@ -228,9 +228,11 @@ extension DashboardView {
                         .font(.caption2).foregroundStyle(Tok.labelSecondary)
                 }
             } else {
-                Text("开盘后自动生成（需库里有前一交易日的涨停池）；"
-                     + "\(ScheduleTimes.shared.clock("limitup")) 收盘定稿")
-                    .font(.caption).foregroundStyle(Tok.labelSecondary)
+                EmptyStateView(icon: "chart.bar.doc.horizontal",
+                               title: "昨日涨停表现未生成",
+                               hint: "开盘后自动生成（需库里有前一交易日的涨停池）；"
+                                     + "\(ScheduleTimes.shared.clock("limitup")) 收盘定稿",
+                               compact: true)
             }
         }
     }
@@ -267,8 +269,10 @@ extension DashboardView {
         return Card("领涨板块", subtitle: subtitle) {
             let top = Array(rows.prefix(5))
             if top.isEmpty {
-                Text("盘中每 60 秒抓取当日 Top5；收盘后 \(ScheduleTimes.shared.clock("boardheat")) 全量定稿")
-                    .font(.caption).foregroundStyle(Tok.labelSecondary)
+                EmptyStateView(icon: "flame",
+                               title: "领涨板块未抓到",
+                               hint: "盘中每 60 秒抓取当日 Top5；收盘后 \(ScheduleTimes.shared.clock("boardheat")) 全量定稿",
+                               compact: true)
             } else {
                 VStack(spacing: 5) {
                     ForEach(top) { r in

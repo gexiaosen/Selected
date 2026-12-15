@@ -12,6 +12,7 @@ import SelectedCore
 /// ⚠ **`.params` / `.tune` 分类已删除** —— 选股参数的编辑与调优都在主窗口侧栏的
 ///   「参数中心」（`ParamsCenterView`），单一入口纪律：两处入口必然漂移。默认分类为 `.dashboard`。
 ///
+/// ## 2026-12-15：新增 `.etf`（ETF 异动）—— 参数与开关从 ETF 页面右上角搬来，单一入口。
 /// ## 2026-10-27 重排：6 类 → 5 类（按"我来这儿要做什么"分，不按子系统分）
 /// · `.dashboard` 显示（原「看板」）· `.schedule` 自动化（原「调度」，任务时刻已从前台撤掉）
 /// · `.alerts` 提醒 · `.sources` **数据**（吞掉原「回放」类：自检 / 诊断 / 个股档案 / 历史回放
@@ -20,7 +21,7 @@ import SelectedCore
 ///   改名会让"记住上次分类"失效。只有 `title` 变了。
 /// ⚠ 老用户存过的 `"replay"` 是坏值 ⇒ 自动回落第一个分类（与当年删 `.params`/`.tune` 同一处置）。
 enum SettingsCategory: String, CaseIterable, Identifiable {
-    case dashboard, schedule, alerts, sources, about
+    case dashboard, schedule, alerts, etf, sources, about
 
     var id: String { rawValue }
 
@@ -29,6 +30,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .dashboard: return "显示"
         case .schedule:  return "自动化"
         case .alerts:    return "提醒"
+        case .etf:       return "ETF 异动"
         case .sources:   return "数据"
         case .about:     return "关于"
         }
@@ -47,6 +49,8 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         // 「日历 + 时钟」＝每天几点的定时任务；⚠ 别改回 `clock.badge.gearshape`（不存在）
         case .schedule:  return "calendar.badge.clock"
         case .alerts:    return "bell.badge"
+        // 波形 = 盘中集中成交观察；⚠ 别用 waveform.path.ecg.rectangle（不存在时什么都不画）
+        case .etf:       return "waveform.path.ecg"
         // 天线 = 取数链路（回放也在这类里）
         case .sources:   return "antenna.radiowaves.left.and.right"
         case .about:     return "info.circle"
@@ -91,6 +95,9 @@ extension SettingsView {
             ScheduleSettingsPage().frame(maxHeight: .infinity, alignment: .top)
         case .alerts:
             alertsCard.frame(maxHeight: .infinity, alignment: .top)
+        case .etf:
+            // ETF 异动：参数与开关的唯一编辑入口（2026-12-15 从页面右上角「参数」搬来）
+            EtfSettingsPage().frame(maxHeight: .infinity, alignment: .top)
         case .sources:
             // 「数据」：自检 / 诊断 / 个股档案 / 历史回放四张卡上下直接列出。
             selftestCard

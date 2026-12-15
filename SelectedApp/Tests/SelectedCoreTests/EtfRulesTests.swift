@@ -55,9 +55,15 @@ final class EtfRulesTests: XCTestCase {
         return (history, end)
     }
 
-    private func settings() -> EtfSettings {
+    /// ⚠ 默认 `volumeRatio` 现在是 **2.5**（中位数基线会把倍数整体抬高，门槛同步上调）。
+///   方向判据的用例只关心"量价方向三者同时成立"，统一压到 1.8 让 2.0× 的样本能触发；
+///   「默认门槛 2.5× 挡不挡 2.0×」单独由 `testDefaultVolumeRatioBlocksTwoTimes` 锁。
+    private func settings(volumeRatio: Double = 1.8, minHitCount: Int? = nil) -> EtfSettings {
         var s = EtfSettings()
         s.sampleSeconds = 5
+        s.volumeRatio = volumeRatio
+        s.activityVolumeRatio = volumeRatio
+        if let minHitCount { s.minHitCount = minHitCount }
         return s
     }
 
@@ -329,7 +335,7 @@ final class EtfRulesTests: XCTestCase {
     }
 
     func testPoolBuyRequiresTwoIndexCategories() {
-        var settings = self.settings()
+        var settings = self.settings(volumeRatio: 1.8, minHitCount: 2)
         settings.minCoverage = 0.5
         // 3 只重点，其中 2 只有介入；两只都是沪深300 → 只有 1 个指数类别 → 不出全池买入
         let pool = [
@@ -350,6 +356,131 @@ final class EtfRulesTests: XCTestCase {
                                    baselines: baselines, settings: settings, now: date("09:35:05"))
         XCTAssertNotEqual(ev.candidate, .buy)
         XCTAssertEqual(ev.buyCount, 2)
+    }
+
+    // MARK: - 口径（2026-12-15 改版：中位数基线 / 类别广度 / 命中只数）
+
+    /// 默认门槛 2.5×：2.0× 的窗口不算放量（中位数基线会把倍数整体抬高后的配套调整）
+    func testDefaultVolumeRatioBlocksTwoTimes() {
+        let (history, q) = windowSeries("sh510300")
+        var s = EtfSettings()
+        s.sampleSeconds = 5
+        XCTAssertEqual(s.volumeRatio, 2.5)
+        let w = EtfRules.window(quote: q, history: history, baseline: baseline("sh510300"),
+                                settings: s, now: date("09:35:05"))
+        XCTAssertEqual(w.direction, .neutral)
+        XCTAssertEqual(w.ratio ?? 0, 2.0, accuracy: 0.01)
+    }
+
+    /// 基线：中位数抗异常值，均值被放量日抬高
+    func testMedianBaselineIgnoresOutlierDay() {
+        let amounts = Array(repeating: 1e8, count: EtfBaseline.labels.count)
+        var days = (0..<4).map { i in
+            EtfBaselineDay(date: String(format: "2026-12-%02d", 1 + i), amounts: amounts, estimated: false)
+        }
+        days.append(EtfBaselineDay(date: "2026-12-05",
+                                   amounts: Array(repeating: 10e8, count: EtfBaseline.labels.count),
+                                   estimated: false))
+        let b = EtfBaseline(symbol: "sh510300", asOf: "2026-12-10", days: days)
+        let mean = b.expected(start: 570, end: 575, beforeDate: day, stat: .mean)
+        let median = b.expected(start: 570, end: 575, beforeDate: day, stat: .median)
+        XCTAssertEqual(mean?.yuan ?? 0, 2.8e8, accuracy: 1)
+        XCTAssertEqual(median?.yuan ?? 0, 1e8, accuracy: 1)
+        XCTAssertEqual(median?.samples.count, 5)
+    }
+
+    /// 分位：不依赖分母口径，只回答"今天这个数在过去几天里排第几成"
+    func testPercentileRanksAmountAmongDays() {
+        let b = baseline("sh510300", days: 5)
+        XCTAssertEqual(b.percentile(of: 1e8, start: 570, end: 575, beforeDate: day) ?? 0, 1.0, accuracy: 0.001)
+        XCTAssertEqual(b.percentile(of: 0.5e8, start: 570, end: 575, beforeDate: day) ?? 1, 0.0, accuracy: 0.001)
+    }
+
+    /// 全池：命中只数、类别广度都按**指数类别**去重（同指数多只基金只算一票）
+    func testPoolMetricsDedupeIndexCategory() {
+        var settings = self.settings(volumeRatio: 1.8, minHitCount: 3)
+        settings.minCoverage = 0.5
+        settings.minBreadth = 0.5
+        // 6 只重点：4 只沪深300（全命中）+ 中证500、科创50 各 1 只（无行情）
+        let pool = (0..<4).map { EtfFund(code: "51030\($0)", name: "h\($0)", indexName: "沪深300", group: .core) }
+            + [EtfFund(code: "510500", name: "c", indexName: "中证500", group: .core),
+               EtfFund(code: "588000", name: "k", indexName: "科创50", group: .core)]
+        var quotes: [String: EtfQuote] = [:]
+        var histories: [String: [EtfQuote]] = [:]
+        var baselines: [String: EtfBaseline] = [:]
+        for f in pool.prefix(4) {
+            let (h, q) = windowSeries(f.symbol)
+            histories[f.symbol] = h
+            quotes[f.symbol] = q
+            baselines[f.symbol] = baseline(f.symbol)
+        }
+        let ev = EtfRules.evaluate(pool: pool, quotes: quotes, histories: histories,
+                                   baselines: baselines, settings: settings, now: date("09:35:05"))
+        XCTAssertEqual(ev.coreTotal, 6)
+        XCTAssertEqual(ev.hitCount, 4)              // 只数
+        XCTAssertEqual(ev.categoryTotal, 3)         // 类别数
+        XCTAssertEqual(ev.hitCategoryCount, 1)      // 4 只都在沪深300 → 只算一票
+        XCTAssertNotEqual(ev.candidate, .buy)       // 类别广度 1/3 < 0.5，不出全池方向
+        XCTAssertEqual(ev.medianRatio ?? 0, 2.0, accuracy: 0.01)
+    }
+
+    /// 全池：两个指数类别各一只命中 → 类别广度满足，可以出全池买入
+    func testPoolBuyWithTwoCategories() {
+        var settings = self.settings(volumeRatio: 1.8, minHitCount: 2)
+        settings.minCoverage = 0.5
+        settings.minBreadth = 0.5
+        let pool = [EtfFund(code: "510300", name: "a", indexName: "沪深300", group: .core),
+                    EtfFund(code: "510500", name: "b", indexName: "中证500", group: .core)]
+        var quotes: [String: EtfQuote] = [:]
+        var histories: [String: [EtfQuote]] = [:]
+        var baselines: [String: EtfBaseline] = [:]
+        for f in pool {
+            let (h, q) = windowSeries(f.symbol)
+            histories[f.symbol] = h
+            quotes[f.symbol] = q
+            baselines[f.symbol] = baseline(f.symbol)
+        }
+        let ev = EtfRules.evaluate(pool: pool, quotes: quotes, histories: histories,
+                                   baselines: baselines, settings: settings, now: date("09:35:05"))
+        XCTAssertEqual(ev.hitCategoryCount, 2)
+        XCTAssertEqual(ev.candidate, .buy)
+    }
+
+    /// 早先「关掉单只集中放量」会连带关掉早期预警 —— 两个开关必须互不牵连
+    func testEarlyWarningIndependentOfActivitySwitch() {
+        let hm = ChinaTime.formatter("HH:mm:ss")
+        var history: [EtfQuote] = []
+        for step in stride(from: 0, to: 120, by: 5) {
+            let ts = date("09:33:00").addingTimeInterval(Double(step))
+            history.append(quote("sh510300", price: 3.0, amountYi: 1.0 + Double(step) / 1200,
+                                 outer: 1000, inner: 800, at: hm.string(from: ts), pct: 0.4))
+        }
+        let q = quote("sh510300", price: 3.03, amountYi: 5.0, outer: 1800, inner: 900,
+                      at: "09:35:00", pct: 0.5)
+        var s = settings()
+        s.activityEnabled = false
+        s.earlyEnabled = true
+        let hits = EtfRules.earlyWarnings(fund: fund(), quote: q, history: history,
+                                          baseline: baseline("sh510300"), settings: s,
+                                          now: date("09:35:05"))
+        XCTAssertEqual(hits.count, 1)
+    }
+
+    /// 参数库升级：老 JSON 缺新字段时必须回落默认，不能整体解码失败（否则用户设置静默回到出厂）
+    func testSettingsDecodeFillsMissingKeys() throws {
+        let legacy = """
+        {"enabled":true,"activityEnabled":true,"activityVolumeRatio":2.0,"activityMinYi":3.0,
+         "sampleSeconds":5,"earlyEnabled":true,"earlyMinYi":1.0,"earlyVolumeRatio":3.0,
+         "windowMinutes":5,"volumeRatio":1.8,"imbalance":0.12,"minWindowYi":2.0,
+         "minCoverage":0.8,"minBreadth":0.3,"confirmMinutes":2,"cooldownMinutes":10,
+         "notifyEnabled":true,"holidays":[]}
+        """
+        let decoded = try JSONDecoder().decode(EtfSettings.self, from: Data(legacy.utf8))
+        XCTAssertEqual(decoded.volumeRatio, 1.8)          // 老值保留
+        XCTAssertEqual(decoded.baselineDays, 20)          // 新字段取默认
+        XCTAssertEqual(decoded.baselineStat, .median)
+        XCTAssertEqual(decoded.minHitCount, 8)
+        XCTAssertEqual(decoded.notifyMaxEarly, 3)
     }
 
     // MARK: - 解析 / 换算

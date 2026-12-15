@@ -213,7 +213,7 @@ final class EtfMonitor {
         let todayEvents = EtfStore.events(day: ChinaTime.day(now), limit: 300)
         var notifiedSingles = 0
         for hit in confirmedActivities where hit.confirmed {
-            guard notifiedSingles < 2 else { break }
+            guard notifiedSingles < settings.notifyMaxSingle else { break }
             let key = "\(hit.symbol)|\(hit.family)|\(minuteKey(hit.end))"
             guard !priorKeys.contains(key) else { continue }
             // 冷却：同标的同方向族 10 分钟内只报一次
@@ -235,9 +235,9 @@ final class EtfMonitor {
         }
         var notifiedEarly = 0
         for hit in ranked {
-            guard notifiedEarly < 3 else { break }
+            guard notifiedEarly < settings.notifyMaxEarly else { break }
             guard !hasRecent(todayEvents, kind: "early", symbol: hit.symbol,
-                             family: nil, minutes: 60, minuteStamp: minuteKey(hit.end),
+                             family: nil, minutes: settings.earlyDedupMinutes, minuteStamp: minuteKey(hit.end),
                              now: now) else { continue }
             recordJSON(kind: "early", symbol: hit.symbol, value: hit, at: hit.end)
             notifiedEarly += 1
@@ -392,8 +392,8 @@ final class EtfMonitor {
         }
     }
 
-    /// 基线就绪数量（页面状态条）
+    /// 基线就绪数量（页面状态条）：门槛跟随设置里的「基线就绪天数」
     var baselineReadyCount: Int {
-        baselines.values.filter { $0.isReady }.count
+        baselines.values.filter { $0.isReady(minDays: settings.baselineMinDays) }.count
     }
 }

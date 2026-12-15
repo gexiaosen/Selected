@@ -278,16 +278,24 @@ struct ParamEditor: View {
 
     private var footer: some View {
         HStack(spacing: 12) {
+            // 与全站输入一致：胶囊感圆角 + 淡底 + 发丝边，不再用系统 `roundedBorder`（圆角 6、灰边）
             TextField("新版本名称（如 param-1014）", text: $editor.versionName)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.plain)
+                .font(AppFont.bodySmall)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
                 .frame(width: 230)
+                .background(Tok.cardFill, in: RoundedRectangle(cornerRadius: Radius.well))
+                .overlay(RoundedRectangle(cornerRadius: Radius.well)
+                    .strokeBorder(Tok.stroke, lineWidth: 0.5))
             Toggle("保存后激活", isOn: $editor.activateAfterSave)
-                .font(.caption)
-                .toggleStyle(.checkbox)
+                .font(AppFont.detailSmall)
+                .toggleStyle(.switch)
+                .controlSize(.mini)
             Spacer()
             Text(editor.saveHint)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(AppFont.detailSmall)
+                .foregroundStyle(Tok.labelSecondary)
             Button("放弃修改") { editor.localReload += 1 }
                 .btnSecondary()
                 .disabled(editor.diffCount == 0 && editor.invalidKeys.isEmpty)
@@ -310,7 +318,11 @@ struct ParamEditor: View {
                      + "已落库的历史样本仍按其当时的版本解释，不会重算。")
             }
         }
-        .padding(12)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        // 与内容区分层：一条发丝线 + 比卡面暗半档的底，动作区不再"浮"在卡底
+        .background(Tok.sunken)
+        .overlay(alignment: .top) { Tok.hairline.frame(height: 0.5) }
     }
 
     private func save() {
@@ -431,34 +443,60 @@ private struct ParamGroupSection: View {
         .frame(width: Self.labelWidth, alignment: .leading)
     }
 
+    // MARK: 数值控件（统一外观）
+    //
+    // ⚠ 2026-12-15 实机快照：右侧一排数字还是系统 `roundedBorder`（白底 + 灰边 + 圆角 6），
+    //   和全站淡底发丝边对不上，一列白砖头把整页的秩序感打散。这里统一成
+    //   `Tok.chip` 底 + `Radius.well` + 等宽数字右对齐；上下箭头从"横排两个小三角"
+    //   收成一列 11pt 的紧凑竖排，宽度锁 16，各行右缘因此对齐。
+    private func paramField(_ text: Binding<String>, width: CGFloat) -> some View {
+        TextField("", text: text)
+            .textFieldStyle(.plain)
+            .font(AppFont.numeric(.callout))
+            .multilineTextAlignment(.trailing)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .frame(width: width)
+            // ⚠ 底必须是**卡面白**：这排数字坐在一个淡灰容器里，再给灰底就只剩"禁用"的观感。
+            //   白底 + 一档稍重的描边，才读得出"这是个能点的输入口"。
+            .background(Tok.cardFill, in: RoundedRectangle(cornerRadius: Radius.well))
+            .overlay(RoundedRectangle(cornerRadius: Radius.well)
+                .strokeBorder(Tok.stroke, lineWidth: 0.5))
+    }
+
+    private func stepColumn(_ key: String) -> some View {
+        VStack(spacing: 0) {
+            Button { step(key, dir: 1) } label: {
+                Image(systemName: "chevron.up").font(AppFont.micro)
+            }
+            .buttonStyle(.plain)
+            .frame(width: 16, height: 11)
+            .foregroundStyle(Tok.dim)
+            Button { step(key, dir: -1) } label: {
+                Image(systemName: "chevron.down").font(AppFont.micro)
+            }
+            .buttonStyle(.plain)
+            .frame(width: 16, height: 11)
+            .foregroundStyle(Tok.dim)
+        }
+    }
+
     @ViewBuilder
     private func control(_ it: JSONValue, type: String) -> some View {
         let key = it["key"].string ?? ""
         switch type {
         case "int", "float":
-            HStack(spacing: 4) {
-                TextField("", text: binding(key))
-                    .textFieldStyle(.roundedBorder).frame(width: 88)
-                    .font(AppFont.numeric(.callout))
-                    .multilineTextAlignment(.trailing)
-                Button { step(key, dir: -1) } label: { Image(systemName: "chevron.down").font(.caption2) }
-                    .buttonStyle(.borderless)
-                Button { step(key, dir: 1) } label: { Image(systemName: "chevron.up").font(.caption2) }
-                    .buttonStyle(.borderless)
+            HStack(spacing: 6) {
+                paramField(binding(key), width: 88)
+                stepColumn(key)
             }
         case "bool":
             Toggle("", isOn: boolBinding(key)).labelsHidden()
         case "num_pair":
-            HStack(spacing: 4) {
-                TextField("下限", text: binding(key + "#0"))
-                    .textFieldStyle(.roundedBorder).frame(width: 74)
-                    .font(AppFont.numeric(.callout))
-                    .multilineTextAlignment(.trailing)
-                Text("~").font(.caption).foregroundStyle(.secondary)
-                TextField("上限", text: binding(key + "#1"))
-                    .textFieldStyle(.roundedBorder).frame(width: 74)
-                    .font(AppFont.numeric(.callout))
-                    .multilineTextAlignment(.trailing)
+            HStack(spacing: 6) {
+                paramField(binding(key + "#0"), width: 74)
+                Text("~").font(.caption).foregroundStyle(Tok.labelSecondary)
+                paramField(binding(key + "#1"), width: 74)
             }
         case "json":
             // 配了结构化 specs 的走对应控件；没配的仍走裸 JSON 文本框。
@@ -489,10 +527,7 @@ private struct ParamGroupSection: View {
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
             }
         default: // str / num_list / str_list
-            TextField("", text: binding(key))
-                .textFieldStyle(.roundedBorder).frame(width: 200)
-                .font(AppFont.numeric(.callout))
-                .multilineTextAlignment(.trailing)
+            paramField(binding(key), width: 200)
         }
     }
 

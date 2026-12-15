@@ -57,6 +57,8 @@ public struct EtfWindowResult: Codable, Equatable, Sendable {
     public var ratio: Double?
     public var imbalance: Double?
     public var netYi: Double?
+    /// 今天的窗口成交额在近 N 日同时段里的分位（0–1）。不依赖基线口径，横向可比
+    public var percentile: Double?
     public var baselineDays = 0
     public var baselineEstimated = false
     public var interpolated = false
@@ -86,6 +88,8 @@ public struct EtfObservation: Codable, Equatable, Sendable, Identifiable {
     public var windowMinutes: Int
     public var amountYi: Double
     public var ratio: Double
+    /// 窗口成交额在近 N 日同时段里的分位（0–1）；老事件没有这个字段 → nil
+    public var percentile: Double?
     public var returnPct: Double
     public var reboundPct: Double
     public var imbalance: Double?
@@ -102,7 +106,8 @@ public struct EtfObservation: Codable, Equatable, Sendable, Identifiable {
 
     public init(symbol: String, code: String, name: String, indexName: String, tier: String,
                 candidate: String, family: String, label: String, windowMinutes: Int,
-                amountYi: Double, ratio: Double, returnPct: Double, reboundPct: Double,
+                amountYi: Double, ratio: Double, percentile: Double? = nil,
+                returnPct: Double, reboundPct: Double,
                 imbalance: Double?, directionNote: String, start: Date, end: Date,
                 baselineDays: Int, estimated: Bool, reason: String) {
         self.symbol = symbol
@@ -116,6 +121,7 @@ public struct EtfObservation: Codable, Equatable, Sendable, Identifiable {
         self.windowMinutes = windowMinutes
         self.amountYi = amountYi
         self.ratio = ratio
+        self.percentile = percentile
         self.returnPct = returnPct
         self.reboundPct = reboundPct
         self.imbalance = imbalance
@@ -163,17 +169,27 @@ public struct EtfEvaluation: Sendable {
     public var buyCount = 0
     public var sellCount = 0
     public var cumulativeAmountYi: Double?
+    /// 命中「放量倍数门槛」的只数（全池主判据之一）
+    public var hitCount = 0
+    /// 命中标的的**中位倍数**（总额比值会被大票主导，这里用中位数）
+    public var medianRatio: Double?
+    /// 重点组的指数类别总数 / 命中的类别数（广度按类别去重，同指数多只基金只算一票）
+    public var categoryTotal = 0
+    public var hitCategoryCount = 0
+    /// 有方向字段的窗口覆盖（行情源降级时只影响方向，不该把整池判成数据不足）
+    public var directionCoverage = 0.0
 }
 
 public enum EtfRules {
 
     // MARK: - 新鲜度
 
-    /// 当日、180 秒内、未来不超过 30 秒。
-    public static func isFresh(_ q: EtfQuote?, now: Date) -> Bool {
+    /// 当日、`freshSeconds` 内（默认 180 秒，规则层按设置传 30 秒）、未来不超过 30 秒。
+    public static func isFresh(_ q: EtfQuote?, now: Date, freshSeconds: Int = 180) -> Bool {
         guard let q, q.ts != .distantPast else { return false }
         let age = now.timeIntervalSince(q.ts)
-        return ChinaTime.day(q.ts) == ChinaTime.day(now) && age >= -30 && age <= 180
+        let limit = Double(max(5, freshSeconds))
+        return ChinaTime.day(q.ts) == ChinaTime.day(now) && age >= -30 && age <= limit
     }
 
     /// 早期预警专用：30 秒内（5 秒采样下足够严；后台退避时自然失效）。
@@ -190,8 +206,8 @@ public enum EtfRules {
                               baseline: EtfBaseline?, settings: EtfSettings,
                               now: Date) -> EtfWindowResult {
         guard let q else { return .insufficient("本轮行情缺失") }
-        guard isFresh(q, now: now) else {
-            return .insufficient("行情日期不符或延迟超过 180 秒")
+        guard isFresh(q, now: now, freshSeconds: settings.freshSeconds) else {
+            return .insufficient("行情日期不符或延迟超过 \(settings.freshSeconds) 秒")
         }
         let end = q.ts
         let endMinute = q.minuteOfDay
@@ -212,10 +228,11 @@ public enum EtfRules {
             // 同一时间戳多份快照：后写入的覆盖先写入的（与落库口径一致）
             unique[old.ts] = old
         }
+        let tolerance = Double(settings.windowToleranceSeconds)
         let points = unique.values.sorted { $0.ts < $1.ts }
         guard let old = points.min(by: {
             abs(end.timeIntervalSince($0.ts) - windowSeconds) < abs(end.timeIntervalSince($1.ts) - windowSeconds)
-        }), abs(end.timeIntervalSince(old.ts) - windowSeconds) <= 45 else {
+        }), abs(end.timeIntervalSince(old.ts) - windowSeconds) <= tolerance else {
             var w = EtfWindowResult.insufficient("正在积累完整滚动窗口，断线后的窗口会重新计时")
             w.direction = .warming
             return w
@@ -226,7 +243,7 @@ public enum EtfRules {
             w.direction = .warming
             return w
         }
-        for (a, b) in zip(trimmed, trimmed.dropFirst()) where b.ts.timeIntervalSince(a.ts) > 100 {
+        for (a, b) in zip(trimmed, trimmed.dropFirst()) where b.ts.timeIntervalSince(a.ts) > Double(settings.holeSeconds) {
             var w = EtfWindowResult.insufficient("分钟序列存在断档，等待连续采样恢复")
             w.direction = .warming
             return w
@@ -243,7 +260,9 @@ public enum EtfRules {
         let amount = q.amountYuan - old.amountYuan
         let priceReturn = (q.price / old.price - 1) * 100
         let expectation = baseline?.expected(start: old.minuteOfDay, end: endMinute,
-                                            beforeDate: q.dayString)
+                                             beforeDate: q.dayString,
+                                             stat: settings.baselineStat,
+                                             days: settings.baselineDays)
 
         var w = EtfWindowResult()
         w.amountYi = amount / 1e8
@@ -253,17 +272,19 @@ public enum EtfRules {
         w.baselineDays = expectation?.days ?? 0
         w.baselineEstimated = expectation?.estimated ?? false
         w.interpolated = expectation?.interpolated ?? false
+        w.percentile = baseline?.percentile(of: amount, start: old.minuteOfDay, end: endMinute,
+                                            beforeDate: q.dayString, days: settings.baselineDays)
 
         if amount <= 0 { return with(w, .insufficient, "窗口无新增成交，不以零成交推断撤退") }
-        guard let exp = expectation, exp.days >= 5, exp.yuan > 0 else {
-            return with(w, .insufficient, "完整历史基线少于 5 个交易日，暂停放量判定")
+        guard let exp = expectation, exp.days >= settings.baselineMinDays, exp.yuan > 0 else {
+            return with(w, .insufficient, "完整历史基线少于 \(settings.baselineMinDays) 个交易日，暂停放量判定")
         }
-        // 基线超过 10 个自然日未更新 → 停
+        // 基线超过 N 个自然日未更新 → 停
         if let last = ChinaTime.parseDay(exp.lastDate),
            let today = ChinaTime.parseDay(q.dayString),
            let gap = Calendar(identifier: .gregorian).dateComponents([.day], from: last, to: today).day,
-           gap > 10 {
-            return with(w, .insufficient, "历史基线超过 10 个自然日未更新")
+           gap > settings.baselineStaleDays {
+            return with(w, .insufficient, "历史基线超过 \(settings.baselineStaleDays) 个自然日未更新")
         }
         w.ratio = amount / exp.yuan
 
@@ -342,7 +363,9 @@ public enum EtfRules {
     public static func earlyWarnings(fund: EtfFund, quote: EtfQuote?, history: [EtfQuote],
                                      baseline: EtfBaseline?, settings: EtfSettings,
                                      now: Date) -> [EtfObservation] {
-        guard settings.enabled, settings.activityEnabled, settings.earlyEnabled else { return [] }
+        // ⚠ 只看 `earlyEnabled`：早先这里同时要求 `activityEnabled`，用户在设置里关掉
+        //   「单只集中放量」会把早期预警一起静默关掉，界面完全看不出来（2026-12-15 解耦）。
+        guard settings.enabled, settings.earlyEnabled else { return [] }
         guard EtfClock.session(now: now, holidays: settings.holidays).isContinuousTrading else { return [] }
         guard let q = quote, isFastFresh(q, now: now, sampleSeconds: settings.sampleSeconds) else { return [] }
 
@@ -356,12 +379,13 @@ public enum EtfRules {
         let points = unique.values.sorted { $0.ts < $1.ts }
 
         let interval = Double(settings.sampleSeconds)
-        let maxGap = max(25, interval * 2.5)
+        let maxGap = Swift.max(25, interval * 2.5)
         var hits: [EtfObservation] = []
 
+        // 1 分钟与 3 分钟各自一套门槛（早先 3 分钟复用「单只集中放量」的参数，语义错位）
         let windows: [(Int, Double, Double)] = [
             (1, settings.earlyMinYi, settings.earlyVolumeRatio),
-            (3, settings.activityMinYi, settings.activityVolumeRatio),
+            (3, settings.early3MinYi, settings.early3VolumeRatio),
         ]
         for (minutes, floorYi, ratioFloor) in windows {
             let tolerance = min(Double(minutes) * 60 * 0.2, max(8, interval * 1.2))
@@ -374,14 +398,18 @@ public enum EtfRules {
             let seq = points.filter { $0.ts >= old.ts }
             let need = max(2, Int(ceil(Double(minutes) * 60 / (interval * 1.6))))
             guard seq.count >= need, validSequence(seq, source: q.source, maxGap: maxGap) else { continue }
-            guard let exp = baseline?.expected(start: old.minuteOfDay, end: endMinute, beforeDate: q.dayString),
-                  exp.days >= 5, exp.yuan > 0 else { continue }
+            guard let exp = baseline?.expected(start: old.minuteOfDay, end: endMinute,
+                                               beforeDate: q.dayString,
+                                               stat: settings.baselineStat,
+                                               days: settings.baselineDays),
+                  exp.days >= settings.baselineMinDays, exp.yuan > 0 else { continue }
             if let last = ChinaTime.parseDay(exp.lastDate), let today = ChinaTime.parseDay(q.dayString),
                let gap = Calendar(identifier: .gregorian).dateComponents([.day], from: last, to: today).day,
-               gap > 10 { continue }
+               gap > settings.baselineStaleDays { continue }
 
             let amountYi = (q.amountYuan - old.amountYuan) / 1e8
             let ratio = amountYi * 1e8 / exp.yuan
+            // 比例是主判据，绝对额只做"别把几百万当异动"的下限保护
             guard amountYi >= floorYi, ratio >= ratioFloor else { continue }
 
             let change = (q.price / old.price - 1) * 100
@@ -425,7 +453,11 @@ public enum EtfRules {
                 symbol: fund.symbol, code: fund.code, name: fund.name, indexName: fund.indexName,
                 tier: "early", candidate: candidate, family: family,
                 label: EtfLabels.early[candidate] ?? "早期预警",
-                windowMinutes: minutes, amountYi: amountYi, ratio: ratio, returnPct: change,
+                windowMinutes: minutes, amountYi: amountYi, ratio: ratio,
+                percentile: baseline?.percentile(of: amountYi * 1e8, start: old.minuteOfDay,
+                                                  end: endMinute, beforeDate: q.dayString,
+                                                  days: settings.baselineDays),
+                returnPct: change,
                 reboundPct: rebound, imbalance: imbalance, directionNote: note,
                 start: old.ts, end: q.ts, baselineDays: exp.days,
                 estimated: exp.estimated || exp.interpolated,
@@ -481,6 +513,7 @@ public enum EtfRules {
             tier: "confirmation", candidate: candidate, family: family,
             label: EtfLabels.activity[candidate] ?? "集中放量",
             windowMinutes: settings.windowMinutes, amountYi: amount, ratio: ratio,
+            percentile: w.percentile,
             returnPct: change, reboundPct: 0, imbalance: w.imbalance, directionNote: note,
             start: start, end: end, baselineDays: w.baselineDays,
             estimated: w.baselineEstimated || w.interpolated,
@@ -504,7 +537,10 @@ public enum EtfRules {
 
         var activities: [EtfObservation] = []
         var warnings: [EtfObservation] = []
-        var validRows: [EtfRow] = []
+        /// 有放量倍数的行（窗口成立）——覆盖与命中的分母
+        var volumeRows: [EtfRow] = []
+        /// 同时有主动方向的行 —— 只用于方向判据
+        var directionRows: [EtfRow] = []
         var cumulativeAmount = 0.0
         var freshCoreCount = 0
 
@@ -517,36 +553,43 @@ public enum EtfRules {
             var w = q.map { window(quote: $0, history: history, baseline: baseline,
                                    settings: settings, now: now) }
                 ?? .insufficient("本轮行情缺失")
+
+            // ⚠ 与本轮参考时刻相差 > 60 秒的标的不参与共振 —— 必须在**并入 activities 之前**过滤。
+            //   早先是先 append 再置 nil，事件流与通知里仍会出现被排除的标的（2026-12-15 修）。
+            if let q, let reference, abs(q.ts.timeIntervalSince(reference)) > 60 {
+                w = .insufficient("行情与本轮多数标的相差超过 60 秒，暂停共振判定")
+                early = []
+            }
+            if !settings.enabled { early = [] }
+
             var activity: EtfObservation?
             if settings.enabled, session.isContinuousTrading {
                 activity = concentration(fund: fund, window: w, settings: settings)
                 if let activity { activities.append(activity) }
             }
-            if let q, let reference, abs(q.ts.timeIntervalSince(reference)) > 60 {
-                w = .insufficient("行情与本轮多数标的相差超过 60 秒，暂停共振判定")
-                activity = nil
-            }
-            if settings.enabled == false {
-                early = []
-            }
             warnings.append(contentsOf: early)
 
-            let fresh = isFresh(q, now: now)
+            let fresh = isFresh(q, now: now, freshSeconds: settings.freshSeconds)
             let earlyFresh = isFastFresh(q, now: now, sampleSeconds: settings.sampleSeconds)
             if fresh { freshCoreCount += 1 }
 
             var cumulativeRatio: Double?
             if let q, let baseline {
-                let exp = baseline.expected(start: 570, end: min(q.minuteOfDay, 900), beforeDate: q.dayString)
-                if let exp, exp.days >= 5, exp.yuan > 0 { cumulativeRatio = q.amountYuan / exp.yuan }
+                let exp = baseline.expected(start: 570, end: min(q.minuteOfDay, 900),
+                                            beforeDate: q.dayString,
+                                            stat: settings.baselineStat,
+                                            days: settings.baselineDays)
+                if let exp, exp.days >= settings.baselineMinDays, exp.yuan > 0 {
+                    cumulativeRatio = q.amountYuan / exp.yuan
+                }
             }
-            ev.rows.append(EtfRow(fund: fund, quote: q, window: w, activity: activity,
-                                  early: early.first, cumulativeRatio: cumulativeRatio,
-                                  fresh: fresh, earlyFresh: earlyFresh))
-            if fund.group == .core, w.imbalance != nil, w.ratio != nil {
-                validRows.append(EtfRow(fund: fund, quote: q, window: w, activity: activity,
-                                        early: early.first, cumulativeRatio: cumulativeRatio,
-                                        fresh: fresh, earlyFresh: earlyFresh))
+            let row = EtfRow(fund: fund, quote: q, window: w, activity: activity,
+                             early: early.first, cumulativeRatio: cumulativeRatio,
+                             fresh: fresh, earlyFresh: earlyFresh)
+            ev.rows.append(row)
+            if fund.group == .core {
+                if w.ratio != nil { volumeRows.append(row) }
+                if w.ratio != nil, w.imbalance != nil { directionRows.append(row) }
             }
             if fund.group == .core, fresh, let q { cumulativeAmount += q.amountYuan }
         }
@@ -554,30 +597,58 @@ public enum EtfRules {
         ev.activities = activities
         ev.earlyWarnings = warnings
         ev.coreTotal = core.count
-        ev.validCount = validRows.count
+        ev.validCount = volumeRows.count
         ev.freshCount = freshCoreCount
-        ev.coverage = core.isEmpty ? 0 : Double(validRows.count) / Double(core.count)
+        ev.coverage = core.isEmpty ? 0 : Double(volumeRows.count) / Double(core.count)
+        ev.directionCoverage = core.isEmpty ? 0 : Double(directionRows.count) / Double(core.count)
 
-        let amount = validRows.reduce(0.0) { $0 + ($1.window.amountYi ?? 0) }
-        let expected = validRows.reduce(0.0) { sum, row in
+        // 全池成交额只统计"有方向"的行：净额需要方向，总额跟着同一批走，避免两张皮
+        let amount = directionRows.reduce(0.0) { $0 + ($1.window.amountYi ?? 0) }
+        let expected = directionRows.reduce(0.0) { sum, row in
             guard let ratio = row.window.ratio, ratio > 0, let a = row.window.amountYi else { return sum }
             return sum + a / ratio
         }
-        let net = validRows.reduce(0.0) { $0 + ($1.window.netYi ?? 0) }
-        ev.windowAmountYi = validRows.isEmpty ? nil : amount
-        ev.windowNetYi = validRows.isEmpty ? nil : net
+        let net = directionRows.reduce(0.0) { $0 + ($1.window.netYi ?? 0) }
+        ev.windowAmountYi = directionRows.isEmpty ? nil : amount
+        ev.windowNetYi = directionRows.isEmpty ? nil : net
         ev.windowRatio = expected > 0 ? amount / expected : nil
         ev.imbalance = amount > 0 ? net / amount : nil
         ev.windowReturnPct = amount > 0
-            ? validRows.reduce(0.0) { $0 + ($1.window.returnPct ?? 0) * ($1.window.amountYi ?? 0) } / amount
+            ? directionRows.reduce(0.0) { $0 + ($1.window.returnPct ?? 0) * ($1.window.amountYi ?? 0) } / amount
             : nil
         ev.cumulativeAmountYi = freshCoreCount > 0 ? cumulativeAmount / 1e8 : nil
 
-        let buyers = validRows.filter { $0.window.direction == .buy || $0.window.direction == .support }
-        let sellers = validRows.filter { $0.window.direction == .sell }
-        let absorbers = validRows.filter { $0.window.evidence == "passive_absorption" }
+        // 广度按**指数类别**去重：同一波行情里三只科创50 ETF 只算一票
+        let coreCategories = Set(core.map(\.indexCategory)).count
+        // 命中 = 倍数达标「且」成交额不低于兜底下限：只有 300 万成交的标的不该算「放量共振」
+        let hits = volumeRows.filter { row in
+            guard let ratio = row.window.ratio, let amount = row.window.amountYi else { return false }
+            return ratio >= settings.volumeRatio && amount >= settings.minWindowYi
+        }
+        // 方向只在"有方向字段"的命中里加权：缺方向的标的若把成交额一起算进分母，
+        // 会把真实的方向差额稀释到门槛以下（行情源降级时尤其明显）
+        let hitDirection = hits.filter { $0.window.imbalance != nil }
+        let hitAmount = hitDirection.reduce(0.0) { $0 + ($1.window.amountYi ?? 0) }
+        let hitNet = hitDirection.reduce(0.0) { $0 + ($1.window.netYi ?? 0) }
+        let hitImbalance = hitAmount > 0 ? hitNet / hitAmount : nil
+        let hitReturn = hitAmount > 0
+            ? hits.reduce(0.0) { $0 + ($1.window.returnPct ?? 0) * ($1.window.amountYi ?? 0) } / hitAmount
+            : nil
+        ev.hitCount = hits.count
+        ev.medianRatio = EtfMath.median(hits.compactMap { $0.window.ratio })
+        ev.categoryTotal = coreCategories
+        ev.hitCategoryCount = Set(hits.map(\.fund.indexCategory)).count
+
+        let buyers = directionRows.filter { $0.window.direction == .buy || $0.window.direction == .support }
+        let sellers = directionRows.filter { $0.window.direction == .sell }
+        let absorbers = directionRows.filter { $0.window.evidence == "passive_absorption" }
         ev.buyCount = buyers.count
         ev.sellCount = sellers.count
+
+        func categoryBreadth(_ rows: [EtfRow]) -> Double {
+            guard coreCategories > 0 else { return 0 }
+            return Double(Set(rows.map(\.fund.indexCategory)).count) / Double(coreCategories)
+        }
 
         // 候选方向
         var candidate = EtfDirection.neutral
@@ -596,43 +667,62 @@ public enum EtfRules {
             candidate = Double(warming) >= Double(core.count) * settings.minCoverage && warming > 0
                 ? .warming : .insufficient
             let need = Int(ceil(Double(core.count) * settings.minCoverage))
-            reasons = ["有效方向窗口覆盖 \(validRows.count)/\(core.count)，要求至少 \(need) 只"]
-        } else if amount < settings.minWindowYi {
-            reasons = [String(format: "窗口成交额低于 %.1f 亿元门槛，不据此推断撤退", settings.minWindowYi)]
-        } else if let ratio = ev.windowRatio, ratio >= settings.volumeRatio, let imbalance = ev.imbalance {
-            let buyBreadth = Double(buyers.count) / Double(core.count)
-            let sellBreadth = Double(sellers.count) / Double(core.count)
-            if imbalance >= settings.imbalance,
-               buyBreadth >= settings.minBreadth,
-               indexCategoryCount(buyers) >= 2 {
-                let supportShare = Double(buyers.filter { $0.window.direction == .support }.count)
-                    / Double(max(buyers.count, 1))
-                if let ret = ev.windowReturnPct, ret >= -0.05 {
-                    candidate = supportShare >= 0.5 ? .support : .buy
+            reasons = ["有效窗口覆盖 \(volumeRows.count)/\(core.count)，要求至少 \(need) 只"]
+        } else {
+            // 主判据：命中只数 + 类别广度。总额比值只做展示（会被一两只大票主导）
+            let needHits = Swift.max(2, Swift.min(settings.minHitCount, core.count))
+            let hitShare = coreCategories > 0
+                ? Double(ev.hitCategoryCount) / Double(coreCategories) : 0
+            let amountPass = (ev.windowAmountYi ?? 0) >= settings.minWindowYi
+            if hits.count < needHits || hitShare < settings.minBreadth || !amountPass {
+                reasons = [String(format: "放量命中 %d 只（门槛 %d 只）、覆盖 %d/%d 个指数类别（门槛 %.0f%%）",
+                                  hits.count, needHits, ev.hitCategoryCount, coreCategories,
+                                  settings.minBreadth * 100)]
+                if !amountPass {
+                    reasons.append(String(format: "窗口成交额 %.2f 亿低于兜底下限 %.2f 亿",
+                                          ev.windowAmountYi ?? 0, settings.minWindowYi))
                 }
-            } else if imbalance <= -settings.imbalance {
-                let absorbBreadth = Double(absorbers.count) / Double(core.count)
-                if absorbBreadth >= settings.minBreadth, indexCategoryCount(absorbers) >= 2,
-                   let ret = ev.windowReturnPct, abs(ret) <= 0.02,
-                   sellBreadth < settings.minBreadth {
-                    candidate = .support
-                    reasons.append("主动卖盘占优但多个指数 ETF 的窗口价格横稳，符合疑似被动承接规则")
-                } else if sellBreadth >= settings.minBreadth, indexCategoryCount(sellers) >= 2,
-                          let ret = ev.windowReturnPct, ret <= -0.03 {
-                    candidate = .sell
+            } else if let medRatio = ev.medianRatio, medRatio >= settings.volumeRatio,
+                      let imbalance = hitImbalance {
+                let buyBreadth = categoryBreadth(buyers)
+                let sellBreadth = categoryBreadth(sellers)
+                if imbalance >= settings.imbalance,
+                   buyBreadth >= settings.minBreadth,
+                   indexCategoryCount(buyers) >= 2 {
+                    let supportShare = Double(buyers.filter { $0.window.direction == .support }.count)
+                        / Double(max(buyers.count, 1))
+                    if let ret = hitReturn, ret >= -0.05 {
+                        candidate = supportShare >= 0.5 ? .support : .buy
+                    }
+                } else if imbalance <= -settings.imbalance {
+                    let absorbBreadth = categoryBreadth(absorbers)
+                    if absorbBreadth >= settings.minBreadth, indexCategoryCount(absorbers) >= 2,
+                       let ret = hitReturn, abs(ret) <= 0.02,
+                       sellBreadth < settings.minBreadth {
+                        candidate = .support
+                        reasons.append("主动卖盘占优但多个指数 ETF 的窗口价格横稳，符合疑似被动承接规则")
+                    } else if sellBreadth >= settings.minBreadth, indexCategoryCount(sellers) >= 2,
+                              let ret = hitReturn, ret <= -0.03 {
+                        candidate = .sell
+                    }
                 }
+                reasons.append(String(format: "命中 %d 只、中位 %.2f×、方向差额 %+.1f%%、类别广度 %.0f%%",
+                                      hits.count, medRatio, imbalance * 100, hitShare * 100))
+                reasons.append("买入／承接 \(buyers.count) 只、卖出 \(sellers.count) 只；至少两个指数类别")
+            } else if ev.medianRatio == nil {
+                reasons = ["窗口倍数不可用（基线或窗口未就绪），不据此推断方向"]
+            } else {
+                reasons = ["命中标的的主动方向字段缺失，方向判据暂停"]
             }
-            reasons.append(String(format: "窗口放量 %.2f×，方向差额占比 %+.1f%%", ratio, imbalance * 100))
-            reasons.append("买入／承接共振 \(buyers.count) 只，卖出共振 \(sellers.count) 只；至少需要两个指数类别")
         }
         if reasons.isEmpty {
             reasons = ["成交放量、主动方向与价格／广度尚未形成共振；不能据此断言特定资金未参与"]
         }
 
         if candidate.isActionable {
-            let ratioBonus = min(25.0, (max(ev.windowRatio ?? 1, 1) - 1) * 12)
-            let imbBonus = min(20.0, abs(ev.imbalance ?? 0) * 50)
-            let breadth = max(Double(buyers.count), Double(sellers.count)) / Double(max(core.count, 1))
+            let ratioBonus = min(25.0, (max(ev.medianRatio ?? 1, 1) - 1) * 12)
+            let imbBonus = min(20.0, abs(hitImbalance ?? 0) * 50)
+            let breadth = max(categoryBreadth(buyers), categoryBreadth(sellers))
             ev.strength = Int(min(100, 35 + ratioBonus + imbBonus + breadth * 20).rounded())
         }
         ev.candidate = candidate

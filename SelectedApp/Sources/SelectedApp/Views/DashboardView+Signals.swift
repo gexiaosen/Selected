@@ -244,8 +244,10 @@ extension DashboardView {
             }
         } else {
             Card("今日结论", subtitle: "三轮对比后生成") {
-                Text("三轮对比完成后自动生成操作建议")
-                    .font(.callout).foregroundStyle(.secondary)
+                EmptyStateView(icon: "text.badge.checkmark",
+                               title: "今日结论未生成",
+                               hint: "三轮对比完成后自动生成操作建议",
+                               compact: true)
             }
         }
     }

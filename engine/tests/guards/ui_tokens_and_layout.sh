@@ -588,7 +588,7 @@ else
         printf '%s' "$_TG_ORPHAN" | sed 's/^/     /'
         FAILED+=("table_geometry")
     else
-        echo "✅ table_geometry  表头 28 / 行 30 / hairline 只有一份定义，且在册表格页都在消费"
+        echo "✅ table_geometry  表头 26 / 行 34 / hairline 只有一份定义，且在册表格页都在消费"
     fi
 fi
 
@@ -739,7 +739,8 @@ _pm_orphan=""
 grep -qE 'struct CompareSection: View' "$_PM_CS" \
     || _pm_orphan="${_pm_orphan}CompareView.swift 里已经没有 struct CompareSection（那一格的本体改名/搬走，登记要跟上）"$'\n'
 # 第四格必须在段选器上真的存在（只写 enum case 而没进 Picker = 时间线少一格）
-grep -qE 'tag\(Leg\.compare\)' "$_PM_RV" \
+# 第四格可以写在原生 Picker（tag(Leg.compare)）或自绘 GlassSegmented（(Leg.compare, 文案)）
+grep -qE 'tag\(Leg\.compare\)|\(Leg\.compare,' "$_PM_RV" \
     || _pm_orphan="${_pm_orphan}段选器里没有「三轮对比」那一格（tag(Leg.compare) 不见了）"$'\n'
 if [ -n "$_pm_missing" ]; then
     echo "❌ page_merge      找不到这些文件（路径漂了 → 本护栏会静默失效）："

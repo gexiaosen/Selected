@@ -16,6 +16,16 @@ struct ResultsView: View {
     @State private var scanStartAt: Date?
     /// 页面实测宽（**窗口驱动**，指标列按内容定宽 + 均匀间隙的唯一宽度来源，见 `pickTableLayout`）
     @State private var pickPageW: CGFloat = 0
+
+    /// 时间线选项（三轮 + 三轮对比）。时刻读 `ScheduleTimes`、轮数读 `RoundPlan` ——
+    /// 调度改了这里跟着变，不写死 14:00。
+    private var legOptions: [(value: Leg, label: String)] {
+        var opts: [(value: Leg, label: String)] = RoundPlan.slots.map { s in
+            (Leg.round(s), "\(ScheduleTimes.shared.clock(RoundPlan.roundKey(s))) \(RoundPlan.ordinal(s))")
+        }
+        opts.append((Leg.compare, "\(ScheduleTimes.shared.clock("compare")) 三轮对比"))
+        return opts
+    }
     /// 「减弱动态」：详情展开/折叠的位移过渡在开关打开时退化为瞬时
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -78,25 +88,9 @@ struct ResultsView: View {
                 //   与下方卡片内容的左边界对不齐 ⇒ Picker 用空 label 自然左对齐。
                 //   ⚠ `label: EmptyView()` + `.labelsHidden()` **不能省**：不写的话系统会补一个
                 //     默认 label，又把按钮推右（这一步不是冗余）。
-                Picker(selection: $leg) {
-                    // ⚠ 时刻读 `ScheduleTimes`、轮数读 `RoundPlan`：写死 "14:00" 会在
-                    //   用户改调度后失真，写死 `[1,2,3]` 会在加轮次后静默少一格
-                    //   （与下面标题里去掉 `slot_label` 是同一件事的两面）。
-                    ForEach(RoundPlan.slots, id: \.self) { s in
-                        Text("\(ScheduleTimes.shared.clock(RoundPlan.roundKey(s))) \(RoundPlan.ordinal(s))").tag(Leg.round(s))
-                    }
-                    // 第四格（M2）：时刻同样读调度表（出厂 15:02，本机存了什么就用什么）
-                    Text("\(ScheduleTimes.shared.clock("compare")) 三轮对比").tag(Leg.compare)
-                } label: {
-                    EmptyView()
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                // ⚠ 用 `.fixedSize()` 按内容宽，**不要写死 `.frame(width: 344)`**（2026-10-19）：
-                //   写死宽度比 3 段实际宽度大 ~44pt，segmented 内容在 frame 里**居中** ⇒
-                //   第一个按钮左缘比页面 18pt 边距多出 22pt（老板报"轮次按钮偏右"）。
-                //   自适应宽度下左缘严格贴 18pt；轮数变化时宽度跟着变，也不会再错。
-                .fixedSize()
+                // 玻璃轨道 + 墨色胶囊（原生 segmented 在"白卡 + 空气底"里像贴上去的塑料片）。
+                // ⚠ 选项文案仍读 `ScheduleTimes` / `RoundPlan`，不写死时刻与轮数。
+                GlassSegmented(selection: $leg, options: legOptions)
 
                 // 扫描进行中提示（徽章 + 已进行时间）——只有"某一轮"那几格有本轮，对比段没有
                 if let slot = leg.slot, store.busy.contains("round") {
@@ -387,7 +381,8 @@ struct ResultsView: View {
         /// ⚠ 深选 v2.0 之后三档里几乎**每一行**都带这个后缀（非多头一律锁档），
         /// 原先它是个边角场景，现在是这一列的常态内容 —— 宽度必须按常态算。
         /// 预算：多出的 10pt 由 8 段等间隙分摊（~39 → ~37.8），仍高于 32pt 下限。
-        static let scoreWidth: CGFloat = 76
+        /// 88：分数放大到 20pt 后（「88」+ 后缀）仍放得下，多出的 12pt 由 8 段间隙分摊
+        static let scoreWidth: CGFloat = 88
         /// 名称列**下限**宽度（放得下「创 SZ300221」这类"徽章 + 交易所前缀"的长名约 108pt；
         /// 实际宽由 `pickTableLayout` 按内容实测，上限 170）。
         static let nameMinWidth: CGFloat = 110
