@@ -53,24 +53,40 @@ struct EtfView: View {
                 ActionBarButton(title: "清单", icon: "list.bullet.rectangle", secondary: true,
                                 helpText: "管理监控清单与分组（参数在「设置 › ETF 异动」）") { showPool = true }
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    kpiStrip
-                    HStack(alignment: .top, spacing: 14) {
-                        tableCard
-                        detailCard
+            // ⚠ 版面必须按**可用宽度**选排布，不能写死并排（2026-12-15 实机事故）：
+            //   11 列清单的固定列宽合计 ≈ 850，右侧判定依据 470，并排至少要 1340 才装得下。
+            //   在 1120 最小窗口里（详情区 976）硬并排 ⇒ 内容比视口宽，而 macOS 的
+            //   ScrollView **不裁剪溢出**、把超宽内容居中绘制 ⇒ 卡片被画到侧栏底下、
+            //   右缘被窗口切掉。窄窗口一律上下排，宽窗口才并排。
+            GeometryReader { geo in
+                let wide = geo.size.width >= Layout.sideBySideMin
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Layout.stackGap) {
+                        kpiStrip
+                        if wide {
+                            HStack(alignment: .top, spacing: Layout.stackGap) {
+                                tableCard
+                                detailCard(width: Layout.detailWidth)
+                            }
+                            .frame(height: Layout.monitorRowHeight)
+                        } else {
+                            VStack(spacing: Layout.stackGap) {
+                                tableCard.frame(height: Layout.stackedTableHeight)
+                                detailCard(width: nil)
+                            }
+                        }
+                        feedCard
+                        Text("公开行情不披露交易者身份。以上为监控清单内 ETF 的规则观察信号，不确认任何特定机构的操作；"
+                             + "规则强度不是概率，成交额不是净流入。")
+                            .font(AppFont.detailSmall)
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 2)
                     }
-                    .frame(height: 430)
-                    feedCard
-                    Text("公开行情不披露交易者身份。以上为监控清单内 ETF 的规则观察信号，不确认任何特定机构的操作；"
-                         + "规则强度不是概率，成交额不是净流入。")
-                        .font(AppFont.detailSmall)
-                        .foregroundStyle(.tertiary)
-                        .padding(.horizontal, 2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Layout.pageInset)
+                    .padding(.top, 4)
+                    .padding(.bottom, 18)
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 4)
-                .padding(.bottom, 18)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -168,6 +184,22 @@ struct EtfView: View {
         Rectangle().fill(Tok.hairline).frame(width: 1, height: 34).padding(.horizontal, 14)
     }
 
+    // MARK: - 版面常量
+
+    /// 版面尺寸的唯一出口。**任何固定宽都必须落在这里**，否则窄窗口会横向溢出
+    /// （ScrollView 不裁剪 ⇒ 画到侧栏底下）。
+    private enum Layout {
+        static let pageInset: CGFloat = 18
+        static let stackGap: CGFloat = 14
+        /// 并排下限：清单最小宽 + 判定依据 + 间距 + 两侧留白（见 `tableMinWidth`）
+        static let sideBySideMin: CGFloat = 1360
+        static let detailWidth: CGFloat = 430
+        /// 清单内容的真实最小宽：10 列固定宽 674 + 名称列 150 + 左右 inset 24
+        static let tableMinWidth: CGFloat = 848
+        static let monitorRowHeight: CGFloat = 430
+        static let stackedTableHeight: CGFloat = 380
+    }
+
     // MARK: - 表
 
     /// 表格列宽的唯一出口（表头与数据行必须同源，否则列会错位）
@@ -234,23 +266,34 @@ struct EtfView: View {
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.vertical, 28)
                 } else {
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            if !coreRows.isEmpty {
-                                groupHeader("重点", detail: "参与全池方向与共振", count: coreRows.count)
-                                ForEach(coreRows) { row in
-                                    rowView(row)
-                                    TableRule()
+                    // 表头与行一起横向滚动：列宽固定，绝不压缩、也绝不把外层布局撑宽。
+                    // 可用宽度不足时（窗口被拖窄 / 侧栏定宽吃掉空间）出横向滚动条，
+                    // 而不是像以前那样把整张卡画到侧栏底下。
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        VStack(spacing: 0) {
+                            tableHeader
+                            TableRule()
+                            ScrollView {
+                                LazyVStack(spacing: 0) {
+                                    if !coreRows.isEmpty {
+                                        groupHeader("重点", detail: "参与全池方向与共振", count: coreRows.count)
+                                        ForEach(coreRows) { row in
+                                            rowView(row)
+                                            TableRule()
+                                        }
+                                    }
+                                    if !watchRows.isEmpty {
+                                        groupHeader("观察", detail: "只做单只观察", count: watchRows.count)
+                                        ForEach(watchRows) { row in
+                                            rowView(row)
+                                            TableRule()
+                                        }
+                                    }
                                 }
                             }
-                            if !watchRows.isEmpty {
-                                groupHeader("观察", detail: "只做单只观察", count: watchRows.count)
-                                ForEach(watchRows) { row in
-                                    rowView(row)
-                                    TableRule()
-                                }
-                            }
+                            .frame(maxHeight: .infinity)
                         }
+                        .frame(minWidth: Layout.tableMinWidth, alignment: .leading)
                     }
                 }
             }
@@ -441,7 +484,8 @@ struct EtfView: View {
 
     // MARK: - 判定依据
 
-    private var detailCard: some View {
+    /// - Parameter width: 并排时的定宽；`nil` = 上下排时吃满整行
+    private func detailCard(width: CGFloat?) -> some View {
         let row = rows.first { $0.fund.code == selected }
         return Card("判定依据", subtitle: row.map { "\($0.fund.name) · \($0.fund.indexName) · \($0.fund.code)" }) {
             VStack(alignment: .leading, spacing: 12) {
@@ -459,9 +503,11 @@ struct EtfView: View {
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            // 上下排时整行很宽：把证据栅格限制在易读宽度，别让三个数值被拉到屏幕两端
+            .frame(maxWidth: width == nil ? 820 : .infinity, alignment: .leading)
         }
-        .frame(width: 470)
-        .frame(maxHeight: .infinity, alignment: .top)
+        .frame(width: width)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     @ViewBuilder
