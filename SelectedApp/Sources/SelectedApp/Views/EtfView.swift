@@ -69,25 +69,21 @@ struct EtfView: View {
             //   ScrollView **不裁剪溢出**、把超宽内容居中绘制 ⇒ 卡片被画到侧栏底下、
             //   右缘被窗口切掉。窄窗口一律上下排，宽窗口才并排。
             GeometryReader { geo in
-                let wide = geo.size.width >= Layout.sideBySideMin
+                // 2026-12-15 老板定版：**左清单 / 右分析，永远并排**（默认全池，点指数两边一起收窄）。
+                // 分析列按可用宽度收放（340…430），清单列吃掉剩下的；清单内部本来就有横向滚动，
+                // 窄窗口下滚动的是列，不是整页 —— 不会再把卡画到侧栏底下。
+                let panelWidth = min(Layout.detailWidth, max(340, geo.size.width * 0.30))
                 ScrollView {
                     VStack(alignment: .leading, spacing: Layout.stackGap) {
-                        EtfIndexCards(rows: rows, settings: monitor.settings, selection: indexFilter) { picked in
+                        EtfIndexCards(rows: rows, settings: monitor.settings, isLive: isLive, selection: indexFilter) { picked in
                             applyIndex(picked)
                         }
                         summaryBar
-                        if wide {
-                            HStack(alignment: .top, spacing: Layout.stackGap) {
-                                tableCard
-                                detailCard(width: Layout.detailWidth)
-                            }
-                            .frame(height: Layout.monitorRowHeight)
-                        } else {
-                            VStack(spacing: Layout.stackGap) {
-                                tableCard.frame(height: Layout.stackedTableHeight)
-                                detailCard(width: nil)
-                            }
+                        HStack(alignment: .top, spacing: Layout.stackGap) {
+                            tableCard
+                            detailCard(width: panelWidth)
                         }
+                        .frame(height: Layout.monitorRowHeight)
                         feedCard
                         Text("公开行情不披露交易者身份。以上为监控清单内 ETF 的规则观察信号，不确认任何特定机构的操作；"
                              + "规则强度不是概率，成交额不是净流入。")
@@ -257,10 +253,7 @@ struct EtfView: View {
     private func applyIndex(_ picked: String?) {
         let next = (picked == indexFilter) ? nil : picked
         indexFilter = next
-        let pool = next.map { name in rows.filter { $0.fund.indexCategory == name } } ?? rows
-        if selected == nil || !pool.contains(where: { $0.fund.code == selected }) {
-            selected = pool.first?.fund.code
-        }
+        selected = nil   // 右边回到「这一组在干什么」，具体某只由清单点选
     }
 
     private func openDetail(_ code: String) {
@@ -536,9 +529,12 @@ struct EtfView: View {
     /// - Parameter width: 并排时的定宽；`nil` = 上下排时吃满整行
     private func detailCard(width: CGFloat?) -> some View {
         let row = rows.first { $0.fund.code == selected }
-        return Card("分析", subtitle: row.map { "\($0.fund.name) · \($0.fund.indexName) · \($0.fund.code)" }) {
+        let groupTitle = indexFilter ?? "全池"
+        return Card("分析", subtitle: row.map { "\($0.fund.name) · \($0.fund.indexName) · \($0.fund.code)" }
+                        ?? "\(groupTitle) · \(visibleRows.count) 只") {
             VStack(alignment: .leading, spacing: 12) {
                 if let row {
+                    breadcrumb  // 全池 › 指数 › 这只
                     if isLive {
                         EtfAnalysisPanel(row: row, settings: monitor.settings, isLive: isLive,
                                          verdict: verdict(row)) { openDetail(row.fund.code) }
@@ -546,9 +542,12 @@ struct EtfView: View {
                         closedDetail(row)
                     }
                 } else {
-                    Text("点上面任一指数卡，再点清单里的一只，这里给出它的名次、逐分钟节奏和基线位置")
-                        .font(AppFont.bodySmall)
-                        .foregroundStyle(.secondary)
+                    // 没选具体基金：这里给这一组（或全池）的整体画像
+                    breadcrumb
+                    EtfGroupPanel(title: groupTitle, rows: visibleRows, settings: monitor.settings,
+                                  isLive: isLive) { code in
+                        selected = code
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -558,6 +557,30 @@ struct EtfView: View {
         }
         .frame(width: width)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// 全池 › 当前指数 › 当前这只；每一段都能点回去
+    private var breadcrumb: some View {
+        HStack(spacing: 4) {
+            Button("全池") {
+                indexFilter = nil
+                selected = nil
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            if let indexFilter {
+                Text("›").foregroundStyle(.tertiary)
+                Button(indexFilter) { selected = nil }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+            }
+            if let row = rows.first(where: { $0.fund.code == selected }) {
+                Text("›").foregroundStyle(.tertiary)
+                Text(row.fund.code)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .font(AppFont.micro)
     }
 
     private func closedDetail(_ row: EtfRow) -> some View {

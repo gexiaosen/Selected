@@ -11,6 +11,8 @@ import SelectedCore
 struct EtfIndexCards: View {
     let rows: [EtfRow]
     let settings: EtfSettings
+    /// 盘中看窗口倍数；收盘没有窗口，退回当日累计放量（否则整排卡全是 0 命中）
+    let isLive: Bool
     let selection: String?
     let onSelect: (String?) -> Void
 
@@ -26,11 +28,8 @@ struct EtfIndexCards: View {
         var byIndex: [String: [EtfRow]] = [:]
         for row in rows { byIndex[row.fund.indexCategory, default: []].append(row) }
         return byIndex.map { name, list in
-            let ratios = list.compactMap { $0.window.ratio }
-            let hits = list.filter {
-                ($0.window.ratio ?? 0) >= settings.volumeRatio
-                    && ($0.window.amountYi ?? 0) >= settings.minWindowYi
-            }.count
+            let ratios = list.compactMap { ratio($0) }
+            let hits = list.filter { hit($0) }.count
             return Group(id: name, count: list.count, hits: hits,
                          medianRatio: EtfMath.median(ratios), ratios: ratios)
         }
@@ -39,11 +38,18 @@ struct EtfIndexCards: View {
         }
     }
 
-    private var totalHits: Int {
-        rows.filter {
-            ($0.window.ratio ?? 0) >= settings.volumeRatio
-                && ($0.window.amountYi ?? 0) >= settings.minWindowYi
-        }.count
+    private var totalHits: Int { rows.filter { hit($0) }.count }
+
+    private func ratio(_ row: EtfRow) -> Double? {
+        isLive ? row.window.ratio : (row.cumulativeRatio ?? row.window.ratio)
+    }
+
+    private func hit(_ row: EtfRow) -> Bool {
+        if isLive {
+            return (row.window.ratio ?? 0) >= settings.volumeRatio
+                && (row.window.amountYi ?? 0) >= settings.minWindowYi
+        }
+        return (row.cumulativeRatio ?? 0) >= settings.volumeRatio
     }
 
     var body: some View {
@@ -51,8 +57,8 @@ struct EtfIndexCards: View {
             HStack(spacing: 8) {
                 card(id: nil, title: "全部指数", detail: "\(rows.count) 只",
                      hits: totalHits, count: rows.count,
-                     median: EtfMath.median(rows.compactMap { $0.window.ratio }),
-                     ratios: rows.compactMap { $0.window.ratio })
+                     median: EtfMath.median(rows.compactMap { ratio($0) }),
+                     ratios: rows.compactMap { ratio($0) })
                 ForEach(groups) { g in
                     card(id: g.id, title: g.id, detail: "\(g.count) 只",
                          hits: g.hits, count: g.count,
@@ -567,5 +573,129 @@ struct EtfFundSheetView: View {
             out.append((e.ts, e.kind, o.label, o.ratio))
         }
         timeline = out.sorted { $0.0 > $1.0 }
+    }
+}
+// MARK: - 指数 / 全池概览面板
+//
+// 「点指数卡 → 右边跟着变」显示的就是这块：这一组整体在干什么。
+// 没有选具体基金时占位，选了具体基金后换成 `EtfAnalysisPanel`。
+struct EtfGroupPanel: View {
+    let title: String                 // 指数名 或「全池」
+    let rows: [EtfRow]                // 已按指数筛过的行
+    let settings: EtfSettings
+    let isLive: Bool
+    let onPick: (String) -> Void      // 点组内某只 → 切到它的分析
+
+    private struct Item: Identifiable {
+        let id: String
+        let name: String
+        let code: String
+        let value: Double?            // 盘中=放量倍数，收盘=累计放量
+        let amount: Double?
+        let hit: Bool
+    }
+
+    private var items: [Item] {
+        rows.map { row in
+            let v = isLive ? row.window.ratio : (row.cumulativeRatio ?? row.window.ratio)
+            let hit = isLive
+                ? (row.window.ratio ?? 0) >= settings.volumeRatio && (row.window.amountYi ?? 0) >= settings.minWindowYi
+                : (row.cumulativeRatio ?? 0) >= settings.volumeRatio
+            return Item(id: row.fund.code, name: row.fund.name, code: row.fund.code,
+                        value: v, amount: row.window.amountYi, hit: hit)
+        }
+        .sorted { ($0.value ?? -1) > ($1.value ?? -1) }
+    }
+
+    private var hits: Int { items.filter { $0.hit }.count }
+    private var median: Double? { EtfMath.median(items.compactMap { $0.value }) }
+    private var totalYi: Double? {
+        let list = rows.compactMap { $0.window.amountYi }
+        return list.isEmpty ? nil : list.reduce(0, +)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(title)
+                    .font(AppFont.body.weight(.semibold))
+                Text("\(rows.count) 只")
+                    .font(AppFont.detailSmall)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Text(isLive ? "窗口口径" : "收盘看累计")
+                    .font(AppFont.micro)
+                    .foregroundStyle(.tertiary)
+            }
+
+            HStack(spacing: 8) {
+                InsightMetric(label: isLive ? "命中" : "累计达标",
+                              value: "\(hits) / \(rows.count)",
+                              color: hits > 0 ? Sem.info : .secondary)
+                InsightMetric(label: isLive ? "中位放量" : "中位累计",
+                              value: median.map { String(format: "%.2f×", $0) } ?? "—",
+                              color: (median ?? 0) >= settings.volumeRatio ? Sem.warn : .secondary)
+                InsightMetric(label: "合计额",
+                              value: totalYi.map { String(format: "%.1f 亿", $0) } ?? "—")
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(isLive ? "组内放量倍数（门槛 \(String(format: "%.2f", settings.volumeRatio))×）"
+                            : "组内累计放量（门槛 \(String(format: "%.2f", settings.volumeRatio))×）")
+                    .font(AppFont.micro.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(items) { item in
+                            Button { onPick(item.code) } label: {
+                                HStack(spacing: 6) {
+                                    Circle()
+                                        .fill(item.hit ? Sem.info : Tok.dim)
+                                        .frame(width: 4, height: 4)
+                                    Text(item.name)
+                                        .font(AppFont.detailSmall)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Spacer(minLength: 4)
+                                    EtfRatioBar(value: item.value, threshold: settings.volumeRatio)
+                                    Text(item.value.map { String(format: "%.2f×", $0) } ?? "—")
+                                        .font(AppFont.micro)
+                                        .foregroundStyle(item.hit ? Sem.info : .secondary)
+                                        .monospacedDigit()
+                                        .frame(width: 40, alignment: .trailing)
+                                }
+                                .padding(.vertical, 3)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("看 \(item.name) 的详细分析")
+                            if item.id != items.last?.id { TableRule() }
+                        }
+                    }
+                }
+                .frame(maxHeight: .infinity)
+            }
+        }
+    }
+}
+
+/// 一行小比值条：宽度按该组最大值归一（只在组内比较，不跨组）
+struct EtfRatioBar: View {
+    let value: Double?
+    let threshold: Double
+
+    var body: some View {
+        GeometryReader { geo in
+            let v = value ?? 0
+            let cap = max(threshold * 1.6, 1)
+            ZStack(alignment: .leading) {
+                Capsule().fill(Tok.dim.opacity(0.35)).frame(height: 4)
+                Capsule()
+                    .fill(v >= threshold ? Sem.info : Tok.dim)
+                    .frame(width: max(2, geo.size.width * CGFloat(min(v / cap, 1))), height: 4)
+            }
+            .frame(height: 4)
+        }
+        .frame(width: 46, height: 4)
     }
 }
