@@ -2,13 +2,13 @@ import SwiftUI
 import AppKit
 
 /// 带「触底停顿」的内嵌滚动容器（2026-12-16 老板要求）：
-/// 鼠标在框里滚到底后，外层整页**不会立刻**被带着滚 —— 先吃掉这一下，
-/// 继续滚超过 `holdDistance`（或停顿一下再滚）才把滚轮交还给外层。
+/// 鼠标在框里滚到底后，外层整页**不会立刻**被带着滚 —— 这一次手势（含触控板惯性）
+/// 到边界就停住，框内先不动；**下一次**再滚才把滚轮交给外层。
 struct HoldScrollView<Content: View>: NSViewRepresentable {
     var axes: Axis.Set = .vertical
-    /// 触底后还要再滚多少（pt）才放行给外层
+    /// 离散滚轮（鼠标一格一格）触底后还要再滚多少（pt）才放行给外层
     var holdDistance: CGFloat = 44
-    /// 触底后停顿多久（秒）算「想继续往下看」，下一次滚动直接放行
+    /// 离散滚轮停顿多久（秒）算「想继续往下看」，下一格直接放行
     var settleTime: TimeInterval = 0.26
     @ViewBuilder var content: () -> Content
 
@@ -65,12 +65,16 @@ final class HoldWheelScrollView: NSScrollView {
     /// 当前容器允许滚动的方向（由 representable 设）
     var axesExposed: Axis.Set = .vertical
 
-    /// 已经顶在边界上（本次到达边界后开始吃滚轮事件）
-    private var holdArmed = false
-    /// 这次到达边界后已经放行给外层
+    /// 当前手势已经碰到边界 ⇒ 本次手势剩余事件（含触控板惯性）全部吃掉
+    private var swallowing = false
+    /// 触边已经被顶住过一次、已放行给外层 ⇒ 后续手势继续放行给外层，
+    /// 直到用户往回滚、内层重新能滚动（`!boundary`）才复位
     private var released = false
-    private var accum: CGFloat = 0
-    private var lastEventAt: TimeInterval = 0
+    /// 当前新手势已经放行给外层（本次手势内一直放行）
+    private var passing = false
+    /// 离散滚轮（没有 phase 的鼠标滚轮）累计量
+    private var discreteAccum: CGFloat = 0
+    private var lastDiscreteAt: TimeInterval = 0
 
     override func scrollWheel(with event: NSEvent) {
         guard let doc = documentView else {
@@ -102,44 +106,78 @@ final class HoldWheelScrollView: NSScrollView {
             if (dx > 0.01 && atLeft) || (dx < -0.01 && atRight) { boundary = true }
         }
 
-        // 这一下内层自己就能滚：清空停顿状态，正常滚
+        // 这一下内层自己就能滚：清空状态，正常滚
         if !boundary {
-            holdArmed = false
+            if !passing { swallowing = false }
             released = false
-            accum = 0
+            discreteAccum = 0
             super.scrollWheel(with: event)
             return
         }
 
-        let now = ProcessInfo.processInfo.systemUptime
-        let gap = now - lastEventAt
-        lastEventAt = now
-
-        if holdArmed {
-            if released {
-                // 已经放行：交给外层
-                super.scrollWheel(with: event)
+        // 连续手势（触控板 / 妙控鼠标）：按 phase 分「本次手势」与「下一次手势」
+        let continuous = event.hasPreciseScrollingDeltas
+            || !event.phase.isEmpty || !event.momentumPhase.isEmpty
+        if continuous {
+            let isNewGesture = event.phase.contains(.began)
+            if isNewGesture {
+                if released {
+                    // 上一次已经顶住过并放行 ⇒ 后续手势继续交给外层
+                    passing = true
+                    swallowing = false
+                } else {
+                    // 第一次在边界起手：吃掉本次手势
+                    passing = false
+                    swallowing = true
+                    released = true
+                }
                 return
             }
-            // 顶住时停顿了一下 = 想看外面了，放行
-            if gap > settleTime {
-                released = true
-                super.scrollWheel(with: event)
+            if passing {
+                if event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled) {
+                    passing = false
+                }
+                forwardToOuter(event)
                 return
             }
-            // 继续滚够距离才放行
-            accum += abs(dy) + abs(dx)
-            if accum >= holdDistance {
-                released = true
-                accum = 0
-                super.scrollWheel(with: event)
+            if swallowing {
+                // 本次手势 + 惯性全部吃掉，等下一次 .began 再决定放行
+                return
             }
+            // 手势中途撞到边界：从这一下开始吃，下一次手势可放行
+            swallowing = true
+            released = true
             return
         }
 
-        // 刚到边界：先吃掉这一下（内层不动、外层也不动），后面的滚动再按上面的规则放行
-        holdArmed = true
-        released = false
-        accum = 0
+        // 离散鼠标滚轮：一格一格，先顶住，累计超过 holdDistance 或停顿后下一格才放行
+        if released {
+            forwardToOuter(event)
+            return
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        let gap = now - lastDiscreteAt
+        lastDiscreteAt = now
+        if gap > settleTime { discreteAccum = 0 }
+        discreteAccum += abs(dy) + abs(dx)
+        if discreteAccum >= holdDistance {
+            discreteAccum = 0
+            released = true
+            forwardToOuter(event)
+        }
+    }
+
+    /// 把滚轮事件显式交给外层（整页）的 NSScrollView。
+    /// 只调 `super` 时系统可能在边界做橡皮筋、不往外传 —— 所以沿父链找外层滚动容器。
+    private func forwardToOuter(_ event: NSEvent) {
+        var v: NSView? = superview
+        while let s = v {
+            if let scroll = s as? NSScrollView, scroll !== self {
+                scroll.scrollWheel(with: event)
+                return
+            }
+            v = s.superview
+        }
+        super.scrollWheel(with: event)
     }
 }

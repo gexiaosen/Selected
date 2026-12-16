@@ -35,8 +35,6 @@ struct EtfView: View {
     @State private var sortKey: EtfSortKey = .none
     @State private var showDayMenu = false
     @State private var dayRows: [EtfDayRow] = []
-    /// 清单卡实测宽度（列宽按它自适应，12 列不横向滚）
-    @State private var tableWidth: CGFloat = 0
 
     // 信号流
     @State private var stage: EtfFeedStage = .all
@@ -66,9 +64,16 @@ struct EtfView: View {
             //   右缘被窗口切掉。窄窗口一律上下排，宽窗口才并排。
             GeometryReader { geo in
                 // 2026-12-15 老板定版：**左清单 / 右分析，永远并排**（默认全池，点指数两边一起收窄）。
-                // 分析列按可用宽度收放（340…430），清单列吃掉剩下的；清单内部本来就有横向滚动，
-                // 窄窗口下滚动的是列，不是整页 —— 不会再把卡画到侧栏底下。
+                // 2026-12-16 老板：默认窗口下右栏被窗口切掉 ⇒ 列宽**不许再靠清单自测反推**
+                //   （卡片内容按 760 兜底列宽撑出最小宽，量回来仍是 760，永远压不下去）。
+                //   清单宽 = 可用宽 − 分析栏 − 间距，由外层一次算死；清单卡片定宽，12 列按这个宽自适应。
+                let contentWidth = max(360, geo.size.width - Layout.pageInset * 2)
                 let panelWidth = min(Layout.detailWidth, max(340, geo.size.width * 0.30))
+                let tableWidth = max(320, contentWidth - Layout.stackGap - panelWidth)
+                // 2026-12-16 老板：默认窗口 1120×692 下要一眼看全（指数卡 / 清单+分析 / 信号流）。
+                //   信号流给固定卡高（超出在卡内滚），清单行吃掉剩下的高度；窗口拉高时两边一起长。
+                let feedHeight = min(Layout.feedMaxHeight, max(Layout.feedMinHeight, geo.size.height * 0.30))
+                let rowHeight = max(Layout.rowMinHeight, geo.size.height - Layout.chromeHeight - feedHeight)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         // 设计稿 `.sec-title`：一行「指数视角 + 操作提示」
@@ -92,12 +97,12 @@ struct EtfView: View {
                                       isLive: isLive, indexFilter: indexFilter)
                             .padding(.bottom, Layout.stackGap)
                         HStack(alignment: .top, spacing: Layout.stackGap) {
-                            tableCard.frame(maxWidth: .infinity)
+                            tableCard(width: tableWidth)
                             detailCard(width: panelWidth)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .frame(height: Layout.monitorRowHeight)
-                        feedCard
+                        .frame(height: rowHeight)
+                        feedCard(height: feedHeight)
                             .padding(.top, Layout.stackGap)
                         Text("公开行情不披露交易者身份。以上为监控清单内 ETF 的规则观察信号，不确认任何特定机构的操作；"
                              + "规则强度不是概率，成交额不是净流入。")
@@ -138,24 +143,13 @@ struct EtfView: View {
     // MARK: - 状态条
 
     private var statusChips: some View {
-        // 设计稿 `.bar`：圆角胶囊（白底 + 发丝边，个别带靛青小圆点）
+        // 2026-12-16 老板：顶栏只留时段。「基线 87/153」「窗口 5 分钟·中位数口径」
+        // 「全池 正在积累分钟数据 · 覆盖 0%」这些口径/进度提示都是冗余，删掉。
         HStack(spacing: 8) {
             chip(sessionLabel, dot: true,
                  dotColor: monitor.settings.enabled ? Sem.brand : Tok.dim,
                  help: "连续交易时段内每 \(monitor.settings.sampleSeconds) 秒采样一轮；其余时段不请求行情"
                     + (monitor.lastQuoteAt.map { " · 最近行情 \(ChinaTime.hhmmss($0))" } ?? ""))
-            chip("基线 \(monitor.baselineReadyCount)/\(monitor.pool.count)", dot: false,
-                 textColor: monitor.baselineReadyCount >= monitor.pool.count ? nil : Sem.warn,
-                 help: "达到 \(monitor.settings.baselineMinDays) 个完整历史交易日才能做放量判定；未就绪的标的一律显示「数据不足」")
-            chip("窗口 \(monitor.settings.windowMinutes) 分钟 · \(monitor.settings.baselineStat.title)口径", dot: true,
-                 dotColor: Sem.brand,
-                 help: "放量倍数 = 窗口成交额 ÷ 近 \(monitor.settings.baselineDays) 日同时段\(monitor.settings.baselineStat.title)")
-            if let ev = monitor.evaluation, isLive {
-                chip(String(format: "全池 %@ · 覆盖 %.0f%%", ev.candidate.label, ev.coverage * 100),
-                     dot: true,
-                     dotColor: ev.candidate == .buy ? Sem.up : (ev.candidate == .sell ? Sem.down : Sem.warn),
-                     help: (ev.reasons.isEmpty ? "全池方向判定" : ev.reasons.joined(separator: "；")))
-            }
             if let err = monitor.lastBaselineError {
                 InfoTip(text: err)
             }
@@ -202,7 +196,12 @@ struct EtfView: View {
         static let pageInset: CGFloat = 18
         static let stackGap: CGFloat = 14
         static let detailWidth: CGFloat = 430
-        static let monitorRowHeight: CGFloat = 520
+        /// 除「清单行 + 信号流卡」之外，页面固定占掉的高度：
+        /// 标题 26 + 指数卡 106 + 汇总条 50 + 免责声明 44 + 页内边距 22
+        static let chromeHeight: CGFloat = 250
+        static let feedMinHeight: CGFloat = 202
+        static let feedMaxHeight: CGFloat = 300
+        static let rowMinHeight: CGFloat = 210
     }
 
     // MARK: - 表
@@ -260,8 +259,6 @@ struct EtfView: View {
         }
     }
 
-    private var cols: Cols { Cols(fit: tableWidth > 0 ? tableWidth : 760) }
-
     private var rows: [EtfRow] { monitor.evaluation?.rows ?? [] }
     /// 当前指数筛选下的行（nil = 全池）。清单与详情都只在这个集合里取。
     private var visibleRows: [EtfRow] {
@@ -300,9 +297,10 @@ struct EtfView: View {
         return session == .am || session == .pm
     }
 
-    private var tableCard: some View {
+    private func tableCard(width: CGFloat) -> some View {
+        let w = Cols(fit: width)
         // 设计稿 `.card` + `.card-head`：标题与只数都坐在卡内第一行
-        VStack(alignment: .leading, spacing: 0) {
+        return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("监控清单")
                     .font(AppFont.body.weight(.semibold))
@@ -333,7 +331,7 @@ struct EtfView: View {
                 .padding(.bottom, 8)
             }
             if rows.isEmpty {
-                tableHeader
+                tableHeader(w: w)
                 TableRule()
                 Text(monitor.settings.enabled
                      ? "等待采样：连续交易时段每 \(monitor.settings.sampleSeconds) 秒一轮，首轮行情与基线就绪后出数"
@@ -346,12 +344,12 @@ struct EtfView: View {
             } else {
                 // 表头固定、行在卡内纵向滚动（带触底停顿：滚到底先顶住再放行给整页）
                 VStack(spacing: 0) {
-                    tableHeader
+                    tableHeader(w: w)
                     TableRule()
                     HoldScrollView(axes: .vertical, holdDistance: 44) {
                         VStack(spacing: 0) {
                             ForEach(allRows) { row in
-                                rowView(row)
+                                rowView(row, w: w)
                                 TableRule()
                             }
                         }
@@ -371,10 +369,8 @@ struct EtfView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 12)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in
-            if w > 1, abs(w - tableWidth) > 0.5 { tableWidth = w }
-        }
+        .frame(width: width, alignment: .topLeading)
+        .frame(maxHeight: .infinity, alignment: .top)
         .etfCard()
     }
 
@@ -387,9 +383,8 @@ struct EtfView: View {
             + "\(monitor.settings.baselineStat.title) · 点列头排序，再点恢复默认 · 当前：\(sortKey.title)"
     }
 
-    private var tableHeader: some View {
-        let w = cols
-        return HStack(spacing: 0) {
+    private func tableHeader(w: Cols) -> some View {
+        HStack(spacing: 0) {
             cellHeader("名称", width: w.name, align: .leading)
             cellHeader("现价", width: w.price, align: .trailing)
             cellHeader("涨跌", width: w.pct, align: .trailing)
@@ -441,9 +436,8 @@ struct EtfView: View {
         }
     }
 
-    private func rowView(_ row: EtfRow) -> some View {
+    private func rowView(_ row: EtfRow, w: Cols) -> some View {
         let q = row.quote
-        let w = cols
         let isSelected = selected == row.fund.code
         let ratioPass = (row.window.ratio ?? 0) >= monitor.settings.volumeRatio
         let hit = EtfHitRule.isHit(row, settings: monitor.settings, isLive: isLive)
@@ -710,7 +704,7 @@ struct EtfView: View {
         feedEvents = EtfStore.events(day: activeDay, limit: feedLimit)
     }
 
-    private var feedCard: some View {
+    private func feedCard(height: CGFloat) -> some View {
         // 设计稿 `.feed`：卡头一行（标题 + 两枚分段 + 右侧「当前范围 · N 条」），
         // 第二行是交易日 / 视图 / 搜索 / 导出；列表按 确认 / 早期预警 分组。
         VStack(alignment: .leading, spacing: 0) {
@@ -760,7 +754,9 @@ struct EtfView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 8)
 
-            VStack(alignment: .leading, spacing: 0) {
+            // 2026-12-16 老板：信号流卡片限高，超出部分在卡内滚动（带触底停顿）
+            HoldScrollView(axes: .vertical, holdDistance: 44) {
+                VStack(alignment: .leading, spacing: 0) {
                 if filteredEntries.isEmpty {
                     Text(feedEvents.isEmpty
                          ? "该交易日尚无记录。开盘后每 \(monitor.settings.sampleSeconds) 秒一轮采样，命中门控的观察才会写入。"
@@ -789,10 +785,14 @@ struct EtfView: View {
                         loadMore
                     }
                 }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 14)
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 14)
+            .frame(maxHeight: .infinity)
         }
+        .frame(height: height, alignment: .top)
         .etfCard()
     }
 
