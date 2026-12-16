@@ -19,7 +19,7 @@ import SelectedCore
 ///    可切「时间线 / 按标的」，可筛阶段、方向族、只看强信号、搜索标的
 /// ```
 /// ## 设置
-/// 参数统一在「设置 › ETF 异动」；本页右上只留「刷新」与「清单」（清单是数据不是参数）。
+/// 参数统一在「设置 › ETF 异动」；本页右上只放状态徽章（采样全自动，不放「更新 hh:mm:ss」与「刷新」）。
 struct EtfView: View {
     private let monitor = EtfMonitor.shared
 
@@ -50,12 +50,10 @@ struct EtfView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageActionBar {
+            // 2026-12-16 老板：左侧「更新 10:00:00」是别的页的刷新时间、在本页从不动，
+            // 右上「刷新」也不需要 —— 采样全自动（连续交易时段每 5 秒一轮）⇒ 两个都不显示。
+            PageActionBar(showsUpdateStamp: false) {
                 statusChips
-                ActionBarButton(title: "刷新", isBusy: monitor.refreshing,
-                                helpText: "立即补采一轮（非交易时段也可手动核对）") {
-                    monitor.refreshNow()
-                }
             }
             // ⚠ 本页的状态徽章比别的页多（时段 / 行情时刻 / 基线就绪），整条顶栏本来就比
             //   单颗按钮高，落在 -37 提上来的带区里会更贴窗口上沿（2026-12-15 老板：
@@ -830,53 +828,88 @@ struct EtfView: View {
             HStack(spacing: 5) {
                 Image(systemName: "calendar")
                 Text(dayTitle(activeDay))
-                Image(systemName: "chevron.down").font(AppFont.micro)
+                    .font(AppFont.detail.weight(.medium))
+                    .monospacedDigit()
+                Image(systemName: "chevron.down")
+                    .font(AppFont.micro.weight(.semibold))
+                    .foregroundStyle(.secondary)
             }
-            .font(AppFont.detail)
-            .padding(.horizontal, 10)
-            .frame(height: 26)
-            .background(Tok.cardFill, in: Capsule())
-            .overlay(Capsule().strokeBorder(Tok.hairline, lineWidth: 1))
+            .padding(.horizontal, 11)
+            .frame(height: 28)
+            .background(activeDay == today ? Tok.cardFill : Tok.tint(Sem.brand, .chip), in: Capsule())
+            .overlay(Capsule().strokeBorder(activeDay == today ? Tok.hairline : Sem.brand, lineWidth: 1))
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .popover(isPresented: $showDayMenu, arrowEdge: .bottom) {
+        .fixedSize()
+        // 日期胶囊在页面下方：弹层朝上开，不再被窗口下沿挤掉 / 难触发
+        .popover(isPresented: $showDayMenu, arrowEdge: .top) {
             dayMenu
         }
-        .help("查看任一有记录的交易日；今天只出现一次")
+        .help("切换交易日：查看其它有记录的交易日（按日对比早期 / 确认 / 全池）")
     }
 
+    /// 日期下拉：实底面板 + 单行对齐（左日期、右计数、最右选中勾），不再透出底下的字
     private var dayMenu: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                ForEach(dayRows) { row in
-                    Button {
-                        reviewDay = row.day == today ? "" : row.day
-                        showDayMenu = false
-                    } label: {
-                        HStack(spacing: 8) {
-                            VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Text("有记录的交易日")
+                    .font(AppFont.detailSmall.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Text("早期 · 确认 · 全池")
+                    .font(AppFont.micro)
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
+            .padding(.bottom, 7)
+            Divider()
+            ScrollView {
+                VStack(spacing: 2) {
+                    ForEach(dayRows) { row in
+                        let on = row.day == activeDay
+                        Button {
+                            reviewDay = row.day == today ? "" : row.day
+                            showDayMenu = false
+                        } label: {
+                            HStack(spacing: 8) {
                                 Text(row.title)
-                                    .font(AppFont.bodySmall)
+                                    .font(AppFont.bodySmall.weight(on ? .semibold : .regular))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                Spacer(minLength: 8)
                                 Text(row.detail)
                                     .font(AppFont.micro)
                                     .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                                Image(systemName: "checkmark")
+                                    .font(AppFont.detailSmall.weight(.semibold))
+                                    .foregroundStyle(Sem.brand)
+                                    .frame(width: 12)
+                                    .opacity(on ? 1 : 0)
                             }
-                            Spacer(minLength: 0)
-                            if row.day == activeDay {
-                                Image(systemName: "checkmark").font(AppFont.detailSmall).foregroundStyle(Sem.brand)
-                            }
+                            .padding(.horizontal, 10)
+                            .frame(height: 36)
+                            .contentShape(Rectangle())
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(on ? Tok.tint(Sem.brand, .chip) : Color.clear)
+                            )
                         }
-                        .padding(.horizontal, 10)
-                        .frame(height: 34)
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
-                    .background(row.day == activeDay ? Tok.row : Color.clear)
-                    if row.id != dayRows.last?.id { TableRule() }
                 }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 6)
             }
+            .frame(height: min(CGFloat(max(dayRows.count, 1)) * 38 + 12, 304))
         }
-        .frame(width: 220, height: min(CGFloat(max(dayRows.count, 1)) * 35 + 8, 320))
+        .frame(width: 300)
+        .background(Tok.cardFill)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private func loadDayRows() {

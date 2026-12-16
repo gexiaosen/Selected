@@ -64,9 +64,13 @@ public struct EtfWindowResult: Codable, Equatable, Sendable {
     public var interpolated = false
     /// "passive_absorption" = 主动卖盘占优但价格横稳（非挂单识别）
     public var evidence: String?
-    /// 窗口内逐分钟成交额（亿元，按时间先后；不足两分钟时为空）
-    /// 只给「分析卡」画柱用，不参与任何判据
+    /// 窗口内逐分钟成交额（亿元）：按时钟分钟聚合，末尾是当前进行中的分钟
+    /// （每 5 秒只长高，下一分钟才出新柱）。只给「分析卡 / 详情」画柱用，不参与任何判据
     public var minuteAmountsYi: [Double]?
+    /// 与 `minuteAmountsYi` 一一对应的分钟标签（"34" / "35"…）
+    public var minuteLabels: [String]?
+    /// 最后一根是否当前进行中的分钟（高度还在随采样变化）
+    public var minutePartial = false
     /// 基线同时段的分位分布（亿元）：P10 / 中位 / P90 / 历史最高
     public var baselineP10Yi: Double?
     public var baselineP50Yi: Double?
@@ -190,6 +194,68 @@ public struct EtfEvaluation: Sendable {
 
 public enum EtfRules {
 
+    // MARK: - 时钟分钟聚合
+
+    /// 某一时钟分钟的起点（秒归零）
+    static func minuteStart(of d: Date) -> Date {
+        let c = ChinaTime.calendar.dateComponents([.year, .month, .day, .hour, .minute], from: d)
+        return ChinaTime.calendar.date(from: c) ?? d
+    }
+
+    /// 一个时钟分钟的成交额桶：该分钟最后一笔累计额 − 上一分钟最后一笔累计额
+    struct MinuteBucket {
+        var start: Date
+        var amountYi: Double
+        var partial: Bool
+    }
+
+    /// 把采样点按**时钟分钟**聚合（同一交易日、同一交易时段由调用方先筛好）。
+    /// 只有与上一分钟紧邻、累计额不回退的分钟才出桶；断档 / 开盘第一分钟不编造。
+    static func minuteBuckets(_ points: [EtfQuote], end: Date, maxGap: TimeInterval = 90) -> [Date: MinuteBucket] {
+        var unique: [Date: EtfQuote] = [:]
+        for p in points where p.ts <= end { unique[p.ts] = p }
+        let sorted = unique.values.sorted { $0.ts < $1.ts }
+        var order: [Date] = []
+        var closeAmt: [Date: Double] = [:]
+        var closeTs: [Date: Date] = [:]
+        for p in sorted {
+            let m = minuteStart(of: p.ts)
+            if closeAmt[m] == nil { order.append(m) }
+            closeAmt[m] = p.amountYuan
+            closeTs[m] = p.ts
+        }
+        let endMinute = minuteStart(of: end)
+        var out: [Date: MinuteBucket] = [:]
+        for (i, m) in order.enumerated() where i > 0 {
+            let prev = order[i - 1]
+            guard m.timeIntervalSince(prev) == 60,
+                  let a = closeAmt[prev], let b = closeAmt[m], b > a,
+                  let pt = closeTs[prev], let ct = closeTs[m],
+                  ct.timeIntervalSince(pt) <= maxGap + 60 else { continue }
+            out[m] = MinuteBucket(start: m, amountYi: (b - a) / 1e8, partial: m == endMinute)
+        }
+        return out
+    }
+
+    /// 「截至 end 所在分钟」的最后 `slots` 个时钟分钟桶（含进行中的当前分钟）
+    static func minuteSeries(_ points: [EtfQuote], end: Date, slots: Int)
+        -> (values: [Double], labels: [String], partial: Bool) {
+        guard slots > 0 else { return ([], [], false) }
+        let endMinute = minuteStart(of: end)
+        let buckets = minuteBuckets(points, end: end)
+        var values: [Double] = []
+        var labels: [String] = []
+        var lastPartial = false
+        for i in stride(from: slots - 1, through: 0, by: -1) {
+            let slot = endMinute.addingTimeInterval(-Double(i) * 60)
+            guard let b = buckets[slot] else { continue }
+            values.append(b.amountYi)
+            labels.append(String(ChinaTime.hhmmss(slot).dropFirst(3).prefix(2)))
+            if i == 0 { lastPartial = b.partial }
+        }
+        return (values, labels, lastPartial)
+    }
+
     // MARK: - 新鲜度
 
     /// 当日、`freshSeconds` 内（默认 180 秒，规则层按设置传 30 秒）、未来不超过 30 秒。
@@ -275,14 +341,16 @@ public enum EtfRules {
         var w = EtfWindowResult()
         w.amountYi = amount / 1e8
         w.returnPct = priceReturn
-        // 逐分钟额：相邻采样点的累计额之差，按实际分钟数均摊（断档时不做假插值）
-        var minutes: [Double] = []
-        for (a, b) in zip(trimmed, trimmed.dropFirst()) {
-            let span = b.ts.timeIntervalSince(a.ts) / 60
-            guard span > 0, span <= 2.5 else { continue }
-            minutes.append((b.amountYuan - a.amountYuan) / 1e8 / span)
+        // 逐分钟额：按时钟分钟聚合（一根柱 = 某一整分钟的成交额；当前分钟那根每 5 秒只长高）
+        let sessionPoints = [q] + history.filter {
+            $0.dayString == q.dayString && $0.ts <= end && $0.minuteOfDay >= sessionStart
         }
-        if minutes.count >= 2 { w.minuteAmountsYi = minutes }
+        let series = Self.minuteSeries(sessionPoints, end: end, slots: settings.windowMinutes)
+        if !series.values.isEmpty {
+            w.minuteAmountsYi = series.values
+            w.minuteLabels = series.labels
+            w.minutePartial = series.partial
+        }
         if let samples = expectation?.samples, !samples.isEmpty {
             let sorted = samples.sorted()
             let yi = sorted.map { $0 / 1e8 }
@@ -394,13 +462,23 @@ public enum EtfRules {
         guard let q = quote, isFastFresh(q, now: now, sampleSeconds: settings.sampleSeconds) else { return [] }
 
         let end = q.ts
-        let endMinute = q.minuteOfDay
-        let sessionStart = EtfClock.sessionStart(forMinute: endMinute)
+        let sessionStart = EtfClock.sessionStart(forMinute: q.minuteOfDay)
         let all = (history + [q])
             .filter { $0.dayString == q.dayString && $0.ts <= end && $0.minuteOfDay >= sessionStart }
         var unique: [Date: EtfQuote] = [:]
         for p in all { unique[p.ts] = p }
         let points = unique.values.sorted { $0.ts < $1.ts }
+
+        // 分钟口径（2026-12-16 老板：「按分钟的窗口要聚合某一分钟，不是每 5 秒变一次」）：
+        // 只聚合**已经走完的整分钟**，当前分钟还在走、下一分钟才参与判定
+        // ⇒ 同一分钟内结果不变，一只标的每分钟最多判一次，不会每 5 秒闪一次。
+        let currentMinute = minuteStart(of: end)
+        let lastComplete = currentMinute.addingTimeInterval(-60)
+        let endBoundaryMinute = Double(ChinaTime.minutesOfDay(currentMinute))
+
+        var byMinute: [Date: [EtfQuote]] = [:]
+        for p in points { byMinute[minuteStart(of: p.ts), default: []].append(p) }
+        func close(_ m: Date) -> EtfQuote? { byMinute[m]?.last }
 
         let interval = Double(settings.sampleSeconds)
         let maxGap = Swift.max(25, interval * 2.5)
@@ -412,17 +490,29 @@ public enum EtfRules {
             (3, settings.early3MinYi, settings.early3VolumeRatio),
         ]
         for (minutes, floorYi, ratioFloor) in windows {
-            let tolerance = min(Double(minutes) * 60 * 0.2, max(8, interval * 1.2))
-            if endMinute < sessionStart + Double(minutes) { continue }
-            let targets = points.filter { abs(end.timeIntervalSince($0.ts) - Double(minutes) * 60) <= tolerance }
-            guard let old = targets.min(by: {
-                abs(end.timeIntervalSince($0.ts) - Double(minutes) * 60)
-                    < abs(end.timeIntervalSince($1.ts) - Double(minutes) * 60)
-            }) else { continue }
-            let seq = points.filter { $0.ts >= old.ts }
+            let windowStart = lastComplete.addingTimeInterval(-Double(minutes - 1) * 60)
+            let startMinute = Double(ChinaTime.minutesOfDay(windowStart))
+            if startMinute < sessionStart + Double(minutes) { continue }
+            // 窗口前一分钟的最后一笔 = 窗口起点累计额（没有它就没有这一分钟的量）
+            guard let old = close(windowStart.addingTimeInterval(-60)),
+                  let q2 = close(lastComplete) else { continue }
+
+            // 窗口内每一分钟都要有采样、与上一分钟首尾相接、累计额不回退
+            var ok = true
+            var prevAmt = old.amountYuan
+            for i in 0..<minutes {
+                let m = windowStart.addingTimeInterval(Double(i) * 60)
+                guard let c = close(m), c.amountYuan >= prevAmt,
+                      let cts = byMinute[m]?.last?.ts,
+                      cts.timeIntervalSince(m) >= 25 else { ok = false; break }
+                prevAmt = c.amountYuan
+            }
+            guard ok else { continue }
+
+            let seq = points.filter { $0.ts >= old.ts && $0.ts <= q2.ts }
             let need = max(2, Int(ceil(Double(minutes) * 60 / (interval * 1.6))))
             guard seq.count >= need, validSequence(seq, source: q.source, maxGap: maxGap) else { continue }
-            guard let exp = baseline?.expected(start: old.minuteOfDay, end: endMinute,
+            guard let exp = baseline?.expected(start: startMinute, end: endBoundaryMinute,
                                                beforeDate: q.dayString,
                                                stat: settings.baselineStat,
                                                days: settings.baselineDays),
@@ -431,21 +521,21 @@ public enum EtfRules {
                let gap = Calendar(identifier: .gregorian).dateComponents([.day], from: last, to: today).day,
                gap > settings.baselineStaleDays { continue }
 
-            let amountYi = (q.amountYuan - old.amountYuan) / 1e8
+            let amountYi = (q2.amountYuan - old.amountYuan) / 1e8
             let ratio = amountYi * 1e8 / exp.yuan
             // 比例是主判据，绝对额只做"别把几百万当异动"的下限保护
             guard amountYi >= floorYi, ratio >= ratioFloor else { continue }
 
-            let change = (q.price / old.price - 1) * 100
-            let low = seq.min(by: { $0.price < $1.price }) ?? q
-            let rebound = (q.price / low.price - 1) * 100
-            let lowAge = end.timeIntervalSince(low.ts)
-            let twoTicksPct = 0.002 / q.price * 100
+            let change = (q2.price / old.price - 1) * 100
+            let low = seq.min(by: { $0.price < $1.price }) ?? q2
+            let rebound = (q2.price / low.price - 1) * 100
+            let lowAge = q2.ts.timeIntervalSince(low.ts)
+            let twoTicksPct = 0.002 / q2.price * 100
             let pressureFloor = -max(0.08, twoTicksPct * 2)
 
             var imbalance: Double?
             if seq.allSatisfy({ $0.outerLots != nil && $0.innerLots != nil }),
-               let qo = q.outerLots, let qi = q.innerLots,
+               let qo = q2.outerLots, let qi = q2.innerLots,
                let oo = old.outerLots, let oi = old.innerLots {
                 let outer = qo - oo, inner = qi - oi
                 if outer + inner > 0 { imbalance = (outer - inner) / (outer + inner) }
@@ -454,7 +544,7 @@ public enum EtfRules {
 
             let candidate: String
             if rebound >= max(0.08, twoTicksPct), lowAge >= min(10, interval),
-               let prev = seq.dropLast().last, q.price > prev.price, change < 0.03 {
+               let prev = seq.dropLast().last, q2.price > prev.price, change < 0.03 {
                 candidate = "rebound"
             } else if change >= max(0.03, twoTicksPct) {
                 candidate = "lift"
@@ -478,20 +568,21 @@ public enum EtfRules {
                 tier: "early", candidate: candidate, family: family,
                 label: EtfLabels.early[candidate] ?? "早期预警",
                 windowMinutes: minutes, amountYi: amountYi, ratio: ratio,
-                percentile: baseline?.percentile(of: amountYi * 1e8, start: old.minuteOfDay,
-                                                  end: endMinute, beforeDate: q.dayString,
+                percentile: baseline?.percentile(of: amountYi * 1e8, start: startMinute,
+                                                  end: endBoundaryMinute, beforeDate: q.dayString,
                                                   days: settings.baselineDays),
                 returnPct: change,
                 reboundPct: rebound, imbalance: imbalance, directionNote: note,
-                start: old.ts, end: q.ts, baselineDays: exp.days,
+                start: windowStart, end: q2.ts, baselineDays: exp.days,
                 estimated: exp.estimated || exp.interpolated,
-                reason: String(format: "%d 分钟成交 %.2f 亿元、约同时段 %.2f 倍、价格 %+.3f%%、快照低点回升 %.3f%%；%@",
+                reason: String(format: "%d 分钟成交 %.2f 亿元、约同时段 %.2f 倍、价格 %+.3f%%、窗口低点回升 %.3f%%；%@",
                                minutes, amountYi, ratio, change, rebound, note)))
         }
 
         // 每只 ETF 每轮只报一条：明确的介入线索优先于模糊观察；1 分钟抛压若价格仍在跌则优先
         if let pressure = hits.first(where: { $0.windowMinutes == 1 && $0.family == "pressure" }),
-           points.count >= 2, q.price < (points.dropLast().last?.price ?? q.price) {
+           let c = close(lastComplete), let prev = points.last(where: { $0.ts < c.ts }),
+           c.price < prev.price {
             return [pressure]
         }
         let sorted = hits.sorted {

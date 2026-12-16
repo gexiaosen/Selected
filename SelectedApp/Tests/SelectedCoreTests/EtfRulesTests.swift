@@ -55,6 +55,26 @@ final class EtfRulesTests: XCTestCase {
         return (history, end)
     }
 
+    /// 09:33–09:35 每 5 秒一点：前两分钟小量，09:35 这一整分钟多出 4 亿（价 3.00 → 3.03）
+    private func minuteSurge(_ symbol: String = "sh510300") -> (history: [EtfQuote], next: EtfQuote) {
+        let hm = ChinaTime.formatter("HH:mm:ss")
+        var history: [EtfQuote] = []
+        func add(_ minute: String, amount: (Int) -> Double, price: (Int) -> Double) {
+            for step in 0..<12 {
+                let ts = date("\(minute):00").addingTimeInterval(Double(step * 5))
+                history.append(quote(symbol, price: price(step), amountYi: amount(step),
+                                     outer: 1000, inner: 800, at: hm.string(from: ts), pct: 0.4))
+            }
+        }
+        add("09:33", amount: { 1.00 + Double($0) * 0.005 }, price: { _ in 3.00 })
+        add("09:34", amount: { 1.06 + Double($0) * 0.005 }, price: { _ in 3.00 })
+        add("09:35", amount: { 1.20 + Double($0 + 1) * (4.0 / 12) },
+            price: { 3.00 + Double($0 + 1) * 0.0025 })
+        let next = quote(symbol, price: 3.03, amountYi: 5.20, outer: 1800, inner: 900,
+                         at: "09:36:00", pct: 0.5)
+        return (history, next)
+    }
+
     /// ⚠ 默认 `volumeRatio` 现在是 **2.5**（中位数基线会把倍数整体抬高，门槛同步上调）。
 ///   方向判据的用例只关心"量价方向三者同时成立"，统一压到 1.8 让 2.0× 的样本能触发；
 ///   「默认门槛 2.5× 挡不挡 2.0×」单独由 `testDefaultVolumeRatioBlocksTwoTimes` 锁。
@@ -112,6 +132,9 @@ final class EtfRulesTests: XCTestCase {
         XCTAssertEqual(minutes[4], 1.0, accuracy: 0.0001)
         // 逐分钟额之和必须等于窗口总成交额（这是"有没有多算/漏算"的唯一硬约束）
         XCTAssertEqual(minutes.reduce(0, +), w.amountYi ?? -1, accuracy: 0.0001)
+        // 按时钟分钟聚合：标签 31…35，末根是当前进行中的 09:35
+        XCTAssertEqual(w.minuteLabels ?? [], ["31", "32", "33", "34", "35"])
+        XCTAssertTrue(w.minutePartial)
     }
 
     func testWindowBaselineSpreadComesFromDailySamples() {
@@ -254,38 +277,46 @@ final class EtfRulesTests: XCTestCase {
     // MARK: - 早期预警
 
     func testEarlyWarningLiftsOnOneMinuteSurge() {
-        // 5 秒采样：09:33:00–09:34:55 每 5 秒一点，末笔跳到 4 倍以上
-        let hm = ChinaTime.formatter("HH:mm:ss")
-        var history: [EtfQuote] = []
-        for step in stride(from: 0, to: 120, by: 5) {
-            let ts = date("09:33:00").addingTimeInterval(Double(step))
-            history.append(quote("sh510300", price: 3.0,
-                                 amountYi: 1.0 + Double(step) / 1200,
-                                 outer: 1000, inner: 800,
-                                 at: hm.string(from: ts), pct: 0.4))
-        }
-        let q = quote("sh510300", price: 3.03, amountYi: 5.0, outer: 1800, inner: 900,
-                      at: "09:35:00", pct: 0.5)
-        let hits = EtfRules.earlyWarnings(fund: fund(), quote: q, history: history,
+        let m = minuteSurge()
+        let hits = EtfRules.earlyWarnings(fund: fund(), quote: m.next, history: m.history,
                                           baseline: baseline("sh510300"), settings: settings(),
-                                          now: date("09:35:05"))
+                                          now: date("09:36:05"))
         XCTAssertEqual(hits.count, 1)
         XCTAssertEqual(hits.first?.candidate, "lift")
         XCTAssertEqual(hits.first?.windowMinutes, 1)
+        // 09:35 整分钟 = 5.20 − 1.115 亿（不是滚动 60 秒）
+        XCTAssertEqual(hits.first?.amountYi ?? 0, 4.085, accuracy: 0.01)
+
+        // 同一分钟内再来一笔：仍在判 09:35 这一分钟，值不变（不会每 5 秒变一次）
+        let later = quote("sh510300", price: 3.04, amountYi: 5.40, outer: 1900, inner: 900,
+                          at: "09:36:05", pct: 0.6)
+        let again = EtfRules.earlyWarnings(fund: fund(), quote: later, history: m.history + [m.next],
+                                           baseline: baseline("sh510300"), settings: settings(),
+                                           now: date("09:36:10"))
+        XCTAssertEqual(again.first?.amountYi ?? 0, 4.085, accuracy: 0.01)
+        XCTAssertEqual(again.first?.end, hits.first?.end)
     }
 
     func testEarlyWarningRespectsFloor() {
+        // 09:35 这一分钟放量 0.82 亿：倍数够（基线 0.2 亿/分钟）但低于绝对额门槛 1 亿
+        let hm = ChinaTime.formatter("HH:mm:ss")
         var history: [EtfQuote] = []
-        for hm in ["09:33", "09:34"] {
+        for step in 0..<12 {
             history.append(quote("sh510300", price: 3.0, amountYi: 0.98, outer: 1000, inner: 800,
-                                 at: "\(hm):00", pct: 0.4))
+                                 at: "09:34:\(String(format: "%02d", step * 5))", pct: 0.4))
+            history.append(quote("sh510300", price: 3.01, amountYi: 1.0 + Double(step + 1) * (0.8 / 12),
+                                 outer: 1000, inner: 800,
+                                 at: "09:35:\(String(format: "%02d", step * 5))", pct: 0.4))
         }
-        // 只放量 0.5 亿，低于 1 亿门槛
-        let q = quote("sh510300", price: 3.03, amountYi: 1.5, outer: 1100, inner: 850,
-                      at: "09:35:00", pct: 0.5)
+        _ = hm
+        let q = quote("sh510300", price: 3.02, amountYi: 2.0, outer: 1100, inner: 850,
+                      at: "09:36:00", pct: 0.5)
+        var s = settings()
+        s.earlyMinYi = 1.0
+        s.earlyVolumeRatio = 3.0
         let hits = EtfRules.earlyWarnings(fund: fund(), quote: q, history: history,
-                                          baseline: baseline("sh510300"), settings: settings(),
-                                          now: date("09:35:05"))
+                                          baseline: baseline("sh510300"), settings: s,
+                                          now: date("09:36:05"))
         XCTAssertTrue(hits.isEmpty)
     }
 
@@ -475,21 +506,13 @@ final class EtfRulesTests: XCTestCase {
 
     /// 早先「关掉单只集中放量」会连带关掉早期预警 —— 两个开关必须互不牵连
     func testEarlyWarningIndependentOfActivitySwitch() {
-        let hm = ChinaTime.formatter("HH:mm:ss")
-        var history: [EtfQuote] = []
-        for step in stride(from: 0, to: 120, by: 5) {
-            let ts = date("09:33:00").addingTimeInterval(Double(step))
-            history.append(quote("sh510300", price: 3.0, amountYi: 1.0 + Double(step) / 1200,
-                                 outer: 1000, inner: 800, at: hm.string(from: ts), pct: 0.4))
-        }
-        let q = quote("sh510300", price: 3.03, amountYi: 5.0, outer: 1800, inner: 900,
-                      at: "09:35:00", pct: 0.5)
+        let m = minuteSurge()
         var s = settings()
         s.activityEnabled = false
         s.earlyEnabled = true
-        let hits = EtfRules.earlyWarnings(fund: fund(), quote: q, history: history,
+        let hits = EtfRules.earlyWarnings(fund: fund(), quote: m.next, history: m.history,
                                           baseline: baseline("sh510300"), settings: s,
-                                          now: date("09:35:05"))
+                                          now: date("09:36:05"))
         XCTAssertEqual(hits.count, 1)
     }
 

@@ -387,19 +387,21 @@ struct EtfAnalysisPanel: View {
         }
     }
 
-    // ② 窗口内逐分钟成交
+    // ② 窗口内逐分钟成交（按时钟分钟聚合：已走完的分钟定稿，末柱 = 当前分钟进行中）
     private var minuteBlock: some View {
         let mins = row.window.minuteAmountsYi ?? []
-        let base = row.window.baselineP50Yi
-        return block("窗口内逐分钟成交（亿）") {
+        // 基线是中位数口径的「窗口总额」，摊到每分钟才好跟单根柱比
+        let base = row.window.baselineP50Yi.map { $0 / Double(max(settings.windowMinutes, 1)) }
+        let title = "窗口内逐分钟成交（亿）" + (row.window.minutePartial ? " · 末柱为当前分钟" : "")
+        return block(title) {
             VStack(spacing: 4) {
                 EtfMinuteBars(values: mins, height: 56,
-                              labels: EtfMinuteBars.labels(from: row.window.start, count: mins.count),
+                              labels: row.window.minuteLabels ?? [],
                               highlight: base)
                 HStack(spacing: 6) {
                     Text(base.map { String(format: "基线同时段中位 %.2f 亿/分钟", $0) } ?? "基线中位 —")
                     Spacer(minLength: 4)
-                    Text(row.window.amountYi.map { String(format: "合计 %.2f 亿", $0) } ?? "合计 —")
+                    Text(row.window.amountYi.map { String(format: "窗口合计 %.2f 亿", $0) } ?? "合计 —")
                 }
                 .font(AppFont.detailSmall)
                 .foregroundStyle(.tertiary)
@@ -678,28 +680,19 @@ struct EtfBaselineScale: View {
     }
 }
 
-/// 逐分钟成交额柱（设计稿 `.minbars`：柱 3pt 圆角、最高/超基线用靛青，柱下给分钟）
+/// 逐分钟成交额柱（设计稿 `.minbars`：柱 3pt 圆角、超基线用靛青，柱下给分钟）
+/// 一根柱 = 一个时钟分钟。已走完的分钟是定稿；最后一根是当前进行中的分钟，
+/// 每 5 秒只长高，下一分钟才在右侧出新柱。
 struct EtfMinuteBars: View {
     let values: [Double]
     let height: CGFloat
     var labels: [String] = []
-    /// 基线同时段中位：超过它的柱染靛青（nil = 只把最高一根染靛青）
+    /// 基线同时段中位（换算到每分钟）：超过它的柱染靛青（nil = 只把最高一根染靛青）
     var highlight: Double? = nil
 
-    /// 从窗口起点推出每根柱的分钟标签（"46" / "47"…）
-    static func labels(from start: Date?, count: Int) -> [String] {
-        guard count > 0, let start else { return [] }
-        let cal = Calendar(identifier: .gregorian)
-        return (0..<count).map { i in
-            let d = cal.date(byAdding: .minute, value: i, to: start) ?? start
-            let text = ChinaTime.hhmmss(d)
-            return String(text.dropFirst(3).prefix(2))
-        }
-    }
-
     var body: some View {
-        if values.count < 2 {
-            Text("逐分钟额暂不可用：窗口内采样不足两分钟（断档或刚补齐窗口）")
+        if values.isEmpty {
+            Text("逐分钟额暂不可用：分钟采样不足（断档或刚补齐窗口）")
                 .font(AppFont.detailSmall)
                 .foregroundStyle(.tertiary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -707,12 +700,13 @@ struct EtfMinuteBars: View {
         } else {
             let peak = max(values.max() ?? 0.01, highlight ?? 0, 0.0001)
             let barArea = max(8, height - 16)
-            HStack(alignment: .bottom, spacing: 5) {
+            HStack(alignment: .bottom, spacing: 6) {
                 ForEach(Array(values.enumerated()), id: \.offset) { i, v in
                     VStack(spacing: 3) {
                         Spacer(minLength: 0)
                         RoundedRectangle(cornerRadius: 3, style: .continuous)
                             .fill(isHigh(v) ? Sem.brand : Tok.tint(Sem.brand, .strong))
+                            .frame(maxWidth: 26)
                             .frame(height: max(3, barArea * CGFloat(v / peak)))
                         if i < labels.count {
                             Text(labels[i])
@@ -959,8 +953,8 @@ struct EtfFundSheetView: View {
                     .foregroundStyle(.tertiary)
                 let mins = row.window.minuteAmountsYi ?? []
                 EtfMinuteBars(values: mins, height: 56,
-                              labels: EtfMinuteBars.labels(from: row.window.start, count: mins.count),
-                              highlight: row.window.baselineP50Yi)
+                              labels: row.window.minuteLabels ?? [],
+                              highlight: row.window.baselineP50Yi.map { $0 / Double(max(settings.windowMinutes, 1)) })
             }
 
             VStack(alignment: .leading, spacing: 5) {
