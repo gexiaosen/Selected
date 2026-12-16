@@ -266,6 +266,107 @@ public enum EtfRules {
         return ChinaTime.day(q.ts) == ChinaTime.day(now) && age >= -30 && age <= limit
     }
 
+    /// 详情弹窗专用：截至 end 的最后 `slots` 个「有成交」分钟桶（允许跨午休等断档，只给展示）。
+    /// 与窗口判定的差别：不要求分钟连续 —— 午休、刚开盘、重启后也能看到最近有交易的几分钟。
+    public static func detailSeries(_ points: [EtfQuote], end: Date, slots: Int)
+        -> (values: [Double], labels: [String], partial: Bool) {
+        guard slots > 0, !points.isEmpty else { return ([], [], false) }
+        let endMinute = minuteStart(of: end)
+        // 每分钟取最后一笔；相邻分钟做差得桶。跨午休（间隔 > 1 分钟）后的第一笔
+        // 以上一笔（午休前收盘）为基准，增量归到复牌后的第一分钟，不让整段变空。
+        var closeAmt: [Date: Double] = [:]
+        for p in points.sorted(by: { $0.ts < $1.ts }) where p.ts <= end {
+            closeAmt[minuteStart(of: p.ts)] = p.amountYuan
+        }
+        let order = closeAmt.keys.sorted().filter { $0 <= endMinute }
+        var loose: [Date: Double] = [:]
+        for (i, m) in order.enumerated() where i > 0 {
+            let prev = order[i - 1]
+            guard let a = closeAmt[prev], let b = closeAmt[m], b > a else { continue }
+            loose[m] = (b - a) / 1e8
+        }
+        let picked = order.filter { loose[$0] != nil }.suffix(slots)
+        let values = picked.compactMap { loose[$0] }
+        let labels = picked.map { String(ChinaTime.hhmmss($0).dropFirst(3).prefix(2)) }
+        let partial = picked.last.map { $0 == endMinute } ?? false
+        return (values, labels, partial)
+    }
+
+    /// 详情弹窗专用的「展示窗口」：用当日已落库行情 + 基线，把窗口成交额 / 倍数 / 分位 /
+    /// 方向差额 / 逐分钟 / 基线分布都算出来。**不做新鲜度与连续性把关，只供展示**，
+    /// 不参与任何判据（午休、刚开盘、刚重启时判定窗口尚未就绪，但交易数据是有的）。
+    public static func detailWindow(quotes: [EtfQuote], baseline: EtfBaseline?,
+                                    settings: EtfSettings, end: Date) -> EtfWindowResult {
+        guard let q = quotes.last(where: { $0.ts <= end }) else {
+            return .insufficient("暂无当日行情")
+        }
+        var w = EtfWindowResult()
+        w.end = q.ts
+        let day = q.dayString
+        let endMinute = q.minuteOfDay
+        let sessionStart = EtfClock.sessionStart(forMinute: endMinute)
+        let points = quotes.filter {
+            $0.dayString == day && $0.ts <= q.ts && $0.minuteOfDay >= sessionStart
+        }
+        let series = detailSeries(points, end: q.ts, slots: settings.windowMinutes)
+        if !series.values.isEmpty {
+            w.minuteAmountsYi = series.values
+            w.minuteLabels = series.labels
+            w.minutePartial = series.partial
+        }
+
+        let windowSeconds = Double(settings.windowMinutes) * 60
+        let target = q.ts.addingTimeInterval(-windowSeconds)
+        // 窗口起点：同交易时段内离 end−窗口 最近的一笔（容差沿用设置）
+        guard let old = points.min(by: {
+            abs($0.ts.timeIntervalSince(target)) < abs($1.ts.timeIntervalSince(target))
+        }), abs(q.ts.timeIntervalSince(old.ts) - windowSeconds) <= Double(settings.windowToleranceSeconds) else {
+            // 窗口还没攒够：基线分布仍按「当前时刻对应的同时段」给出
+            if let baseline {
+                let startMin = max(sessionStart, endMinute - Double(settings.windowMinutes))
+                let exp = baseline.expected(start: startMin, end: endMinute, beforeDate: day,
+                                            stat: settings.baselineStat, days: settings.baselineDays)
+                applyBaseline(exp, to: &w)
+            }
+            return w
+        }
+
+        w.start = old.ts
+        let amount = q.amountYuan - old.amountYuan
+        if amount >= 0 { w.amountYi = amount / 1e8 }
+        w.returnPct = (q.price / old.price - 1) * 100
+        let exp = baseline?.expected(start: old.minuteOfDay, end: endMinute, beforeDate: day,
+                                     stat: settings.baselineStat, days: settings.baselineDays)
+        if let exp { applyBaseline(exp, to: &w) }
+        if amount > 0, let exp, exp.days >= settings.baselineMinDays, exp.yuan > 0 {
+            w.ratio = amount / exp.yuan
+            w.percentile = baseline?.percentile(of: amount, start: old.minuteOfDay, end: endMinute,
+                                                 beforeDate: day, days: settings.baselineDays)
+        }
+        if let qo = q.outerLots, let qi = q.innerLots,
+           let oo = old.outerLots, let oi = old.innerLots {
+            let outer = qo - oo, inner = qi - oi
+            if outer + inner > 0 {
+                let imb = Double(outer - inner) / Double(outer + inner)
+                w.imbalance = imb
+                w.netYi = w.amountYi.map { $0 * imb }
+            }
+        }
+        return w
+    }
+
+    private static func applyBaseline(_ exp: EtfExpectation?, to w: inout EtfWindowResult) {
+        w.baselineDays = exp?.days ?? 0
+        w.baselineEstimated = exp?.estimated ?? false
+        w.interpolated = exp?.interpolated ?? false
+        guard let samples = exp?.samples, !samples.isEmpty else { return }
+        let yi = samples.sorted().map { $0 / 1e8 }
+        w.baselineP10Yi = EtfMath.percentileValue(yi, 0.10)
+        w.baselineP50Yi = EtfMath.median(yi)
+        w.baselineP90Yi = EtfMath.percentileValue(yi, 0.90)
+        w.baselineMaxYi = yi.last
+    }
+
     /// 早期预警专用：30 秒内（5 秒采样下足够严；后台退避时自然失效）。
     static func isFastFresh(_ q: EtfQuote?, now: Date, sampleSeconds: Int) -> Bool {
         guard let q, q.ts != .distantPast else { return false }

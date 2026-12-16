@@ -210,6 +210,28 @@ public enum EtfStore {
         return out
     }
 
+    /// 某只标的某个交易日的分钟报价（按分钟升序；详情弹窗画逐分钟柱用）
+    public static func dayQuotes(symbol: String, day: String) -> [EtfQuote] {
+        ensureTables()
+        let rows = reader.query(
+            "SELECT payload FROM etf_quotes WHERE symbol=? AND minute LIKE ? ORDER BY minute",
+            [symbol, day + "%"])
+        var out: [EtfQuote] = []
+        for row in rows {
+            guard let text = row["payload"] as? String, let data = text.data(using: .utf8),
+                  let q = try? decoder.decode(EtfQuote.self, from: data) else { continue }
+            out.append(q)
+        }
+        return out
+    }
+
+    public static func baseline(symbol: String) -> EtfBaseline? {
+        ensureTables()
+        let rows = reader.query("SELECT payload FROM etf_baselines WHERE symbol=?", [symbol])
+        guard let text = rows.first?["payload"] as? String, let data = text.data(using: .utf8) else { return nil }
+        return try? decoder.decode(EtfBaseline.self, from: data)
+    }
+
     public static func latestQuotes() -> [String: EtfQuote] {
         ensureTables()
         let rows = reader.query("""

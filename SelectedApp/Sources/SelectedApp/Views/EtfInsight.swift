@@ -298,7 +298,6 @@ struct EtfAnalysisPanel: View {
                 closedBlock
             }
             verdictLine
-            expandButton
         }
     }
 
@@ -316,7 +315,7 @@ struct EtfAnalysisPanel: View {
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
         }
-        .padding(.top, 8)
+        .padding(.top, 6)
         .padding(.bottom, 2)
     }
 
@@ -349,14 +348,14 @@ struct EtfAnalysisPanel: View {
     }
 
     private func block<C: View>(_ title: String, @ViewBuilder content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 5) {
             Text(title)
                 .font(AppFont.detailSmall.weight(.medium))
                 .foregroundStyle(.tertiary)
                 .kerning(0.6)
             content()
         }
-        .padding(.top, 10)
+        .padding(.top, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -395,7 +394,7 @@ struct EtfAnalysisPanel: View {
         let title = "窗口内逐分钟成交（亿）" + (row.window.minutePartial ? " · 末柱为当前分钟" : "")
         return block(title) {
             VStack(spacing: 4) {
-                EtfMinuteBars(values: mins, height: 46,
+                EtfMinuteBars(values: mins, height: 40,
                               labels: row.window.minuteLabels ?? [],
                               highlight: base)
                 HStack(spacing: 6) {
@@ -442,15 +441,18 @@ struct EtfAnalysisPanel: View {
                 EtfMetricTile(label: "方向差额",
                               value: imb.map { String(format: "%+.0f%%", $0 * 100) } ?? "—",
                               hint: String(format: "门槛 %.0f%%", settings.imbalance * 100),
-                              mark: imb == nil ? nil : pass)
+                              mark: imb == nil ? nil : pass,
+                              compact: true)
                 EtfMetricTile(label: "窗口净额",
                               value: row.window.netYi.map { String(format: "%+.2f 亿", $0) } ?? "—",
                               hint: "窗口内净额",
-                              valueColor: (row.window.netYi ?? 0) >= 0 ? Sem.up : Sem.down)
+                              valueColor: (row.window.netYi ?? 0) >= 0 ? Sem.up : Sem.down,
+                              compact: true)
                 EtfMetricTile(label: "今日累计",
                               value: row.cumulativeRatio.map { String(format: "%.2f×", $0) } ?? "—",
                               hint: "对比同时段历史",
-                              valueColor: (row.cumulativeRatio ?? 0) >= settings.volumeRatio ? Sem.warn : .primary)
+                              valueColor: (row.cumulativeRatio ?? 0) >= settings.volumeRatio ? Sem.warn : .primary,
+                              compact: true)
             }
         }
     }
@@ -516,25 +518,6 @@ struct EtfAnalysisPanel: View {
             return (String(s[..<r.lowerBound]), String(s[r.upperBound...]))
         }
         return ("结论", s)
-    }
-
-    private var expandButton: some View {
-        Button(action: onExpand) {
-            Text("展开完整详情")
-                .font(AppFont.bodySmall)
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity)
-                .frame(height: 32)
-                .background(Tok.cardFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(Tok.hairline, lineWidth: 1)
-                }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.top, 8)
-        .help("更大的分布图与逐分钟图；双击清单行同样打开")
     }
 
     private func plain(_ v: Double?) -> String { v.map { String(format: "%.2f", $0) } ?? "—" }
@@ -854,8 +837,12 @@ struct EtfFundSheetView: View {
     let onClose: () -> Void
 
     @State private var timeline: [(ts: Date, kind: String, label: String, ratio: Double)] = []
+    /// 展示窗口：判定窗口未就绪（午休 / 刚开盘 / 刚重启）时，用当日已落库行情 + 基线补出
+    /// 窗口额、逐分钟柱、基线分布 —— 只供展示，不参与判据。
+    @State private var shownWindow: EtfWindowResult?
 
     var body: some View {
+        let w = shownWindow ?? row.window
         // 2026-12-16 老板：弹窗底部被压得只露一点点、只有「今日信号」那小条在滚。
         // 改为整张弹窗固定尺寸 + 整页滚动；今日信号不再单独嵌套滚动，全部条目直接列出。
         ScrollView {
@@ -871,51 +858,51 @@ struct EtfFundSheetView: View {
                               hint: "对比昨收",
                               valueColor: (row.quote?.pct ?? 0) >= 0 ? Sem.up : Sem.down)
                 EtfMetricTile(label: "窗口涨跌",
-                              value: row.window.returnPct.map { String(format: "%+.3f%%", $0) } ?? "—",
+                              value: w.returnPct.map { String(format: "%+.3f%%", $0) } ?? "—",
                               hint: "窗口起止价差",
-                              valueColor: (row.window.returnPct ?? 0) >= 0 ? Sem.up : Sem.down)
+                              valueColor: (w.returnPct ?? 0) >= 0 ? Sem.up : Sem.down)
             }
             HStack(spacing: 9) {
                 EtfMetricTile(label: "窗口成交额",
-                              value: row.window.amountYi.map { String(format: "%.2f 亿", $0) } ?? "—",
+                              value: w.amountYi.map { String(format: "%.2f 亿", $0) } ?? "—",
                               hint: String(format: "窗口 %d 分钟", settings.windowMinutes))
                 EtfMetricTile(label: "放量倍数",
-                              value: row.window.ratio.map { String(format: "%.2f×", $0) } ?? "—",
+                              value: w.ratio.map { String(format: "%.2f×", $0) } ?? "—",
                               hint: String(format: "门槛 %.1f×", settings.volumeRatio),
-                              mark: row.window.ratio.map { $0 >= settings.volumeRatio },
-                              valueColor: (row.window.ratio ?? 0) >= settings.volumeRatio ? Sem.warn : .primary)
+                              mark: w.ratio.map { $0 >= settings.volumeRatio },
+                              valueColor: (w.ratio ?? 0) >= settings.volumeRatio ? Sem.warn : .primary)
                 EtfMetricTile(label: "同时段分位",
-                              value: row.window.percentile.map { String(format: "%.0f%%", $0 * 100) } ?? "—",
-                              hint: "近 \(row.window.baselineDays) 日")
+                              value: w.percentile.map { String(format: "%.0f%%", $0 * 100) } ?? "—",
+                              hint: "近 \(w.baselineDays) 日")
             }
             HStack(spacing: 9) {
                 EtfMetricTile(label: "方向差额",
-                              value: row.window.imbalance.map { String(format: "%+.0f%%", $0 * 100) } ?? "—",
+                              value: w.imbalance.map { String(format: "%+.0f%%", $0 * 100) } ?? "—",
                               hint: String(format: "门槛 %.0f%%", settings.imbalance * 100),
-                              mark: row.window.imbalance.map { abs($0) >= settings.imbalance })
+                              mark: w.imbalance.map { abs($0) >= settings.imbalance })
                 EtfMetricTile(label: "窗口净额",
-                              value: row.window.netYi.map { String(format: "%+.2f 亿", $0) } ?? "—",
+                              value: w.netYi.map { String(format: "%+.2f 亿", $0) } ?? "—",
                               hint: "窗口内净额",
-                              valueColor: (row.window.netYi ?? 0) >= 0 ? Sem.up : Sem.down)
+                              valueColor: (w.netYi ?? 0) >= 0 ? Sem.up : Sem.down)
                 EtfMetricTile(label: "今日累计",
                               value: row.cumulativeRatio.map { String(format: "%.2f×", $0) } ?? "—",
                               hint: "对比同时段历史")
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("基线分布 · \(row.window.baselineDays) 日同时段 · \(settings.baselineStat.title)")
+                Text("基线分布 · \(w.baselineDays) 日同时段 · \(settings.baselineStat.title)")
                     .font(AppFont.detailSmall.weight(.medium))
                     .foregroundStyle(.tertiary)
-                EtfBaselineScale(p10: row.window.baselineP10Yi, p50: row.window.baselineP50Yi,
-                                 p90: row.window.baselineP90Yi, peak: row.window.baselineMaxYi,
-                                 today: row.window.amountYi)
+                EtfBaselineScale(p10: w.baselineP10Yi, p50: w.baselineP50Yi,
+                                 p90: w.baselineP90Yi, peak: w.baselineMaxYi,
+                                 today: w.amountYi)
                 HStack(spacing: 14) {
-                    legend("P10", row.window.baselineP10Yi)
-                    legend("中位", row.window.baselineP50Yi)
-                    legend("P90", row.window.baselineP90Yi)
-                    legend("最高", row.window.baselineMaxYi)
+                    legend("P10", w.baselineP10Yi)
+                    legend("中位", w.baselineP50Yi)
+                    legend("P90", w.baselineP90Yi)
+                    legend("最高", w.baselineMaxYi)
                     Spacer(minLength: 0)
-                    legend("今天", row.window.amountYi)
+                    legend("今天", w.amountYi)
                 }
             }
 
@@ -923,10 +910,10 @@ struct EtfFundSheetView: View {
                 Text("窗口逐分钟成交额（亿元 / 分钟）")
                     .font(AppFont.detailSmall.weight(.medium))
                     .foregroundStyle(.tertiary)
-                let mins = row.window.minuteAmountsYi ?? []
+                let mins = w.minuteAmountsYi ?? []
                 EtfMinuteBars(values: mins, height: 56,
-                              labels: row.window.minuteLabels ?? [],
-                              highlight: row.window.baselineP50Yi.map { $0 / Double(max(settings.windowMinutes, 1)) })
+                              labels: w.minuteLabels ?? [],
+                              highlight: w.baselineP50Yi.map { $0 / Double(max(settings.windowMinutes, 1)) })
             }
 
             VStack(alignment: .leading, spacing: 5) {
@@ -1032,5 +1019,38 @@ struct EtfFundSheetView: View {
             out.append((e.ts, e.kind, o.label, o.ratio))
         }
         timeline = out.sorted { $0.0 > $1.0 }
+        loadShownWindow()
+    }
+
+    /// 用当日已落库的分钟行情 + 基线，补出展示口径的窗口（不要求判定窗口就绪）
+    private func loadShownWindow() {
+        let day = row.quote.map { ChinaTime.day($0.ts) } ?? ChinaTime.day()
+        let quotes = EtfStore.dayQuotes(symbol: row.fund.symbol, day: day)
+        let end = row.quote?.ts ?? quotes.last?.ts ?? Date()
+        let baseline = EtfStore.baseline(symbol: row.fund.symbol)
+        var m = EtfRules.detailWindow(quotes: quotes, baseline: baseline, settings: settings, end: end)
+        // 判定窗口里已经算出的字段优先（它们带完整校验）；缺失的字段才用展示口径补
+        let live = row.window
+        if live.amountYi != nil {
+            m.amountYi = live.amountYi
+            m.returnPct = live.returnPct
+            m.ratio = live.ratio
+            m.percentile = live.percentile
+            m.imbalance = live.imbalance
+            m.netYi = live.netYi
+        }
+        if live.baselineDays > 0 {
+            m.baselineDays = live.baselineDays
+            m.baselineP10Yi = live.baselineP10Yi
+            m.baselineP50Yi = live.baselineP50Yi
+            m.baselineP90Yi = live.baselineP90Yi
+            m.baselineMaxYi = live.baselineMaxYi
+        }
+        if let mins = live.minuteAmountsYi, !mins.isEmpty {
+            m.minuteAmountsYi = mins
+            m.minuteLabels = live.minuteLabels
+            m.minutePartial = live.minutePartial
+        }
+        shownWindow = m
     }
 }

@@ -100,7 +100,7 @@ struct EtfView: View {
                             detailCard(width: panelWidth)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .frame(height: max(rowHeight, detailHeight))
+                        .frame(height: max(rowHeight, Layout.analysisMinHeight, detailHeight))
                         feedCard(height: feedHeight)
                             .padding(.top, Layout.stackGap)
                             .help("公开行情不披露交易者身份。以上为监控清单内 ETF 的规则观察信号，"
@@ -192,6 +192,8 @@ struct EtfView: View {
         /// 标题 26 + 指数卡 106 + 页内边距 22 + 卡间距 14（汇总条与页脚免责声明已删）
         static let chromeHeight: CGFloat = 168
         static let feedMinHeight: CGFloat = 190
+        /// 右侧分析卡的固定最小高度：点指数（组面板）与点个股（单只面板）切换时卡片高度一致，不跳动
+        static let analysisMinHeight: CGFloat = 480
         static let feedMaxHeight: CGFloat = 300
         static let rowMinHeight: CGFloat = 210
     }
@@ -584,7 +586,8 @@ struct EtfView: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
-            if h > 1, abs(h - detailHeight) > 0.5 { detailHeight = h }
+            // 只记历史最大值（高水位）：切换指数/个股时卡片高度不回缩，不产生跳动
+            if h > 1, h > detailHeight + 0.5 { detailHeight = h }
         }
         .frame(width: width, alignment: .topLeading)
         .frame(maxHeight: .infinity, alignment: .topLeading)
@@ -624,7 +627,13 @@ struct EtfView: View {
                     .fontWeight(.semibold)
                     .lineLimit(1)
             }
-            Spacer(minLength: 0)
+            Spacer(minLength: 6)
+            if let row {
+                Button("完整详情") { openDetail(row.fund.code) }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Sem.brand)
+                    .help("更大的分布图与逐分钟图；双击清单行同样打开")
+            }
         }
         .font(AppFont.detail)
         .padding(.top, 8)

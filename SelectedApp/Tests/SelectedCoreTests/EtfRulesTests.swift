@@ -580,4 +580,57 @@ final class EtfRulesTests: XCTestCase {
         // 覆盖的指数类别要够宽（宽基 + 板块）
         XCTAssertGreaterThanOrEqual(Set(EtfPool.builtin.map { $0.indexCategory }).count, 12)
     }
+
+    // MARK: - 详情弹窗展示口径（2026-12-16）
+
+    private func quote(_ hm: String, amount: Double, outer: Double = 0, inner: Double = 0,
+                       price: Double = 1.0) -> EtfQuote {
+        let ts = ChinaTime.formatter("yyyy-MM-dd HH:mm").date(from: "2026-12-16 " + hm)!
+        return EtfQuote(symbol: "sh510300", code: "510300", name: "沪深300ETF", ts: ts,
+                        price: price, prevClose: 1.0, pct: 0, amountYuan: amount,
+                        volumeLots: 0, outerLots: outer, innerLots: inner,
+                        source: "test", book: nil)
+    }
+
+    func testDetailSeriesKeepsLastTradedMinutesAcrossLunch() {
+        let quotes = [
+            quote("11:27", amount: 1e8), quote("11:28", amount: 1.2e8), quote("11:29", amount: 1.5e8),
+            quote("13:01", amount: 2.0e8)
+        ]
+        let end = quotes.last!.ts
+        let s = EtfRules.detailSeries(quotes, end: end, slots: 5)
+        // 跨午休也能出最近有成交的分钟桶（不因 11:29→13:01 断档整段为空）
+        XCTAssertFalse(s.values.isEmpty)
+        XCTAssertEqual(s.values.count, s.labels.count)
+        XCTAssertTrue(s.labels.contains("29"))
+        XCTAssertEqual(s.labels.last, "01")
+        XCTAssertTrue(s.partial)
+        XCTAssertFalse(s.values.contains { $0 <= 0 })
+    }
+
+    func testDetailWindowComputedFromStoredQuotesWithoutFreshness() {
+        // 模拟午休/收盘后打开详情：行情不新鲜、窗口也早就不在判定期内，展示口径仍要算出来
+        var quotes: [EtfQuote] = []
+        for (i, hm) in ["09:55", "09:56", "09:57", "09:58", "09:59", "10:00"].enumerated() {
+            quotes.append(quote(hm, amount: Double(i) * 0.1e8, outer: Double(i) * 100,
+                                inner: Double(i) * 50))
+        }
+        let end = quotes.last!.ts
+        var settings = EtfSettings()
+        settings.windowMinutes = 5
+        // 基线：前 6 日，每天同时段都约 0.5 亿
+        let days = (1...6).map { d in
+            EtfBaselineDay(date: String(format: "2026-12-%02d", 9 + d),
+                           amounts: Array(repeating: 0.1e8, count: EtfBaseline.labels.count),
+                           estimated: false)
+        }
+        let baseline = EtfBaseline(symbol: "sh510300", asOf: "2026-12-16", days: days)
+        let w = EtfRules.detailWindow(quotes: quotes, baseline: baseline, settings: settings, end: end)
+        XCTAssertEqual(w.amountYi ?? 0, 0.5, accuracy: 1e-9)
+        XCTAssertNotNil(w.ratio)
+        XCTAssertEqual(w.baselineDays, 6)
+        XCTAssertNotNil(w.baselineP50Yi)
+        XCTAssertEqual(w.minuteAmountsYi?.count, 5)
+        XCTAssertNotNil(w.imbalance)
+    }
 }
