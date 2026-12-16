@@ -34,6 +34,8 @@ struct EtfView: View {
     @State private var sortKey: EtfSortKey = .none
     @State private var showDayMenu = false
     @State private var dayRows: [EtfDayRow] = []
+    /// 分析卡内容的自然高度（分析卡直接完整展示，不截断、不在卡内滚动）
+    @State private var detailHeight: CGFloat = 0
 
     // 信号流
     @State private var stage: EtfFeedStage = .all
@@ -71,7 +73,7 @@ struct EtfView: View {
                 let tableWidth = max(320, contentWidth - Layout.stackGap - panelWidth)
                 // 2026-12-16 老板：默认窗口 1120×692 下要一眼看全（指数卡 / 清单+分析 / 信号流）。
                 //   信号流给固定卡高（超出在卡内滚），清单行吃掉剩下的高度；窗口拉高时两边一起长。
-                let feedHeight = min(Layout.feedMaxHeight, max(Layout.feedMinHeight, geo.size.height * 0.30))
+                let feedHeight = min(Layout.feedMaxHeight, max(Layout.feedMinHeight, geo.size.height * 0.28))
                 let rowHeight = max(Layout.rowMinHeight, geo.size.height - Layout.chromeHeight - feedHeight)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -98,7 +100,7 @@ struct EtfView: View {
                             detailCard(width: panelWidth)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .frame(height: rowHeight)
+                        .frame(height: max(rowHeight, detailHeight))
                         feedCard(height: feedHeight)
                             .padding(.top, Layout.stackGap)
                             .help("公开行情不披露交易者身份。以上为监控清单内 ETF 的规则观察信号，"
@@ -192,7 +194,7 @@ struct EtfView: View {
         /// 除「清单行 + 信号流卡」之外，页面固定占掉的高度：
         /// 标题 26 + 指数卡 106 + 页内边距 22 + 卡间距 14（汇总条与页脚免责声明已删）
         static let chromeHeight: CGFloat = 168
-        static let feedMinHeight: CGFloat = 202
+        static let feedMinHeight: CGFloat = 190
         static let feedMaxHeight: CGFloat = 300
         static let rowMinHeight: CGFloat = 210
     }
@@ -562,29 +564,32 @@ struct EtfView: View {
             .padding(.top, 13)
             .padding(.bottom, 2)
 
-            HoldScrollView(axes: .vertical, holdDistance: 44) {
-                VStack(alignment: .leading, spacing: 0) {
-                    breadcrumb  // 全部 › 指数 › 这只
-                    if let row {
-                        if isLive {
-                            EtfAnalysisPanel(row: row, settings: monitor.settings, isLive: isLive,
-                                             verdict: verdict(row)) { openDetail(row.fund.code) }
-                        } else {
-                            closedDetail(row)
-                        }
+            // 2026-12-16 老板：分析卡直接完整展示所有内容（不截断、不在卡内滚动）。
+            // 内容多高卡片就多高，整行跟着撑开（清单卡同时长高，整页滚动交给外层）。
+            VStack(alignment: .leading, spacing: 0) {
+                breadcrumb  // 全部 › 指数 › 这只
+                if let row {
+                    if isLive {
+                        EtfAnalysisPanel(row: row, settings: monitor.settings, isLive: isLive,
+                                         verdict: verdict(row)) { openDetail(row.fund.code) }
                     } else {
-                        // 没选具体基金：这里给这一组（或全池）的整体画像（只给指标，不列清单）
-                        EtfGroupPanel(title: indexFilter ?? "全池", rows: visibleRows,
-                                      settings: monitor.settings, isLive: isLive)
+                        closedDetail(row)
                     }
+                } else {
+                    // 没选具体基金：这里给这一组（或全池）的整体画像（只给指标，不列清单）
+                    EtfGroupPanel(title: indexFilter ?? "全池", rows: visibleRows,
+                                  settings: monitor.settings, isLive: isLive)
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 16)
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxHeight: .infinity)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(width: width)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+            if h > 1, abs(h - detailHeight) > 0.5 { detailHeight = h }
+        }
+        .frame(width: width, alignment: .topLeading)
         .frame(maxHeight: .infinity, alignment: .topLeading)
         .etfCard()
     }
@@ -701,21 +706,24 @@ struct EtfView: View {
         // 2026-12-16 老板：卡头压成一行 —— 日期 | 时间线/按标的 | 细竖线 | 全部/确认/早期 | 全池/只看当前
         //   … 数量 · 搜索（最右）；不要「信号流」标题、不要「导出 CSV」。
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 dayPicker
                 GlassSegmented(selection: $mode, options: [
                     (value: .timeline, label: "时间线"), (value: .symbol, label: "按标的"),
                 ])
+                .fixedSize()
                 Rectangle()
                     .fill(Tok.hairline)
                     .frame(width: 1, height: 20)
-                    .padding(.horizontal, 2)
+                    .padding(.horizontal, 1)
                 GlassSegmented(selection: $stage, options: [
                     (value: .all, label: "全部"), (value: .single, label: "确认"), (value: .early, label: "早期"),
                 ])
+                .fixedSize()
                 GlassSegmented(selection: $onlyCurrent, options: [
-                    (value: false, label: "全池"), (value: true, label: "只看当前"),
+                    (value: false, label: "全池"), (value: true, label: "当前"),
                 ])
+                .fixedSize()
                 Spacer(minLength: 6)
                 Text("\(activeDayStat.early) 早期 · \(activeDayStat.single) 确认 · \(activeDayStat.pool) 全池")
                     .font(AppFont.detail)
@@ -777,7 +785,7 @@ struct EtfView: View {
             TextField("代码或名称", text: $search)
                 .textFieldStyle(.plain)
                 .font(AppFont.detailSmall)
-                .frame(width: 96)
+                .frame(width: 84)
         }
         .padding(.horizontal, 9)
         .frame(height: 26)

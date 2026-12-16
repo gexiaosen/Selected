@@ -356,7 +356,7 @@ struct EtfAnalysisPanel: View {
                 .kerning(0.6)
             content()
         }
-        .padding(.top, 14)
+        .padding(.top, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -395,7 +395,7 @@ struct EtfAnalysisPanel: View {
         let title = "窗口内逐分钟成交（亿）" + (row.window.minutePartial ? " · 末柱为当前分钟" : "")
         return block(title) {
             VStack(spacing: 4) {
-                EtfMinuteBars(values: mins, height: 56,
+                EtfMinuteBars(values: mins, height: 46,
                               labels: row.window.minuteLabels ?? [],
                               highlight: base)
                 HStack(spacing: 6) {
@@ -508,7 +508,7 @@ struct EtfAnalysisPanel: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Tok.tint(Sem.brand, .chip),
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .padding(.top, 12)
+            .padding(.top, 10)
     }
 
     private func splitVerdict(_ s: String) -> (String, String) {
@@ -533,7 +533,7 @@ struct EtfAnalysisPanel: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.top, 12)
+        .padding(.top, 8)
         .help("更大的分布图与逐分钟图；双击清单行同样打开")
     }
 
@@ -550,6 +550,8 @@ struct EtfMetricTile: View {
     /// 门槛是否通过（画 ✓ / ✗）；nil = 不画
     var mark: Bool? = nil
     var valueColor: Color = .primary
+    /// 紧凑档（分析卡空间有限时用）：内边距与数值字号各收一档
+    var compact: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -566,7 +568,7 @@ struct EtfMetricTile: View {
                 Spacer(minLength: 0)
             }
             Text(value)
-                .font(AppFont.numeric(AppFont.display(15, weight: .semibold)))
+                .font(AppFont.numeric(AppFont.display(compact ? 14 : 15, weight: .semibold)))
                 .foregroundStyle(valueColor)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
@@ -578,8 +580,8 @@ struct EtfMetricTile: View {
                     .minimumScaleFactor(0.8)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.horizontal, compact ? 8 : 10)
+        .padding(.vertical, compact ? 5 : 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Tok.sunken, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
@@ -772,106 +774,73 @@ struct EtfGroupPanel: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("\(hits) / \(rows.count) 只命中")
-                        .font(AppFont.display(17, weight: .semibold))
-                        .foregroundStyle(.primary)
-                    Text(badgeText)
-                        .font(AppFont.detailSmall.weight(.medium))
-                        .foregroundStyle(badgeColor)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(Tok.tint(badgeColor, .chip),
-                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    Spacer(minLength: 0)
-                }
-                Text(title == "全池"
-                     ? "点指数卡缩小范围，或点左侧某只看它的分析"
-                     : "该指数下所有基金的窗口汇总")
-                    .font(AppFont.detail)
+        // 2026-12-16 老板：分析卡要一眼看全 ⇒ 去掉与大标题/面包屑重复的「N / M 只命中」抬头，
+        //   六块指标压成两行紧凑格，倍数分布改横向小柱图（5 档一行），整卡在默认窗口内放得下。
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                EtfMetricTile(label: "命中只数", value: "\(hits) / \(rows.count)",
+                              hint: isLive
+                                ? String(format: "≥%.1f× 且 ≥%.1f 亿", settings.volumeRatio, settings.minWindowYi)
+                                : String(format: "累计放量 ≥%.1f×", settings.volumeRatio),
+                              valueColor: hits > 0 ? Sem.brand : .primary,
+                              compact: true)
+                EtfMetricTile(label: "中位倍数",
+                              value: median.map { String(format: "%.2f×", $0) } ?? "—",
+                              hint: "抗单只极值",
+                              valueColor: (median ?? 0) >= settings.volumeRatio ? Sem.warn : .primary,
+                              compact: true)
+                EtfMetricTile(label: "当日合计", value: String(format: "%.0f 亿", totalYi),
+                              hint: "组内成交额",
+                              compact: true)
+            }
+            HStack(spacing: 8) {
+                EtfMetricTile(label: "最高",
+                              value: values.max().map { String(format: "%.2f×", $0) } ?? "—",
+                              hint: "组内最大倍数",
+                              valueColor: (values.max() ?? 0) >= settings.volumeRatio ? Sem.warn : .primary,
+                              compact: true)
+                EtfMetricTile(label: "最低",
+                              value: values.min().map { String(format: "%.2f×", $0) } ?? "—",
+                              hint: "组内最小倍数",
+                              compact: true)
+                EtfMetricTile(label: "上涨 / 下跌", value: "\(ups) / \(downs)",
+                              hint: "按日内涨跌计",
+                              valueColor: ups >= downs ? Sem.up : Sem.down,
+                              compact: true)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text(isLive ? "倍数分布（窗口）" : "倍数分布（累计）")
+                    .font(AppFont.detailSmall.weight(.medium))
                     .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-            }
-            .padding(.top, 8)
-            .padding(.bottom, 2)
-
-            block("命中分布") {
-                HStack(spacing: 9) {
-                    EtfMetricTile(label: "命中只数", value: "\(hits) / \(rows.count)",
-                                  hint: isLive
-                                    ? String(format: "≥%.1f× 且 ≥%.1f 亿", settings.volumeRatio, settings.minWindowYi)
-                                    : String(format: "累计放量 ≥%.1f×", settings.volumeRatio),
-                                  valueColor: hits > 0 ? Sem.brand : .primary)
-                    EtfMetricTile(label: "中位倍数",
-                                  value: median.map { String(format: "%.2f×", $0) } ?? "—",
-                                  hint: "抗单只极值",
-                                  valueColor: (median ?? 0) >= settings.volumeRatio ? Sem.warn : .primary)
-                    EtfMetricTile(label: "当日合计", value: String(format: "%.0f 亿", totalYi),
-                                  hint: "组内成交额")
-                }
-            }
-
-            block("高低与涨跌") {
-                HStack(spacing: 9) {
-                    EtfMetricTile(label: "最高",
-                                  value: values.max().map { String(format: "%.2f×", $0) } ?? "—",
-                                  hint: "组内最大倍数",
-                                  valueColor: (values.max() ?? 0) >= settings.volumeRatio ? Sem.warn : .primary)
-                    EtfMetricTile(label: "最低",
-                                  value: values.min().map { String(format: "%.2f×", $0) } ?? "—",
-                                  hint: "组内最小倍数")
-                    EtfMetricTile(label: "上涨 / 下跌", value: "\(ups) / \(downs)",
-                                  hint: "按日内涨跌计",
-                                  valueColor: ups >= downs ? Sem.up : Sem.down)
-                }
-            }
-
-            block(isLive ? "倍数分布（窗口）" : "倍数分布（累计）") {
-                VStack(spacing: 5) {
+                    .kerning(0.6)
+                HStack(alignment: .bottom, spacing: 8) {
                     let peak = max(buckets.map { $0.count }.max() ?? 1, 1)
                     ForEach(Array(buckets.enumerated()), id: \.offset) { _, b in
-                        HStack(spacing: 8) {
-                            Text(b.label)
-                                .font(AppFont.detailSmall)
-                                .foregroundStyle(.secondary)
-                                .frame(width: 52, alignment: .leading)
-                                .monospacedDigit()
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(Tok.chipStrong).frame(height: 6)
-                                    Capsule()
-                                        .fill(b.label == "<1×" ? Tok.dim : Sem.brand)
-                                        .frame(width: b.count == 0 ? 0
-                                                : max(3, geo.size.width * CGFloat(b.count) / CGFloat(peak)),
-                                               height: 6)
-                                }
-                                .frame(height: 6)
-                            }
-                            .frame(height: 6)
+                        VStack(spacing: 3) {
                             Text("\(b.count)")
                                 .font(AppFont.detailSmall)
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
-                                .frame(width: 22, alignment: .trailing)
+                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                .fill(b.label == "<1×" ? Tok.dim : Sem.brand)
+                                .frame(width: 20,
+                                       height: b.count == 0 ? 2 : max(3, 24 * CGFloat(b.count) / CGFloat(peak)))
+                            Text(b.label)
+                                .font(AppFont.micro)
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .monospacedDigit()
                         }
+                        .frame(maxWidth: .infinity)
                     }
                 }
+                .frame(height: 50, alignment: .bottom)
             }
+            .padding(.top, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-    }
-
-    private func block<C: View>(_ title: String, @ViewBuilder content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(AppFont.detailSmall.weight(.medium))
-                .foregroundStyle(.tertiary)
-                .kerning(0.6)
-            content()
-        }
-        .padding(.top, 14)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 4)
     }
 }
 
