@@ -25,6 +25,9 @@ public enum DBBootstrap {
     }
 
     private static let lock = NSLock()
+    /// `ensureReady()` 串行门（与 `lock` 分离：`ensureReady` 内部会调 `loadSchema()` 去拿 `lock`，
+    /// 也允许被任何线程安全调用——启动时主线程调、写路径缺库时 SDK 队列调）。
+    private static let ensureLock = NSLock()
     /// `nonisolated(unsafe)`：Swift 6 严格并发禁止非隔离的可变全局状态；这三个都**自带 `lock` 保护**，
     /// 故显式声明豁免（与 DataSources.quoteStat 同一处理方式）。
     private nonisolated(unsafe) static var cachedSchema: Schema?
@@ -129,6 +132,7 @@ public enum DBBootstrap {
     /// 返回错误串（nil = 成功）；错误同时缓存在 `lastError` 供 UI 展示。
     @discardableResult
     public static func ensureReady() -> String? {
+        ensureLock.lock(); defer { ensureLock.unlock() }
         let schema: Schema
         guard let s = loadSchema() else {
             let msg = "DB schema 元数据不可用（缺少随包 engine/params/db_schema_export.json）"
@@ -139,7 +143,19 @@ public enum DBBootstrap {
 
         let dir = dataDirPath()
         let path = dir + "/selected.sqlite3"
-        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        // 建目录失败必须拿到真实 errno 文案（权限/磁盘/同名文件占位），
+        // 不能用 `try?` 吞掉——否则只能报一句无从排查的「不可写」。
+        var isDir: ObjCBool = false
+        if !(FileManager.default.fileExists(atPath: dir, isDirectory: &isDir) && isDir.boolValue) {
+            do {
+                try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            } catch {
+                let msg = "数据目录不可写：\(dir)（\(error.localizedDescription)）"
+                NSLog("[ERROR] DBBootstrap: %@", msg)
+                lock.lock(); _lastError = msg; lock.unlock()
+                return msg
+            }
+        }
         guard FileManager.default.fileExists(atPath: dir) else {
             let msg = "数据目录不可写：\(dir)"
             lock.lock(); _lastError = msg; lock.unlock()
@@ -147,9 +163,11 @@ public enum DBBootstrap {
         }
 
         var handle: OpaquePointer?
-        guard sqlite3_open_v2(path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil)
-                == SQLITE_OK, let db = handle else {
-            let msg = "数据库打开/创建失败：\(path)"
+        let rc = sqlite3_open_v2(path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil)
+        guard rc == SQLITE_OK, let db = handle else {
+            let detail = (handle != nil) ? String(cString: sqlite3_errmsg(handle)) : String(cString: sqlite3_errstr(rc))
+            let msg = "数据库打开/创建失败：\(path)（\(detail)）"
+            NSLog("[ERROR] DBBootstrap: %@", msg)
             if let h = handle { sqlite3_close(h) }
             lock.lock(); _lastError = msg; lock.unlock()
             return msg

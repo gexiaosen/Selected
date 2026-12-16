@@ -71,10 +71,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     func applicationWillFinishLaunching(_ notification: Notification) {
         // 单实例守卫最先跑（审查 #13）：重复实例连建库都不必发生
-        AppDelegate.enforceSingleInstance()
+        if AppDelegate.enforceSingleInstance() { return }
         AppDelegate.resetSettingsWindowFrameOnce()
         AppDelegate.resetMainWindowFrameOnce()
         AppDelegate.removeLegacyPaletteOnce()
+        // 建库 / schema 迁移：「首次建库 + 存量库迁移 + 出厂参数补种」由 Swift 完成 ——
+        // 否则新机器无库可用（各 Store 的读路径只能报"数据库不存在"）。
+        // ⚠ 放在 willFinishLaunching（而不是 didFinishLaunching）：这是 AppKit 最早的回调，
+        //   早于 SwiftUI 建窗/视图 `.task` 以及其余启动初始化 —— 任何读写在建库之前都不可能发生。
+        DBBootstrap.ensureReady()
     }
 
     /// 单实例守卫（审查 #13）：`open -n` / 再启动一份 .app 会起第二个进程 ——
@@ -88,18 +93,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// ⚠ 同时启动两个实例的极端竞态（互相看不见对方）不在本守卫射程内 ——
     ///   事务保底不损坏，这里只挡日常形态的重复启动。
     @MainActor
-    static func enforceSingleInstance() {
+    @discardableResult
+    static func enforceSingleInstance() -> Bool {
         #if DEBUG
-        if VisualSnapshot.isRequested { return }
+        if VisualSnapshot.isRequested { return false }
         #endif
-        guard let myID = Bundle.main.bundleIdentifier else { return }
+        guard let myID = Bundle.main.bundleIdentifier else { return false }
         let me = getpid()
         guard let other = NSWorkspace.shared.runningApplications.first(where: {
             $0.bundleIdentifier == myID && $0.processIdentifier != me && !$0.isTerminated
-        }) else { return }
+        }) else { return false }
         NSLog("[NOTICE] [Selected] 单实例守卫：已有实例 pid=\(other.processIdentifier)，本次启动退出")
         other.activate(options: [.activateAllWindows])
         NSApp.terminate(nil)
+        return true
     }
 
     /// 一次性清掉旧的「配色档位」持久化键（主题功能已下线，2026-10-30）。
@@ -138,8 +145,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 外观偏好先落地（设置页可切 跟随系统/浅色/深色）：必须在建窗口前设置，
         // 否则首屏会先按系统外观画一帧再跳变
         AppearanceStore.shared.apply()
-        // 建库 / schema 迁移：「首次建库 + 存量库迁移 + 出厂参数补种」由 Swift 完成 ——
-        // 否则新机器无库可用（各 Store 的读路径只能报"数据库不存在"）。
+        // 建库 / schema 迁移已在 `applicationWillFinishLaunching` 里做过（最早回调）。
+        // 这里再兜底调一次：很少走到，但万一有人误删了 will 里的调用，至少 did 还能建库。
         DBBootstrap.ensureReady()
         // ⚠ 通知授权的**唯一入口**（不在 `Notifier.init` 里再调一处；两处都写等于没人知道哪处是权威）。
         Notifier.shared.requestAuth()

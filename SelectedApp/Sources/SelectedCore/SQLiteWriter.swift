@@ -176,11 +176,9 @@ final public class SQLiteWriter: @unchecked Sendable, DataConnection {
     private let queue = DispatchQueue(label: "com.selected.sqlite.writer")
     private var db: OpaquePointer?
     private var dirPath: String?
-    /// 打开失败原因（缓存，避免反复重试造成日志刷屏）
-    private var openError: String?
 
     private init() {
-        // ⚠ 登记 ⇒ 换库时写连接一定被放掉（`close()` 连 `dirPath` / `openError` 一起清，
+        // ⚠ 登记 ⇒ 换库时写连接一定被放掉（`close()` 连 `dirPath` 一起清，
         //   否则新库既写不进去也看不到原因）。
         DataConnections.register(self)
     }
@@ -199,26 +197,31 @@ final public class SQLiteWriter: @unchecked Sendable, DataConnection {
 
     private func openLocked() throws -> OpaquePointer {
         if let db = db { return db }
-        if let err = openError { throw SQLiteWriteError(message: err) }
         let dir = dirPath ?? {
             let r = resolveDirUnlocked(); dirPath = r; return r
         }()
         let path = dir + "/selected.sqlite3"
-        guard FileManager.default.fileExists(atPath: path) else {
-            let msg = "数据库不存在（\(path)）—— 尚未初始化，请先运行一次引擎扫描"
-            openError = msg
-            throw SQLiteWriteError(message: msg)
+        if !FileManager.default.fileExists(atPath: path) {
+            // 库文件不在（全新机器首启 / 启动建库失败后）：先走与启动同一条建库路径自愈。
+            // ensureReady 幂等且带串行锁；成功则下面直接开门，失败则把真实原因（目录不可写/…）带出去。
+            // ⚠ 不缓存「数据库不存在」：自愈或权限恢复后，同一进程的下一次写必须能直接成功。
+            DBBootstrap.ensureReady()
+            guard FileManager.default.fileExists(atPath: path) else {
+                let reason = DBBootstrap.lastError ?? "未知（建库后仍未生成 \(path)）"
+                let msg = "数据库不存在（\(path)）—— 自动建库失败：\(reason)"
+                NSLog("[ERROR] SQLiteWriter: %@", msg)
+                throw SQLiteWriteError(message: msg)
+            }
         }
         var handle: OpaquePointer?
         guard sqlite3_open_v2(path, &handle, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
               let opened = handle else {
             let msg = "数据库打开失败：\(handle.map { String(cString: sqlite3_errmsg($0)) } ?? "未知")"
             if let h = handle { sqlite3_close(h) }
-            // ⚠ 打开失败**不写 openError**（2026-10-16 审查 B2）：
-            //   `openError` 只在显式 `close()` 时清除，把它当成"永久失败"缓存下来后，
+            // ⚠ 打开失败**不缓存**（2026-10-16 审查 B2）：
             //   一次瞬时故障（磁盘 momentarily full、备份/杀软正占用文件、`SQLITE_BUSY`）
-            //   就会让**本次会话内所有写操作**持续抛同一个错 —— 而库本身是好的，
-            //   用户只能退出重开。只有"文件不存在"才是值得缓存的持久状态（上面那条）。
+            //   不应让**本次会话内所有写操作**持续抛同一个错 —— 库本身是好的，
+            //   下次调用直接重试即可。
             NSLog("[ERROR] DB 写连接打开失败（下次调用会重试）: %@", msg)
 
             throw SQLiteWriteError(message: msg)
@@ -316,7 +319,6 @@ final public class SQLiteWriter: @unchecked Sendable, DataConnection {
             if let h = db { sqlite3_close(h) }
             db = nil
             dirPath = nil
-            openError = nil
         }
     }
 

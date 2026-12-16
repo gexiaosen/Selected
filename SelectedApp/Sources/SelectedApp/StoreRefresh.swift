@@ -17,17 +17,25 @@ extension Store {
     /// 按 viewDate 刷新全部页面数据
     func refresh() {
         lastRefreshAt = Date()
+        // 建库/迁移错误对账（每次 refresh 都做，不只首次）：
+        //   · DBBootstrap.lastError 非空 → 页顶横幅（dbBootstrap），库不可用/结构不完整必须显式报错
+        //   · 之后写路径自愈成功（权限恢复/目录可写）→ lastError 归 nil，横幅自动撤下
+        if let bootErr = DBBootstrap.lastError {
+            let msg = "数据库初始化失败：\(bootErr)"
+            if self.lastError != msg || self.lastErrorKey != "dbBootstrap" {
+                self.lastError = msg
+                self.lastErrorKey = "dbBootstrap"
+            }
+        } else if self.lastErrorKey == "dbBootstrap" {
+            self.lastError = nil
+            self.lastErrorKey = nil
+        }
         // 库完整性自检：只做一次（quick_check 只读）。**后台线程跑**：
         // 生产库是唯一不可再生资产 —— 损坏时 UI 表现为"页面全空"，极易被误读成
         // "今天还没扫描"，故主动探测并给出恢复线索。
         // 不放主线程：quick_check 随库增长可能变慢，主线程只承担毫秒级直读，启动必须秒开。
         if !dbIntegrityChecked {
             dbIntegrityChecked = true
-            if let bootErr = DBBootstrap.lastError {
-                // 建库/schema 迁移失败：库不可用或结构不完整，必须显式报错（不能表现成"今天还没扫描"）
-                self.lastError = "数据库初始化失败：\(bootErr)"
-                self.lastErrorKey = "dbBootstrap"
-            }
             Task.detached(priority: .utility) { [weak self] in
                 // ⚠ 后台用**独立连接**：`SQLiteReader.shared` 已 `@MainActor` 隔离，
                 // 后台引用不过编译 —— 这正是那条契约的编译期形态。

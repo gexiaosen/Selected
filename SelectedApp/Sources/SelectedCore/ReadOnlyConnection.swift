@@ -38,8 +38,8 @@ public final class ReadOnlyConnection: @unchecked Sendable {
     /// 路径**懒解析**（`DataDirectory.resolve()` 在首次访问时才跑）
     private let pathProvider: () -> String
     private var db: OpaquePointer?
-    private var openError: String?
-    /// 最近一次**瞬时**打开失败的原因（只用于诊断日志，不作为"不再重试"的门闩）。
+    /// 最近一次打开失败的原因（只用于诊断日志，**不作"不再重试"的门闩**：
+    /// 库文件后建出来 / 瞬时故障恢复后，下一次 `query` 必须能直接连上）。
     private var lastOpenMessage: String?
 
     private let label: String
@@ -65,10 +65,10 @@ public final class ReadOnlyConnection: @unchecked Sendable {
     /// ⚠ **必须在 `queue` 上调用**（调用方一律经 `queue.sync`）—— 名字里的 `Locked` 就是这个意思。
     private func openLocked() -> OpaquePointer? {
         if let db = db { return db }
-        if openError != nil { return nil }
         let path = pathProvider() + "/" + dbName
         guard FileManager.default.fileExists(atPath: path) else {
-            openError = "数据库不存在：\(path)"
+            // ⚠ 与"瞬时打开失败"同理：不改缓存永久失败 —— 建库完成后下一读应自愈。
+            lastOpenMessage = "数据库不存在：\(path)"
             return nil
         }
         var handle: OpaquePointer?
@@ -77,11 +77,10 @@ public final class ReadOnlyConnection: @unchecked Sendable {
               let opened = handle else {
             let why = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "未知"
             if let h = handle { sqlite3_close(h) }
-            // ⚠ 瞬时打开失败**不写 openError**（2026-10-16 审查 B2）：openError 是
-            //   "永久放弃重试"的门闩（只有 `close()` 会清），一次 `SQLITE_BUSY` /
-            //   磁盘 momentarily full / 备份进程占用就会让这个 Store 的**所有读**
+            // ⚠ 不缓存"永久失败"（2026-10-16 审查 B2）：一次 `SQLITE_BUSY` /
+            //   磁盘 momentarily full / 备份进程占用不应让这个 Store 的**所有读**
             //   在本次会话内一直返回空 —— 而库本身是好的。
-            //   改记进 lastOpenMessage：诊断日志仍然看得到原因，但不拦重试。
+            //   记进 lastOpenMessage：诊断日志仍然看得到原因，但不拦重试。
             lastOpenMessage = "数据库打开失败：\(why)"
             return nil
         }
@@ -100,7 +99,7 @@ public final class ReadOnlyConnection: @unchecked Sendable {
         queue.sync {
             if let h = db { sqlite3_close(h) }
             db = nil
-            openError = nil
+            lastOpenMessage = nil
         }
     }
 
@@ -116,7 +115,7 @@ public final class ReadOnlyConnection: @unchecked Sendable {
         queue.sync {
             guard let handle = openLocked() else {
                 NSLog("[ERROR] %@.query 连接不可用（返回空）：%@", label,
-                      openError ?? lastOpenMessage ?? "未知")
+                      lastOpenMessage ?? "未知")
 
 
                 return []
@@ -213,8 +212,8 @@ public final class ReadOnlyConnection: @unchecked Sendable {
 // MARK: - DataConnection（换库清单的唯一来源）
 
 /// 由 `init` 自动登记 ⇒ 用这个类拿连接的 Store **不可能**不在换库清单里。
-/// 释放动作就是既有的 `close()`：走串行队列、可重复调用、顺带清 `openError`
-/// （那是"永久放弃重试"的门闩，换库后必须解掉，否则新库也读不到）。
+/// 释放动作就是既有的 `close()`：走串行队列、可重复调用、清掉旧库路径下的打开状态
+/// （换库后必须放掉，否则新库也读不到）。
 extension ReadOnlyConnection: DataConnection {
     public var connectionName: String { label }
     public func releaseConnection() { close() }

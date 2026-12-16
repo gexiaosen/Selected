@@ -197,7 +197,7 @@ private final class LimitUpPoolReader: @unchecked Sendable {
     ///
     /// ⚠ 换库时这条连接**一定会被放掉**：`ReadOnlyConnection.init` 把它登记进 `DataConnections`。
     ///   原先靠人记得往清单里加一行，漏了就是**换库后继续读旧库**而界面显示新库数据；
-    ///   且 `openLocked()` 缓存 openError，旧路径失败一旦缓存就**永不重试**。
+    ///   不清理连接状态就会继续读旧路径。
     func close() {
         conn.close()
     }

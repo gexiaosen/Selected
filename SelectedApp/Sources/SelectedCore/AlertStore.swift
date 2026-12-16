@@ -239,7 +239,7 @@ private final class AlertReader: @unchecked Sendable {
     /// ⚠ 换库时这条连接**一定会被放掉** —— `ReadOnlyConnection.init` 把它登记进 `DataConnections`，
     ///   不再依赖"有人记得往 `Store.invalidateAllDataConnections()` 里加一行"（原先就是靠记得，
     ///   实测漏过 4 个 ⇒ 换库后**继续读旧库**而界面显示新库数据）。
-    ///   顺带清掉 `openLocked()` 缓存的 openError —— 那是"永久放弃重试"的门闩，不清则新库也读不到。
+    ///   换库后旧路径上的连接状态必须清掉，否则新库也读不到。
     func close() {
         conn.close()
     }

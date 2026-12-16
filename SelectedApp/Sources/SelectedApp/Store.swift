@@ -267,8 +267,15 @@ final class Store {
     /// 页顶横幅**唯一显示判据**：非空 + 白名单（`ToastPolicy.allowsBanner`，只有库级故障）。
     /// ⚠ `PageActionBar` 与 `SettingsView` 两处渲染**只许读这一个属性** —— 判据写两份必然漂。
     var bannerError: String? {
+        // 建库/迁移失败：直接以 DBBootstrap.lastError 为准 —— 优先级最高，不被后续一次性错误覆盖；
+        // 写路径自愈成功后 lastError 归 nil，横幅自动消失（`refresh()` 里同步清掉旧文案）。
+        if let bootErr = DBBootstrap.lastError, !bootErr.isEmpty {
+            return "数据库初始化失败：\(bootErr)"
+        }
         guard let err = lastError, !err.isEmpty,
               ToastPolicy.allowsBanner(key: lastErrorKey) else { return nil }
+        // dbBootstrap 是旧口径的落库文案；以 DBBootstrap.lastError 为准，避免残留
+        if lastErrorKey == "dbBootstrap" { return nil }
         return err
     }
     /// 库完整性自检是否已跑过（只跑一次）

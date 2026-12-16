@@ -57,6 +57,10 @@ final public class ParamSchema: @unchecked Sendable {
         if let r = Bundle.main.resourceURL {
             out.append(r.appendingPathComponent(relative).path)
         }
+        // 兜底：极端启动环境下 `resourceURL` 可能为空/偏移，直接用 bundleURL 拼 Contents/Resources 再试一次
+        let alt = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources")
+            .appendingPathComponent(relative).path
+        if !out.contains(alt) { out.append(alt) }
         var base = FileManager.default.currentDirectoryPath
         for _ in 0..<3 {
             out.append(base + "/" + relative)

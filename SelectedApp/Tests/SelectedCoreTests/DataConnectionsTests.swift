@@ -62,10 +62,10 @@ final class DataConnectionsTests: XCTestCase {
         DataConnections.closeAll()
         XCTAssertFalse(conn.isOpen, "在册连接没被 closeAll 放掉 ⇒ 换库后仍指向旧 inode")
 
-        // 放掉之后要能按**新目录**重开（只放连接不清 `openError` 的话，这里会永远拿不到句柄）
+        // 放掉之后要能按**新目录**重开（旧目录的打开状态没清掉的话，这里会拿不到新句柄）
         conn.close()
         _ = conn.query("SELECT 1") { _ in [:] }
-        XCTAssertTrue(conn.isOpen, "close 之后应能重开 —— openError 这个门闩必须被解掉")
+        XCTAssertTrue(conn.isOpen, "close 之后应能按新目录重开")
     }
 
     /// `closeAll()` 会被反复触发（导入、迁移、`SELECTED_DATA_DIR` 变更），必须可重复调用。
