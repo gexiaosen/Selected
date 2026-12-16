@@ -856,6 +856,9 @@ struct EtfFundSheetView: View {
     @State private var timeline: [(ts: Date, kind: String, label: String, ratio: Double)] = []
 
     var body: some View {
+        // 2026-12-16 老板：弹窗底部被压得只露一点点、只有「今日信号」那小条在滚。
+        // 改为整张弹窗固定尺寸 + 整页滚动；今日信号不再单独嵌套滚动，全部条目直接列出。
+        ScrollView {
         VStack(alignment: .leading, spacing: 14) {
             header
 
@@ -935,34 +938,31 @@ struct EtfFundSheetView: View {
                         .font(AppFont.detailSmall)
                         .foregroundStyle(.secondary)
                 } else {
-                    ScrollView {
-                        VStack(spacing: 0) {
-                            ForEach(Array(timeline.enumerated()), id: \.offset) { _, item in
-                                HStack(spacing: 8) {
-                                    Text(ChinaTime.hhmmss(item.ts))
-                                        .font(AppFont.monoSmall)
-                                        .foregroundStyle(.secondary)
-                                    Circle()
-                                        .fill(item.kind == "early" ? Sem.warn : Sem.brand)
-                                        .frame(width: 6, height: 6)
-                                    Text(item.kind == "early" ? "早期" : "确认")
-                                        .font(AppFont.detailSmall.weight(.medium))
-                                        .foregroundStyle(item.kind == "early" ? Sem.warn : Sem.brand)
-                                        .frame(width: 30, alignment: .leading)
-                                    Text(item.label)
-                                        .font(AppFont.bodySmall)
-                                        .lineLimit(1)
-                                    Spacer(minLength: 0)
-                                    Text(String(format: "%.2f×", item.ratio))
-                                        .font(AppFont.monoSmall)
-                                        .foregroundStyle(.secondary)
-                                }
-                                .padding(.vertical, 4)
-                                if item.ts != timeline.last?.ts { TableRule() }
+                    VStack(spacing: 0) {
+                        ForEach(Array(timeline.enumerated()), id: \.offset) { _, item in
+                            HStack(spacing: 8) {
+                                Text(ChinaTime.hhmmss(item.ts))
+                                    .font(AppFont.monoSmall)
+                                    .foregroundStyle(.secondary)
+                                Circle()
+                                    .fill(item.kind == "early" ? Sem.warn : Sem.brand)
+                                    .frame(width: 6, height: 6)
+                                Text(item.kind == "early" ? "早期" : "确认")
+                                    .font(AppFont.detailSmall.weight(.medium))
+                                    .foregroundStyle(item.kind == "early" ? Sem.warn : Sem.brand)
+                                    .frame(width: 30, alignment: .leading)
+                                Text(item.label)
+                                    .font(AppFont.bodySmall)
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                                Text(String(format: "%.2f×", item.ratio))
+                                    .font(AppFont.monoSmall)
+                                    .foregroundStyle(.secondary)
                             }
+                            .padding(.vertical, 4)
+                            if item.ts != timeline.last?.ts { TableRule() }
                         }
                     }
-                    .frame(maxHeight: 132)
                 }
             }
 
@@ -977,7 +977,9 @@ struct EtfFundSheetView: View {
                             in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .padding(20)
-        .frame(width: 640)
+        .frame(width: 640, alignment: .leading)
+        }
+        .frame(width: 640, height: 660)
         .task { loadTimeline() }
     }
 
