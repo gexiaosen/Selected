@@ -12,11 +12,11 @@ import SelectedCore
 ///
 /// ## 版面（2026-12-15 改版）
 /// ```
-/// ① 结论条：全池方向 / 有效覆盖 / 中位倍数 / 今日事件（一张卡，不再占四张）
+/// ① 指数卡行：全部指数 + 各指数（按权威顺序），点卡筛清单与分析
 /// ② 左右并排：左 = 监控清单（内部滚动，列头可排序）
-///              右 = 判定依据（每条门槛打勾，直接说"差多少"）
-/// ③ 信号流：按 全池 / 确认 / 早期 三段分组；同分钟同方向合并成一行；
-///    可切「时间线 / 按标的」，可筛阶段、方向族、只看强信号、搜索标的
+///              右 = 分析卡
+/// ③ 信号流：卡头一行（日期 | 时间线/按标的 | 全部/确认/早期 | 全池/只看当前 … 数量 · 搜索），
+///    列表限高卡内滚动（带触底停顿）；同分钟同方向合并成一行
 /// ```
 /// ## 设置
 /// 参数统一在「设置 › ETF 异动」；本页右上只放状态徽章（采样全自动，不放「更新 hh:mm:ss」与「刷新」）。
@@ -31,7 +31,6 @@ struct EtfView: View {
     /// 信号流只看当前选中（指数/单只）
     @State private var onlyCurrent = false
     @State private var reviewDay = ""            // 空 = 跟随今天
-    @State private var exportError: String?
     @State private var sortKey: EtfSortKey = .none
     @State private var showDayMenu = false
     @State private var dayRows: [EtfDayRow] = []
@@ -93,9 +92,7 @@ struct EtfView: View {
                         EtfIndexCards(rows: rows, settings: monitor.settings, isLive: isLive, selection: indexFilter) { picked in
                             applyIndex(picked)
                         }
-                        EtfSummaryBar(rows: visibleRows, settings: monitor.settings,
-                                      isLive: isLive, indexFilter: indexFilter)
-                            .padding(.bottom, Layout.stackGap)
+                        .padding(.bottom, Layout.stackGap)
                         HStack(alignment: .top, spacing: Layout.stackGap) {
                             tableCard(width: tableWidth)
                             detailCard(width: panelWidth)
@@ -104,12 +101,8 @@ struct EtfView: View {
                         .frame(height: rowHeight)
                         feedCard(height: feedHeight)
                             .padding(.top, Layout.stackGap)
-                        Text("公开行情不披露交易者身份。以上为监控清单内 ETF 的规则观察信号，不确认任何特定机构的操作；"
-                             + "规则强度不是概率，成交额不是净流入。")
-                            .font(AppFont.detail)
-                            .foregroundStyle(.tertiary)
-                            .padding(.horizontal, 2)
-                            .padding(.top, 12)
+                            .help("公开行情不披露交易者身份。以上为监控清单内 ETF 的规则观察信号，"
+                                  + "不确认任何特定机构的操作；规则强度不是概率，成交额不是净流入。")
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Layout.pageInset)
@@ -197,8 +190,8 @@ struct EtfView: View {
         static let stackGap: CGFloat = 14
         static let detailWidth: CGFloat = 430
         /// 除「清单行 + 信号流卡」之外，页面固定占掉的高度：
-        /// 标题 26 + 指数卡 106 + 汇总条 50 + 免责声明 44 + 页内边距 22
-        static let chromeHeight: CGFloat = 250
+        /// 标题 26 + 指数卡 106 + 页内边距 22 + 卡间距 14（汇总条与页脚免责声明已删）
+        static let chromeHeight: CGFloat = 168
         static let feedMinHeight: CGFloat = 202
         static let feedMaxHeight: CGFloat = 300
         static let rowMinHeight: CGFloat = 210
@@ -705,54 +698,36 @@ struct EtfView: View {
     }
 
     private func feedCard(height: CGFloat) -> some View {
-        // 设计稿 `.feed`：卡头一行（标题 + 两枚分段 + 右侧「当前范围 · N 条」），
-        // 第二行是交易日 / 视图 / 搜索 / 导出；列表按 确认 / 早期预警 分组。
+        // 2026-12-16 老板：卡头压成一行 —— 日期 | 时间线/按标的 | 细竖线 | 全部/确认/早期 | 全池/只看当前
+        //   … 数量 · 搜索（最右）；不要「信号流」标题、不要「导出 CSV」。
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                Text("信号流")
-                    .font(AppFont.body.weight(.semibold))
-                    .foregroundStyle(.primary)
+            HStack(spacing: 8) {
+                dayPicker
+                GlassSegmented(selection: $mode, options: [
+                    (value: .timeline, label: "时间线"), (value: .symbol, label: "按标的"),
+                ])
+                Rectangle()
+                    .fill(Tok.hairline)
+                    .frame(width: 1, height: 20)
+                    .padding(.horizontal, 2)
                 GlassSegmented(selection: $stage, options: [
                     (value: .all, label: "全部"), (value: .single, label: "确认"), (value: .early, label: "早期"),
                 ])
                 GlassSegmented(selection: $onlyCurrent, options: [
                     (value: false, label: "全池"), (value: true, label: "只看当前"),
                 ])
-                Spacer(minLength: 0)
-                Text(feedSubtitle)
-                    .font(AppFont.detail)
-                    .foregroundStyle(.tertiary)
-                    .monospacedDigit()
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 13)
-            .padding(.bottom, 8)
-
-            HStack(spacing: 8) {
-                dayPicker
-                GlassSegmented(selection: $mode, options: [
-                    (value: .timeline, label: "时间线"), (value: .symbol, label: "按标的"),
-                ])
-                searchField
+                Spacer(minLength: 6)
                 Text("\(activeDayStat.early) 早期 · \(activeDayStat.single) 确认 · \(activeDayStat.pool) 全池")
                     .font(AppFont.detail)
                     .foregroundStyle(.secondary)
-                if activeDay == today, monitor.dayCounts.early + monitor.dayCounts.single + monitor.dayCounts.pool == 0 {
-                    Text("今日无记录，可选左侧历史交易日")
-                        .font(AppFont.detail)
-                        .foregroundStyle(.tertiary)
-                }
-                Spacer(minLength: 0)
-                Button("导出 CSV") { exportCSV() }
-                    .btnSecondary()
-                    .help("把该交易日的早期预警与确认记录导出为 CSV")
-                if let exportError {
-                    Text(exportError).font(AppFont.detail).foregroundStyle(Sem.warn)
-                }
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
+                searchField
             }
             .padding(.horizontal, 16)
-            .padding(.bottom, 8)
+            .padding(.top, 12)
+            .padding(.bottom, 10)
 
             // 2026-12-16 老板：信号流卡片限高，超出部分在卡内滚动（带触底停顿）
             HoldScrollView(axes: .vertical, holdDistance: 44) {
@@ -794,16 +769,6 @@ struct EtfView: View {
         }
         .frame(height: height, alignment: .top)
         .etfCard()
-    }
-
-    /// 卡头右侧：「当前范围 · N 条」
-    private var feedSubtitle: String {
-        let n = filteredEntries.count
-        if let code = selected, let fund = rows.first(where: { $0.fund.code == code })?.fund {
-            return "\(fund.name) · \(n) 条"
-        }
-        if let index = indexFilter { return "\(index) · \(n) 条" }
-        return "全池 · \(n) 条"
     }
 
     private var searchField: some View {
@@ -1364,21 +1329,6 @@ struct EtfView: View {
         return (label, signal, detail)
     }
 
-    private func exportCSV() {
-        let day = activeDay
-        let csv = EtfStore.exportCSV(day: day)
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = "ETF异动-\(day).csv"
-        panel.allowedContentTypes = [.commaSeparatedText]
-        panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            try csv.write(to: url, atomically: true, encoding: .utf8)
-            exportError = nil
-        } catch {
-            exportError = "导出失败：\(error.localizedDescription)"
-        }
-    }
 }
 
 // MARK: - 局部类型
