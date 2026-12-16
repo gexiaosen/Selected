@@ -35,6 +35,8 @@ struct EtfView: View {
     @State private var sortKey: EtfSortKey = .none
     @State private var showDayMenu = false
     @State private var dayRows: [EtfDayRow] = []
+    /// 清单卡实测宽度（列宽按它自适应，12 列不横向滚）
+    @State private var tableWidth: CGFloat = 0
 
     // 信号流
     @State private var stage: EtfFeedStage = .all
@@ -45,7 +47,6 @@ struct EtfView: View {
     @State private var feedLimit = 300
     @State private var feedEvents: [EtfStore.Event] = []
     @State private var expanded: Set<String> = []
-    @State private var earlyExpanded = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -202,18 +203,13 @@ struct EtfView: View {
     private enum Layout {
         static let pageInset: CGFloat = 18
         static let stackGap: CGFloat = 14
-        /// 并排下限：清单最小宽 + 判定依据 + 间距 + 两侧留白（见 `tableMinWidth`）
-        static let sideBySideMin: CGFloat = 1360
         static let detailWidth: CGFloat = 430
-        /// 清单内容的真实最小宽：10 列固定宽 674 + 名称列 150 + 左右 inset 24
-        static let tableMinWidth: CGFloat = 860
         static let monitorRowHeight: CGFloat = 520
-        static let stackedTableHeight: CGFloat = 380
     }
 
     // MARK: - 表
 
-    /// 表格列宽的唯一出口（表头与数据行必须同源，否则列会错位）
+    /// 表格列宽的基准值（唯一出口：表头与数据行必须同源，否则列会错位）。
     /// 列宽：去掉「代码」（和名称重复、且列表里作用不大），把省下的空间给
     /// 「当日额 / 净额 / 五档」——这三列是收盘态也仍然有效、能直接读的字段。
     private enum Col {
@@ -229,8 +225,44 @@ struct EtfView: View {
         static let book: CGFloat = 56
         static let signal: CGFloat = 64
         static let inset: CGFloat = 12
-        static let gap: CGFloat = 4
+        static let gap: CGFloat = 3
+        /// 名称列最小宽（长名字如「沪深300ETF华泰柏瑞」不许被裁掉）
+        static let nameMin: CGFloat = 128
+        /// 数值列压缩下限
+        static let minCell: CGFloat = 36
     }
+
+    /// 按可用宽度算出来的实际列宽（2026-12-16 老板：清单有很多内容没展示出来 ⇒
+    /// 12 列永远整屏显示，宽窗口把余量加给数值列与名称，窄窗口同比压缩，不再靠横向滚动）。
+    private struct Cols {
+        let name: CGFloat
+        let price: CGFloat
+        let pct: CGFloat
+        let turnover: CGFloat
+        let ratio: CGFloat
+        let percentile: CGFloat
+        let ret: CGFloat
+        let imbalance: CGFloat
+        let net: CGFloat
+        let cumulative: CGFloat
+        let book: CGFloat
+        let signal: CGFloat
+
+        init(fit width: CGFloat) {
+            let room = max(360, width) - Col.inset * 2
+            let base: [CGFloat] = [Col.price, Col.pct, Col.turnover, Col.ratio, Col.percentile,
+                                   Col.ret, Col.imbalance, Col.net, Col.cumulative, Col.book, Col.signal]
+            let sum = base.reduce(0, +)
+            let k = min(1.22, max(0.52, (room - Col.nameMin) / sum))
+            let w = base.map { max(Col.minCell, ($0 * k).rounded(.down)) }
+            let used = w.reduce(0, +)
+            name = max(Col.nameMin, room - used)
+            price = w[0]; pct = w[1]; turnover = w[2]; ratio = w[3]; percentile = w[4]
+            ret = w[5]; imbalance = w[6]; net = w[7]; cumulative = w[8]; book = w[9]; signal = w[10]
+        }
+    }
+
+    private var cols: Cols { Cols(fit: tableWidth > 0 ? tableWidth : 760) }
 
     private var rows: [EtfRow] { monitor.evaluation?.rows ?? [] }
     /// 当前指数筛选下的行（nil = 全池）。清单与详情都只在这个集合里取。
@@ -303,7 +335,6 @@ struct EtfView: View {
                 .padding(.bottom, 8)
             }
             if rows.isEmpty {
-                // 空态自己带表头（此时没有横向滚动容器，表头得留在这儿）
                 tableHeader
                 TableRule()
                 Text(monitor.settings.enabled
@@ -315,22 +346,20 @@ struct EtfView: View {
                     .padding(.vertical, 28)
                 Spacer(minLength: 0)
             } else {
-                // 表头与行一起横向滚动：列宽固定，绝不压缩、也绝不把外层布局撑宽。
-                ScrollView(.horizontal, showsIndicators: false) {
-                    VStack(spacing: 0) {
-                        tableHeader
-                        TableRule()
-                        ScrollView {
-                            LazyVStack(spacing: 0) {
-                                ForEach(allRows) { row in
-                                    rowView(row)
-                                    TableRule()
-                                }
+                // 表头固定、行在卡内纵向滚动（带触底停顿：滚到底先顶住再放行给整页）
+                VStack(spacing: 0) {
+                    tableHeader
+                    TableRule()
+                    HoldScrollView(axes: .vertical, holdDistance: 44) {
+                        VStack(spacing: 0) {
+                            ForEach(allRows) { row in
+                                rowView(row)
+                                TableRule()
                             }
                         }
-                        .frame(maxHeight: .infinity)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(minWidth: Layout.tableMinWidth, alignment: .leading)
+                    .frame(maxHeight: .infinity)
                 }
                 .frame(maxHeight: .infinity)
             }
@@ -345,6 +374,9 @@ struct EtfView: View {
                 .padding(.bottom, 12)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in
+            if w > 1, abs(w - tableWidth) > 0.5 { tableWidth = w }
+        }
         .etfCard()
     }
 
@@ -358,19 +390,20 @@ struct EtfView: View {
     }
 
     private var tableHeader: some View {
-        HStack(spacing: 0) {
-            cellHeader("名称", align: .leading).frame(maxWidth: .infinity)
-            cellHeader("现价", width: Col.price, align: .trailing)
-            cellHeader("涨跌", width: Col.pct, align: .trailing)
-            cellHeader("当日额", width: Col.turnover, align: .trailing, key: .amount)
-            cellHeader("放量", width: Col.ratio, align: .trailing, key: .ratio)
-            cellHeader("分位", width: Col.percentile, align: .trailing, key: .percentile)
-            cellHeader("窗涨跌", width: Col.ret, align: .trailing)
-            cellHeader("差额", width: Col.imbalance, align: .trailing, key: .imbalance)
-            cellHeader("净额", width: Col.net, align: .trailing)
-            cellHeader("累计", width: Col.cumulative, align: .trailing)
-            cellHeader("五档", width: Col.book, align: .trailing)
-            cellHeader("信号", width: Col.signal, align: .trailing)
+        let w = cols
+        return HStack(spacing: 0) {
+            cellHeader("名称", width: w.name, align: .leading)
+            cellHeader("现价", width: w.price, align: .trailing)
+            cellHeader("涨跌", width: w.pct, align: .trailing)
+            cellHeader("当日额", width: w.turnover, align: .trailing, key: .amount)
+            cellHeader("放量", width: w.ratio, align: .trailing, key: .ratio)
+            cellHeader("分位", width: w.percentile, align: .trailing, key: .percentile)
+            cellHeader("窗涨跌", width: w.ret, align: .trailing)
+            cellHeader("差额", width: w.imbalance, align: .trailing, key: .imbalance)
+            cellHeader("净额", width: w.net, align: .trailing)
+            cellHeader("累计", width: w.cumulative, align: .trailing)
+            cellHeader("五档", width: w.book, align: .trailing)
+            cellHeader("信号", width: w.signal, align: .trailing)
         }
         .padding(.horizontal, Col.inset)
         .frame(height: TableMetrics.headerHeight)
@@ -393,6 +426,7 @@ struct EtfView: View {
                 .font(TableMetrics.headerFont)
                 .foregroundStyle(sortKey == key ? Sem.brand : TableMetrics.headerColor)
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
                 .padding(.horizontal, Col.gap)
                 .frame(width: width, alignment: align)
             }
@@ -403,6 +437,7 @@ struct EtfView: View {
                 .font(TableMetrics.headerFont)
                 .foregroundStyle(TableMetrics.headerColor)
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
                 .padding(.horizontal, Col.gap)
                 .frame(width: width, alignment: align)
         }
@@ -410,16 +445,18 @@ struct EtfView: View {
 
     private func rowView(_ row: EtfRow) -> some View {
         let q = row.quote
+        let w = cols
         let isSelected = selected == row.fund.code
         let ratioPass = (row.window.ratio ?? 0) >= monitor.settings.volumeRatio
         let hit = EtfHitRule.isHit(row, settings: monitor.settings, isLive: isLive)
         let pctHigh = (row.window.percentile ?? 0) >= 0.9
         return HStack(spacing: 0) {
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 // 名称点开**通用个股详情**（分时、日 K、盘口），与自选、筛选结果同一入口
                 Text(row.fund.name)
                     .font(TableMetrics.rowFont.weight(isSelected ? .medium : .regular))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.82)
                     .stockDetailTap(code: row.fund.code, name: row.fund.name)
                 if row.early != nil, isLive {
                     Image(systemName: "bolt.fill")
@@ -430,30 +467,30 @@ struct EtfView: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, Col.gap)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(width: w.name, alignment: .leading)
 
-            numeric(q?.price, format: "%.3f", width: Col.price)
-            numeric(q?.pct, format: "%+.2f%%", width: Col.pct,
+            numeric(q?.price, format: "%.3f", width: w.price)
+            numeric(q?.pct, format: "%+.2f%%", width: w.pct,
                     color: (q?.pct ?? 0) >= 0 ? Sem.up : Sem.down)
-            numeric(q.map { $0.amountYuan / 1e8 }, format: "%.1f 亿", width: Col.turnover)
-            numeric(row.window.ratio, format: "%.2f×", width: Col.ratio,
+            numeric(q.map { $0.amountYuan / 1e8 }, format: "%.1f 亿", width: w.turnover)
+            numeric(row.window.ratio, format: "%.2f×", width: w.ratio,
                     color: ratioPass ? Sem.warn : .primary, bold: hit)
-            numeric(row.window.percentile.map { $0 * 100 }, format: "%.0f%%", width: Col.percentile,
+            numeric(row.window.percentile.map { $0 * 100 }, format: "%.0f%%", width: w.percentile,
                     color: pctHigh ? .primary : .secondary, bold: pctHigh)
-            numeric(row.window.returnPct, format: "%+.2f%%", width: Col.ret,
+            numeric(row.window.returnPct, format: "%+.2f%%", width: w.ret,
                     color: (row.window.returnPct ?? 0) >= 0 ? Sem.up : Sem.down)
-            numeric(row.window.imbalance.map { $0 * 100 }, format: "%+.0f%%", width: Col.imbalance,
+            numeric(row.window.imbalance.map { $0 * 100 }, format: "%+.0f%%", width: w.imbalance,
                     color: (row.window.imbalance ?? 0) >= 0 ? Sem.up : Sem.down)
-            numeric(row.window.netYi, format: "%+.2f 亿", width: Col.net,
+            numeric(row.window.netYi, format: "%+.2f 亿", width: w.net,
                     color: (row.window.netYi ?? 0) >= 0 ? Sem.up : Sem.down)
-            numeric(row.cumulativeRatio, format: "%.2f×", width: Col.cumulative,
+            numeric(row.cumulativeRatio, format: "%.2f×", width: w.cumulative,
                     color: (row.cumulativeRatio ?? 0) >= monitor.settings.volumeRatio ? Sem.warn : .primary)
             // 五档买卖失衡：收盘后盘口为空，显示「—」
-            numeric(q?.book?.imbalance.map { $0 * 100 }, format: "%+.0f%%", width: Col.book,
+            numeric(q?.book?.imbalance.map { $0 * 100 }, format: "%+.0f%%", width: w.book,
                     color: (q?.book?.imbalance ?? 0) >= 0 ? Sem.up : Sem.down)
 
             signalCell(row)
-                .frame(width: Col.signal, alignment: .trailing)
+                .frame(width: w.signal, alignment: .trailing)
         }
         .frame(minHeight: TableMetrics.rowHeight)
         .padding(.horizontal, Col.inset)
@@ -503,6 +540,7 @@ struct EtfView: View {
             .font(bold ? TableMetrics.rowNumericFont.weight(.semibold) : TableMetrics.rowNumericFont)
             .foregroundStyle(value == nil ? Tok.dim : color)
             .lineLimit(1)
+            .minimumScaleFactor(0.72)
             .padding(.horizontal, Col.gap)
             .frame(width: width, alignment: .trailing)
     }
@@ -539,7 +577,7 @@ struct EtfView: View {
             .padding(.top, 13)
             .padding(.bottom, 2)
 
-            ScrollView {
+            HoldScrollView(axes: .vertical, holdDistance: 44) {
                 VStack(alignment: .leading, spacing: 0) {
                     breadcrumb  // 全部 › 指数 › 这只
                     if let row {
@@ -559,6 +597,7 @@ struct EtfView: View {
                 .padding(.bottom, 16)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .frame(maxHeight: .infinity)
         }
         .frame(width: width)
         .frame(maxHeight: .infinity, alignment: .topLeading)
@@ -1087,8 +1126,7 @@ struct EtfView: View {
 
     @ViewBuilder
     private func sectionView(_ stage: EtfFeedStage, buckets: [FeedBucket]) -> some View {
-        let collapsed = stage == .early && !earlyExpanded
-        let shown = collapsed ? Array(buckets.prefix(5)) : buckets
+        // 不做展开/折叠（老板 2026-12-16）：全部列出，靠滑动看
         let count = buckets.reduce(0) { $0 + $1.entries.count }
         VStack(alignment: .leading, spacing: 0) {
             // 设计稿 `.grp .gt`：「确认 1 条」
@@ -1103,28 +1141,14 @@ struct EtfView: View {
                     Text(span).font(AppFont.detailSmall).foregroundStyle(.tertiary)
                 }
                 Spacer()
-                if stage == .early, buckets.count > 5 {
-                    Button(earlyExpanded ? "收起" : "展开全部 \(buckets.count) 组") {
-                        earlyExpanded.toggle()
-                    }
-                    .buttonStyle(.plain)
-                    .font(AppFont.detailSmall)
-                    .foregroundStyle(Sem.brand)
-                }
             }
             .padding(.horizontal, 2)
             .padding(.top, 10)
             .padding(.bottom, 4)
 
-            ForEach(shown) { bucket in
+            ForEach(buckets) { bucket in
                 bucketRow(bucket)
-                if bucket.id != shown.last?.id { TableRule() }
-            }
-            if collapsed, buckets.count > 5 {
-                Text("还有 \(buckets.count - 5) 组早期预警（按分钟合并），点「展开全部」查看")
-                    .font(AppFont.detailSmall)
-                    .foregroundStyle(.tertiary)
-                    .padding(.vertical, 4)
+                if bucket.id != buckets.last?.id { TableRule() }
             }
         }
     }
