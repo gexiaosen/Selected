@@ -145,9 +145,6 @@ struct EtfView: View {
                  dotColor: monitor.settings.enabled ? Sem.brand : Tok.dim,
                  help: "连续交易时段内每 \(monitor.settings.sampleSeconds) 秒采样一轮；其余时段不请求行情"
                     + (monitor.lastQuoteAt.map { " · 最近行情 \(ChinaTime.hhmmss($0))" } ?? ""))
-            if let err = monitor.lastBaselineError {
-                InfoTip(text: err)
-            }
         }
     }
 

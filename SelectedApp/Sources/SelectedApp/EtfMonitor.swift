@@ -33,7 +33,6 @@ final class EtfMonitor {
     var lastQuoteAt: Date?
     var warnings: [String] = []
     var baselineLoading = false
-    var lastBaselineError: String?
     var dayEvents: [EtfStore.Event] = []
     var dayCounts: (early: Int, single: Int, pool: Int) = (0, 0, 0)
     var loaded = false
@@ -386,8 +385,11 @@ final class EtfMonitor {
             }
             await MainActor.run {
                 self?.baselineLoading = false
-                self?.lastBaselineError = errors.isEmpty ? nil
-                    : "\(errors.count) 只 ETF 的基线未取到（公开源限流或该标的无 5 分钟历史）"
+                // 2026-12-16 老板：顶栏不再弹「N 只 ETF 的基线未取到」提示（不可用标的已从清单删除），
+                // 偶发失败只记日志，下一轮（10 分钟后 / 次日）自动重试
+                if !errors.isEmpty {
+                    DataSources.logDataSource("etf_baseline", "miss", "未取到 \(errors.count) 只：\(errors.prefix(8).joined(separator: ","))")
+                }
             }
         }
     }

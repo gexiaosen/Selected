@@ -566,8 +566,12 @@ final class EtfRulesTests: XCTestCase {
         XCTAssertTrue(EtfPool.isValidCode("159915"))
         XCTAssertFalse(EtfPool.isValidCode("600519"))
         XCTAssertFalse(EtfPool.isValidCode("51030"))
-        // 2026-12-15 起：清单 = 13 个宽基指数的全部场内 ETF，不再分重点/观察
-        XCTAssertGreaterThan(EtfPool.builtin.count, 100)
+        // 2026-12-16 起：清单 = 13 个宽基指数下「有可用基线」的场内 ETF（删掉 67 只不运行的），不分重点/观察
+        XCTAssertGreaterThanOrEqual(EtfPool.builtin.count, 80)
+        // 已删除的不运行标的不得回流
+        for gone in ["510390", "159212", "530580", "563520", "561930"] {
+            XCTAssertFalse(EtfPool.builtin.contains { $0.code == gone }, gone)
+        }
         XCTAssertEqual(EtfPool.builtin.filter { $0.group == .core }.count, EtfPool.builtin.count)
         // 每只都必须：代码合法、代码唯一、指数类别非空
         XCTAssertEqual(Set(EtfPool.builtin.map { $0.code }).count, EtfPool.builtin.count)
