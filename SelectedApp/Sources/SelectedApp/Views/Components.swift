@@ -536,47 +536,6 @@ struct LightBadge: View {
     }
 }
 
-// MARK: - 信号标签
-
-struct SignalTag: View {
-    /// 已识别的信号类型；`nil` = 缺失 / 空串 / 未识别 → 文案空串、配色次级
-    let type: SignalType?
-
-    /// 统一的信号文案（其他视图不要再自己写二分判断，避免"非脉冲即持续"的反向假设）
-    ///
-    /// ⚠ 「非空但认不出」的值与空串一并归为 nil → 返回空串：
-    ///   值域只有四个（+缺失），认不出的值本就不该被当成有效信号展示。
-    static func label(for type: SignalType?) -> String {
-        switch type {
-        case .strongest: return "最强信号"
-        case .consensus: return "持续信号"
-        case .pulse: return "脉冲信号"
-        // 轮次不足（某轮缺失）→ 无法验证持续性，绝不能与"持续"混同
-        case .unverified: return "未验证"
-        case nil: return ""
-        }
-    }
-
-    private var text: String { Self.label(for: type) }
-
-    private var color: Color {
-        type == .unverified ? .secondary : Sem.signal(type)
-    }
-
-    /// 三档口径：最强 = 墨色实心（全屏唯一的重色胶囊），持续/脉冲 = 同色淡底，
-    /// 未验证 = 中性淡底。彩色胶囊不再满屏铺，色相只保留语义，不靠饱和度喊话。
-    private var isSolid: Bool { type == .strongest }
-
-    var body: some View {
-        Text(text)
-            .font(.caption2.bold())
-            .foregroundStyle(isSolid ? Tok.onAccent : color)
-            .padding(.horizontal, 7).padding(.vertical, 2)
-            .background(isSolid ? AnyShapeStyle(Sem.accent) : AnyShapeStyle(Tok.tint(color)),
-                        in: Capsule())
-    }
-}
-
 // MARK: - A股涨跌色
 
 extension Color {

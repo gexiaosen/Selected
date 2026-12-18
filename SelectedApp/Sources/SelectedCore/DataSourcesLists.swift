@@ -7,7 +7,7 @@ extension DataSources {
 
     /// 随包基线（engine/params/stock_list_baseline.json）
     private static func stockListBaselinePath() -> String {
-        ParamSchema.resourceCandidates("engine/params/stock_list_baseline.json")
+        ResourcePaths.candidates("engine/params/stock_list_baseline.json")
             .first { FileManager.default.fileExists(atPath: $0) } ?? ""
     }
 

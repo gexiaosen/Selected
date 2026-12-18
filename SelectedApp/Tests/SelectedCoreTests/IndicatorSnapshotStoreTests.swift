@@ -20,7 +20,6 @@ struct IndicatorSnapshotStoreTests {
         setenv("SELECTED_DATA_DIR", dir, 1)
         SQLiteWriter.shared.close()
         IndicatorSnapshotStore.close()
-        ParamStore.shared.close()
         IndicatorParamStore.close()
         // 手动建主库：快照表 + B 域参数表（均由注册表/spec 生成的 DDL）
         // + ranking 要 join 的最小 securities
@@ -44,7 +43,6 @@ struct IndicatorSnapshotStoreTests {
             }
         }
         do { try body() } catch {
-            SQLiteWriter.shared.close(); IndicatorSnapshotStore.close(); ParamStore.shared.close()
             IndicatorParamStore.close()
             unsetenv("SELECTED_DATA_DIR")
             try? FileManager.default.removeItem(atPath: dir)
@@ -52,7 +50,6 @@ struct IndicatorSnapshotStoreTests {
         }
         SQLiteWriter.shared.close()
         IndicatorSnapshotStore.close()
-        ParamStore.shared.close()
         IndicatorParamStore.close()
         unsetenv("SELECTED_DATA_DIR")
         try? FileManager.default.removeItem(atPath: dir)

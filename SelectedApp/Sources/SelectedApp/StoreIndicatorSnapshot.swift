@@ -56,10 +56,6 @@ extension Store {
                                     style: .warning)
             return
         }
-        if HistoryReplayMode.isBusy {
-            ToastCenter.shared.show("历史回放进行中，暂不可重算指标快照", style: .warning)
-            return
-        }
         let key = "indsnap"
         guard !busy.contains(key) else { return }
         busy.insert(key)

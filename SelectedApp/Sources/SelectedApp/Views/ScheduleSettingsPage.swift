@@ -11,7 +11,7 @@ import SelectedCore
 //     **时刻 + 今日状态 + 失败原因**，设置页这份只有时刻，是它的弱化副本。
 //     于是这一页只剩"要不要让它自己跑"这一件事 —— 分类名随之改成「自动化」。
 //   ⚠ 要改时刻：改 `SelectedCore.ScheduleCatalog` 的出厂表 —— 每个时点为什么选在那里
-//     （15:15 涨停统计等收盘定稿、17:30 龙虎榜等交易所发布延迟…）注释就写在那一行旁边。
+//     （15:15 涨停统计等收盘定稿、15:25 指标快照等收盘行情定稿…）注释就写在那一行旁边。
 //   ⚠ 存量自定义仍然生效：`ScheduleTimes.load()` 按 `key` 合并 UserDefaults，
 //     撤掉写入入口不等于重置任何人已改过的时刻（本机现存 `compare` 14:53，出厂 15:02）。
 //     要连"能被覆盖"这件事一起删，得再删 `ScheduleTimes.update/reset` 与其持久化 —— 未做，待拍。
@@ -45,11 +45,11 @@ struct ScheduleSettingsPage: View {
     ///
     /// ⚠ 开机自启为什么留在这一页而不是「通用」：它不是应用偏好，而是这一页所有时刻
     ///   能不能发生的 precondition —— 调度全部跑在进程内定时器上，App 没回来，
-    ///   列在这里的 14 个时点一个都不会执行。
+    ///   列在这里的 4 个时点一个都不会执行。
     private var toggles: some View {
         VStack(alignment: .leading, spacing: 12) {
             toggleRow(title: "自动调度",
-                      note: "三轮扫描 + 四阶段（预判/验证/复盘/迭代）+ 收盘后资金流向 / 龙虎榜",
+                      note: "收盘后 4 项数据任务：板块热度、ETF 轮动、涨停池、指标快照",
                       isOn: Binding(get: { scheduler.schedulerEnabled },
                                     set: { scheduler.schedulerEnabled = $0 }),
                       disabled: false,
@@ -94,7 +94,6 @@ struct ScheduleSettingsPage: View {
 
     private var footnoteText: String {
         var lines = [
-            "轮次归属边界：\(ScheduleTimes.shared.roundBoundaries.joined(separator: " / "))（按三轮时间自动推导）",
             "补跑窗口：到点后 \(Scheduler.policy.catchUpMinutes) 分钟内仍会执行；超过则记为「未执行」并通知，不会静默跳过",
         ]
         if Scheduler.shared.schedulerEnabled, let next = Scheduler.shared.nextRunAt {

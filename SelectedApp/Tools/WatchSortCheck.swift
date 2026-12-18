@@ -7,7 +7,6 @@ import Foundation
 //   ① 升序 / 降序 的值序正确
 //   ② **nil 恒沉底**，且升序降序都在最后（不许伪装成"最小值"跑到最前）
 //   ③ 同值必须**稳定**（保持原顺序）—— 自选页每 5s 轮询刷新，不稳定就会自己跳行
-//   ④ "没判过"的得分（score=0 且无 action）与"判了 0 分"同形 ⇒ 前者沉底
 //   ⑤ 成本价/持仓量为 0（库里未填折成 0，不是 nil）⇒ 沉底，不参与"最小成本"
 //   ⑥ 回本% 只在**确实亏着**时有值 ⇒ 盈利的行在"回本%"列沉底（与显示「—」一致）
 //   ⑦ 排序值与显示值**同一个算式**（`HoldingMetrics`）：盈亏率排序值 == 屏幕上的百分数
@@ -23,13 +22,12 @@ private func check(_ ok: Bool, _ desc: String) {
 }
 
 /// 构造库行（字段缺省 = 库里"没填"的样子）
-private func row(_ code: String, action: String = "", score: Int = 0,
-                 cost: Double = 0, shares: Double = 0, holding: Bool = false) -> WatchItemRow {
+private func row(_ code: String, cost: Double = 0, shares: Double = 0,
+                 holding: Bool = false) -> WatchItemRow {
     WatchItemRow(JSONValue([
         "code": code, "name": "股" + code, "group_id": 1,
         "is_holding": holding ? 1 : 0,
         "cost_price": cost, "shares": shares,
-        "action": action, "score": score,
     ]))
 }
 
@@ -67,14 +65,6 @@ struct WatchSortCheck {
               "现价降序错（nil 必须仍在最后，不随方向翻到最前）："
               + sortRows(rows, .price, ascending: false, quotes: quotes).joined(separator: ","))
 
-        // ---- ④ 得分：没判过的 0 分不许混进"最低分" ----
-        let scored: [WatchItemRow] = [row("A", action: "买入", score: 0), row("B"),
-                                      row("C", action: "持有", score: 55), row("D", action: "观察", score: 20)]
-        // A 是"判过且 0 分"（该排在最前），B 是"没判过"（该沉底）—— 两枚在库里同为 score=0
-        check(sortRows(scored, .score, ascending: true, quotes: [:]) == ["A", "D", "C", "B"],
-              "得分升序错（判过的按分排，没判过的沉底）："
-              + sortRows(scored, .score, ascending: true, quotes: [:]).joined(separator: ","))
-
         // ---- ⑤ 成本价/持仓量：库里未填是 0，不是最小值 ----
         let costs: [WatchItemRow] = [row("A", cost: 12.5, shares: 100, holding: true),
                                      row("B", cost: 0, shares: 100, holding: true),
@@ -106,17 +96,17 @@ struct WatchSortCheck {
                 == WatchSortState(key: .price, ascending: false), "升序再点该转倒序")
         check(WatchSortState.next(WatchSortState(key: .price, ascending: false), .price) == nil,
               "倒序再点该取消")
-        check(WatchSortState.next(WatchSortState(key: .price, ascending: false), .score)
-                == WatchSortState(key: .score, ascending: true), "换列该从那列的升序重新开始")
+        check(WatchSortState.next(WatchSortState(key: .price, ascending: false), .volumeRatio)
+                == WatchSortState(key: .volumeRatio, ascending: true), "换列该从那列的升序重新开始")
 
         // ---- ⑨ 没排序时原样 ----
         let plain = sortRows(rows, .price, ascending: true, quotes: [:])
         check(plain == ["A", "B", "C", "D", "E"],
               "全 nil 时不许改写行序（稳定排序的兜底）：" + plain.joined(separator: ","))
 
-        // ---- 可排集合不许悄悄长大：判定/名称没有排序键 ----
-        check(WatchSortKey.allCases.count == 15,
-              "排序键数量变了（现 15：现价+得分+7 行情+5 持仓专有）⇒ 同步核对视图侧 sortKey 与文档")
+        // ---- 可排集合不许悄悄长大：名称没有排序键 ----
+        check(WatchSortKey.allCases.count == 14,
+              "排序键数量变了（现 14：现价+7 行情+5 持仓专有+回本?）⇒ 同步核对视图侧 sortKey 与文档")
 
         if failures == 0 {
             print("✅ 自选/持仓表头排序自检通过")

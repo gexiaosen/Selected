@@ -37,27 +37,6 @@ enum EntityTestSupport {
         return JSONValue(try JSONSerialization.jsonObject(with: data))
     }
 
-    /// 参数元数据（`engine/params/param_schema_export.json`）读不到 → **测试失败**（不是 `XCTSkip`）
-    ///
-    /// 与 `FixtureMissing` 同一口径：该文件**已纳入版本管理**，且是**随包资源**
-    /// （`ParamSchema.resourceCandidates` 先找 Bundle 资源目录、再按 cwd 上溯 3 层）。
-    /// 读不到 = 仓库不完整 / 打包漏了资源，**不是"当前环境不具备这个条件"**。
-    ///
-    /// 跳过会让 `ParamSchemaContractTests` / `ParamTableSpecsTests` /
-    /// `KLinePatternsTests` 里那批**参数兼容性契约**与**展示元数据覆盖性**断言静默少跑，
-    /// 而 `swift test` 仍报 **0 failures**（与黄金夹具同一口径，见 `.gitignore` 说明）。
-    struct ParamSchemaUnavailable: Error, CustomStringConvertible {
-        var description: String {
-            "参数元数据读不到（engine/params/param_schema_export.json）—— 该文件随仓库提供、"
-                + "且是随包资源；缺失说明仓库不完整或打包漏了资源，请先确认资源已随包"
-        }
-    }
-
-    /// 前置断言：参数元数据必须可读（读不到 → 抛错失败，**不跳过**）
-    static func requireParamSchema() throws {
-        guard ParamSchema.shared.isAvailable else { throw ParamSchemaUnavailable() }
-    }
-
     /// 规范形式：只用于比较，不参与断言逻辑
     ///
     /// 用 **`PyJSON.encode`**（生产同款编码器），**不是** `JSONSerialization.data`：

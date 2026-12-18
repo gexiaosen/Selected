@@ -34,9 +34,6 @@ extension Store {
         watchItems = reader.watchlist().map(WatchItemRow.init)
         // ⚠ 归属索引：自选列表按它过滤，而不是按 `WatchItemRow.groupId`（那只存**主分组**）。
         watchMemberships = WatchStore.shared.membershipIndex()
-        let d = reader.latestWatchDate() ?? today
-        watchDate = d
-        watchJudgments = reader.watchJudgments(date: d).map(WatchJudgmentRow.init)
         loadAlerts()
         // ⚠ 自选列表一就位就**立刻补一轮行情**。
         //   `liveQuotes` 的唯一来源是 `AlertMonitor` 的常驻轮询，而它在 App 启动那一刻跑第一轮时
@@ -340,78 +337,4 @@ extension Store {
                                successMessage: "已清仓（移出持仓视图）")
         if ok, let snap { registerRestoreHoldingUndo(snap) }
     }
-
-    // MARK: 判定
-
-    /// 全量判定（手动触发；调度 14:50 自动跑）
-    func runWatchJudge() {
-        // allowHistorical：自选判定是对**今天**的操作，与全局查看日期无关——
-        // 其他页面选了历史日期不应拦截自选页的手动判定。
-        guard !blockedByScheduler("手动判定") else { return }
-        runWatchJudgeNative(code: nil, key: "watch", successMessage: "全量判定完成")
-    }
-
-    /// 单股判定（列表行手动触发）
-    func runWatchJudge(code: String) {
-        runWatchJudgeNative(code: code, key: "watch-\(code)", successMessage: "判定完成")
-    }
-
-    /// 原生自选判定。
-    ///
-    /// busy 互斥、成功才刷新；提示直接显示判定摘要（"买入 1 · 卖出 3 · 大盘黄灯"），
-    /// 比只说"完成"更能一眼看出今天有没有动作。
-    ///
-    /// ⚠ 判定是**同步阻塞**的（逐只拉行情 + 日K + 落库），必须放后台线程。
-    func runWatchJudgeNative(code: String?, key: String, successMessage: String) {
-        guard !busy.contains(key) else { return }
-        // ⚠ 回放进行中不可手动判定（2026-10-16 审查 B6 补漏）：
-        //   `WatchJudge` 读的是 `DataSources.fetchIndexQuote()`，那个函数**会**在回放模式
-        //   下返回回放日的大盘环境；而自选价走 `QuoteAPI.batch`，那条**不查**回放开关、
-        //   仍是今日实价。两者混在一行 `watch_judgments` 里写进库，事后无法区分是哪天判的。
-        //   调度侧已有同一守卫（`Scheduler.execute`），手动侧此前只有
-        //   `blockedByScheduler`（它只查调度任务在飞，手动回放时为空 ⇒ 拦不住）。
-        //   同纪律的其它手动入口（板块/指标快照/调优/阶段重算）都各自查了 `isBusy`。
-        if HistoryReplayMode.isBusy {
-            let day = HistoryReplayMode.activeDay ?? "整段回放会话"
-            lastError = "历史回放进行中（\(day)），自选判定已拒绝以避免混口径落库"
-            lastErrorKey = key
-            ToastCenter.shared.show("历史回放进行中，暂不可手动判定", style: .warning)
-            return
-        }
-        guard let params = ParamStore.shared.activeParams() else {
-
-            lastError = "激活参数不可读（数据库与随包文件都读不到），判定未执行"
-            lastErrorKey = key
-            ToastCenter.shared.show("判定未执行：激活参数不可读", style: .error)
-            return
-        }
-        busy.insert(key)
-        Task.detached(priority: .userInitiated) { [weak self] in
-            let outcome: (JSONValue?, String?) = {
-                do {
-                    return (JSONValue(try WatchJudge.judge(code: code, params: params)), nil)
-                } catch {
-                    return (nil, (error as? LocalizedError)?.errorDescription
-                            ?? String(describing: error))
-                }
-            }()
-            await MainActor.run {
-                guard let self else { return }
-                self.busy.remove(key)
-                if let json = outcome.0 {
-                    if self.lastErrorKey == key { self.lastError = nil; self.lastErrorKey = nil }
-                    self.loadWatch()
-                    // 走 `WatchJudgeResult` 实体
-                    let summary = WatchJudgeResult(json).summary
-                    ToastCenter.shared.show(summary.isEmpty ? successMessage : summary)
-                    return
-                }
-                // 抛错（I/O / 取数异常）→ 直接报错
-                self.lastError = "判定失败：\(outcome.1 ?? "未知")"
-                self.lastErrorKey = key
-                ToastCenter.shared.show(self.lastError ?? "判定失败", style: .error)
-            }
-        }
-    }
-
 }

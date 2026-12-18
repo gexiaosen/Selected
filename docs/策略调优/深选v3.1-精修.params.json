@@ -1,0 +1,381 @@
+{
+  "budget": {
+    "deep_budget_sec": 120.0,
+    "max_deep_candidates": 0
+  },
+  "deep_filter": {
+    "kline_days": 65,
+    "ma20_slope_lookback": 5,
+    "vol_avg_days": 5,
+    "vol_mult_normalize": true
+  },
+  "etf": {
+    "change_pct_min": 0.5,
+    "codes": [
+      "159915",
+      "510300",
+      "510500",
+      "159919",
+      "512100",
+      "159922",
+      "510050",
+      "159949",
+      "512660",
+      "512480",
+      "159992",
+      "512010",
+      "512170",
+      "159881",
+      "588000",
+      "159869",
+      "560250",
+      "159667",
+      "562500",
+      "159995",
+      "515790",
+      "516160",
+      "515050",
+      "512690",
+      "512800",
+      "159766",
+      "515170",
+      "512680",
+      "515710",
+      "159825",
+      "512980",
+      "515030",
+      "562000",
+      "159605",
+      "513100",
+      "513500",
+      "159941",
+      "510880",
+      "512880",
+      "515180",
+      "159989",
+      "513050",
+      "159865",
+      "159790",
+      "159967",
+      "512580",
+      "159806",
+      "515080",
+      "159998",
+      "512120",
+      "516950",
+      "159855",
+      "159632",
+      "512220",
+      "516110",
+      "159840",
+      "159611",
+      "512610",
+      "560150",
+      "159885",
+      "159732",
+      "515950",
+      "512760",
+      "512970",
+      "159801",
+      "159996",
+      "515060",
+      "159871",
+      "512670",
+      "512640",
+      "512400",
+      "159966",
+      "512070",
+      "512200",
+      "159981",
+      "512710",
+      "515220",
+      "515230",
+      "515880",
+      "516150",
+      "159858",
+      "159969",
+      "512960",
+      "512770",
+      "512360"
+    ],
+    "top_n": 8,
+    "volume_ratio_min": 1.0
+  },
+  "exclusion": {
+    "deep_trend_threshold": -30.0,
+    "market_change_threshold": -1.5,
+    "market_decline_lookback": 3,
+    "market_ratio_threshold": 0.8,
+    "pulse_gain_ratio": 0.6,
+    "pulse_shadow_body": 0.5
+  },
+  "form_filter": {
+    "body_ratio_min": 0.4,
+    "close_high_ratio": 0.95,
+    "pass_threshold": 2,
+    "upper_shadow_ratio": 0.8
+  },
+  "hard_filter": {
+    "amplitude_max": 15.0,
+    "change_pct_loose": [
+      1.0,
+      6.0
+    ],
+    "change_pct_min": -7.0,
+    "exclude_bse_prefix": "92",
+    "exclude_st_pattern": "ST|\\*ST|^S|退",
+    "one_word_board_pct": 9.0,
+    "price_max": 105.0,
+    "price_min": 5.0
+  },
+  "iterate": {
+    "empty_trend_days": 10,
+    "notice_pct": 50,
+    "thresholds": {
+      "afternoon_ratio": 0.6,
+      "avg_profit_cap": 10.0,
+      "discipline_target_pct": 1.5,
+      "discipline_window": [
+        "09:30",
+        "11:30"
+      ],
+      "group_market": 20,
+      "group_signal": 15,
+      "high_vs_window": 15,
+      "low_high_winrate": 50,
+      "low_winrate": 40,
+      "morning_ratio": 0.6,
+      "window_vs_close": 10,
+      "window_vs_snap": 10
+    },
+    "trigger_interval": 3,
+    "warning_pct": 80
+  },
+  "note": "二轮精修：取消均线非多头降档锁（超跌反弹组同场竞技），涨幅下限 4.0→4.3、换手上限 10.5→8.0；激活此前从未触发的滞涨/长上影扣分（量比阈值 2.0→1.0）。档位、卖出规则沿 v3.0。",
+  "phases": {
+    "iterate": "15:30",
+    "predict": "09:30",
+    "review": "15:05",
+    "verify": "10:00"
+  },
+  "predict_rules": {
+    "red_decline_days": 2,
+    "regime_thresholds": {
+      "BEAR_TREND": {
+        "score_adj": 5.0,
+        "stop_adj": -0.5,
+        "target_adj": 0.0
+      },
+      "BULL_CORRECTION": {
+        "score_adj": -3.0,
+        "stop_adj": 0.5,
+        "target_adj": 0.0
+      },
+      "BULL_TREND": {
+        "score_adj": 0.0,
+        "stop_adj": 0.0,
+        "target_adj": 0.0
+      },
+      "PANIC": {
+        "score_adj": 10.0,
+        "stop_adj": -1.0,
+        "target_adj": 0.0
+      },
+      "RECOVERY": {
+        "score_adj": -2.0,
+        "stop_adj": 0.0,
+        "target_adj": 0.0
+      }
+    },
+    "strategies": {
+      "crash": {
+        "direction": "暴跌日不操作",
+        "position": "空仓观望",
+        "risk": "极高",
+        "stop_pct": 0.0,
+        "target_pct": 0.0,
+        "window": [
+          "--",
+          "--"
+        ]
+      },
+      "down_consensus": {
+        "direction": "午后修复，尾盘卖出",
+        "position": "半仓",
+        "risk": "中",
+        "stop_pct": -1.5,
+        "target_pct": 1.0,
+        "window": [
+          "14:30",
+          "15:00"
+        ]
+      },
+      "down_pulse": {
+        "direction": "低开反弹，尽快离场",
+        "position": "轻仓",
+        "risk": "高",
+        "stop_pct": -1.5,
+        "target_pct": 1.0,
+        "window": [
+          "09:30",
+          "10:00"
+        ]
+      },
+      "up_consensus": {
+        "direction": "上午强，10:30-11:30冲高",
+        "position": "正常仓位",
+        "risk": "低",
+        "stop_pct": -2.0,
+        "target_pct": 1.5,
+        "window": [
+          "09:30",
+          "11:30"
+        ]
+      },
+      "up_pulse": {
+        "direction": "短冲高，见好就收",
+        "position": "半仓",
+        "risk": "中",
+        "stop_pct": -2.0,
+        "target_pct": 1.5,
+        "window": [
+          "09:30",
+          "11:30"
+        ]
+      }
+    },
+    "yellow_open_threshold": -0.5
+  },
+  "profile_filter": {
+    "amplitude_max": 13.0,
+    "change_pct": [
+      4.3,
+      5.2
+    ],
+    "price_ge_avg": true,
+    "turnover": [
+      4.2,
+      8.0
+    ],
+    "volume_ratio": [
+      0.8,
+      1.4
+    ]
+  },
+  "risk_filter": {
+    "turnover_hard_max": 17.5,
+    "volume_ratio_hard_max": 6.8
+  },
+  "rounds": {
+    "boundaries": [
+      "14:15",
+      "14:40"
+    ],
+    "slots": [
+      "14:00",
+      "14:30",
+      "14:50"
+    ]
+  },
+  "scoring": {
+    "bonus": {
+      "consec_up": {
+        "le1": 15,
+        "le2": 4,
+        "le3": 0,
+        "gt3": 0
+      },
+      "cum_5d": {
+        "le_neg6": 16,
+        "le0": 8,
+        "le3": 0,
+        "le8": 0,
+        "le12": 0,
+        "le15": -4,
+        "gt15": 6,
+        "gt20": 10
+      },
+      "dist_high": {
+        "gt_neg5": 0,
+        "le_neg5": 5
+      },
+      "dist_low": {
+        "le15": 4,
+        "le25": 2,
+        "gt25": 2,
+        "gt40": 4
+      },
+      "form_full": 10,
+      "form_pass": 5,
+      "ma20_slope_up": 8,
+      "ma_bullish": 20,
+      "market_ok_ok": 18,
+      "market_ok_only": 0,
+      "vol_mult_high": [
+        1.3,
+        1.3
+      ],
+      "vol_mult_mid": [
+        0.8,
+        10
+      ]
+    },
+    "intraday": {
+      "close_position_min": 0.85,
+      "close_position_score": 8,
+      "enabled": true,
+      "high_age_max": 0.85,
+      "min_bars": 20,
+      "stale_high_penalty": -8,
+      "tail_gain_min": 0.3,
+      "tail_gain_score": 4,
+      "tail_new_high_score": 8,
+      "tail_vol_ratio_min": 0.8,
+      "tail_vol_ratio_score": 5,
+      "tail_window_min": 30
+    },
+    "penalty": {
+      "cum_5d_low": {
+        "score": 0,
+        "threshold": 0.0
+      },
+      "long_shadow": {
+        "vol_ratio_min": 1.0,
+        "shadow_body": 0.35,
+        "score": -8
+      },
+      "ma_deviation": {
+        "gt5": 10,
+        "le5": 4,
+        "lt2": 0
+      },
+      "prev_1d": {
+        "gt7": -10,
+        "gt4": -8,
+        "le4": -6,
+        "le1": 0,
+        "le0": 6,
+        "le_neg2": 4,
+        "le_neg5": 8
+      },
+      "stagnation": {
+        "vol_ratio_min": 1.0,
+        "gain_ratio": 0.7,
+        "score": -10
+      },
+      "vol_shrink": {
+        "score": -6,
+        "threshold": 0.8
+      }
+    },
+    "tier_lock": {
+      "enabled": false,
+      "max_score": 49
+    },
+    "tiers": {
+      "tier1_min": 85,
+      "tier2_min": 71
+    }
+  },
+  "version_name": "深选v3.1-精修"
+}

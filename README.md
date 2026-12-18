@@ -1,89 +1,58 @@
-<p align="center">
-  <img src="SelectedApp/Resources/AppIcon.png" width="112" alt="Selected 应用图标">
-</p>
-
 # Selected
 
-A股尾盘量化选股 Mac 应用。
+macOS 本地市场观察与 ETF 轮动工作台。原生 Swift + SwiftUI，数据存本机 SQLite，行情直连公开数据源，不依赖云端服务。
 
-围绕「尾盘买入、次日午前卖出」的短线策略，把选股、验证、复盘和参数迭代串成一条可复现的闭环。原生 Swift + SwiftUI 实现，数据存本地 SQLite，运行时不依赖 Python。
+2.0 起，Selected 移除旧版三轮尾盘选股与参数实验套件，聚焦一条清晰、可执行的工作流：按规则得到每周 ETF 目标持仓，用自选管理实际持仓，用盘中异动和板块热度辅助观察。
 
-> 仅用于信号分析与决策辅助，不构成投资建议，不含下单交易功能。
+## 核心功能
 
-<p align="center">
-  <img src="docs/assets/results-light.png" width="100%" alt="选股结果：三轮对比后的一档、二档候选">
-</p>
+- **ETF 轮动**：周频动量轮动，39 只股票 ETF 取前 3 名等权，叠加沪深300ETF MA120 市场闸门、波动控仓与国债ETF 防守。内置 2018 年以来回测；输入可用资金即得目标股数，一键同步到自选持仓。
+- **自选**：分组管理、实时行情、成本/股数、价格提醒；ETF 轮动持仓自动同步，并提示是否与目标一致。
+- **ETF 异动**：盘中按同时段基线监控宽基 ETF 放量与资金方向，给出早期预警、单只集中放量与全池共振信号。
+- **指标筛选**：基于每日收盘指标快照筛选全市场个股。
+- **板块热度**：当日领涨板块与涨跌排行。
+- **看板**：指数行情、持仓盈亏、涨停情绪与领涨板块，默认首页；持仓区与领涨板块均可点击进入对应页面。
 
-## 功能
+## 页面与快捷键
 
-- **三轮尾盘扫描**：14:00 / 14:30 / 14:50 各扫一轮，按行情、形态、资金和分时结构打分。
-- **三轮对比**：交并集、信号分类、分档，收敛成当日候选。
-- **四阶段闭环**：早盘预判 → 盘中验证 → 收盘复盘 → 三日迭代，结果自动回填。
-- **自选与持仓**：分组管理、三层判定、成本/盈亏统计、价格提醒。
-- **收盘数据**：板块热度、涨停统计、资金流向、龙虎榜、指标快照。
-- **ETF 异动**：盘中每 5 秒采样 30 只场内 ETF，按同时段历史基线判放量、看主动方向，输出全池方向与早期预警（规则观察，不识别交易者身份）。
-- **参数中心**：参数版本、单域编辑、版本对比、历史重放调优。
-- **菜单栏常驻**：自动调度、任务状态、通知提醒。
+看板 ⌘1 · 自选 ⌘2 · ETF 轮动 ⌘3 · ETF 异动 ⌘4 · 指标筛选 ⌘5 · 板块热度 ⌘6
 
-## 复盘验证
+## 内置定时任务
 
-<p align="center">
-  <img src="docs/assets/review-light.png" width="100%" alt="复盘验证：四层胜率、预测与实际对比">
-</p>
+板块热度 15:10 · ETF 轮动 15:12 · 涨停池 15:15 · 指标快照 15:25（北京时间固定时刻，设置中可开关自动调度）。
 
-## 下载与安装
+## 数据与隐私
 
-从 [Releases](https://github.com/gexiaosen/Selected/releases/latest) 下载 `Selected-v<版本>-arm64.dmg`，打开后把 Selected 拖进「应用程序」。
+- 主库：`~/Library/Application Support/Selected/selected.sqlite3`
+- 日K缓存：`~/Library/Application Support/Selected/history.sqlite3`
+- 行情直连公开数据源，数据与计算结果保存在本机，无云端依赖。
 
-- 仅支持 **Apple Silicon（arm64）+ macOS 26 及以上**。
-- 应用未做 Apple 公证，首次打开需右键选择「打开」，或到「系统设置 › 隐私与安全性」允许。
-- 内置自动更新：每日静默检查，发现新版只在侧栏齿轮亮红点；需要立即更新时用菜单「Selected › 检查更新…」。
+## 首次使用
 
-## 使用
+1. 打开应用，看板默认展示。
+2. 到「ETF 轮动」查看本周目标持仓，输入可用资金后同步到自选持仓。
+3. 到「设置 › 数据 › 历史日K缓存」首次下载日K缓存（之后指标快照每日收盘自动回写当日K线）。
+4. 在「设置 › 数据 › 数据健康」确认数据源自检结果。
 
-1. 首次启动会自动建库并载入出厂参数。
-2. 到「设置 › 数据 › 历史回放」下载日 K 缓存，历史回放和指标快照需要它。
-3. 到「设置 › 提醒」授权系统通知，否则调度和价格提醒不会弹窗。
-4. 日常保持菜单栏常驻即可；任务时刻和今日状态在主窗口左下角「调度」栏查看。
-
-## 从源码构建
-
-要求 macOS 26+、Xcode 26+、Apple Silicon。
+## 开发与回归
 
 ```bash
-# 本地打包（跑回归 + 签名，产物在 SelectedApp/dist/）
-bash SelectedApp/build_app.sh --no-commit
-
-# 只生成 DMG
-bash SelectedApp/Scripts/make-dmg.sh SelectedApp/dist/Selected.app \
-  SelectedApp/dist/Selected-v1.0.1-arm64.dmg
-```
-
-发布由 `v*.*.*` tag 触发 GitHub Actions：校验版本、跑回归、出 DMG、签名并生成更新源。
-
-## 目录
-
-```text
-.
-├── SelectedApp/          # macOS 应用（SwiftPM）
-├── engine/               # 出厂参数与回归测试
-├── scripts/              # 数据备份与校验
-├── docs/
-│   ├── 功能说明.md        # 功能与口径
-│   └── specs/            # 设计取舍 —— 2 份
-└── README.md
-```
-
-## 开发与校验
-
-```bash
+cd SelectedApp && swift build
 bash engine/tests/run_all.sh
 ```
 
-覆盖单元测试、Swift 自检和 **53 条静态护栏**。新增功能或修改计算口径后先跑一遍再打包。
+回归覆盖单元测试、Swift 自检和 **50 条静态护栏**。新增功能或修改计算口径后先跑一遍再打包。
 
-更多功能细节见 [docs/功能说明.md](docs/功能说明.md)，设计取舍见 [docs/specs/README.md](docs/specs/README.md)。
+详见 [docs/功能说明.md](docs/功能说明.md)。
 
-## License
+## 目录结构
 
-[GNU General Public License v3.0](LICENSE)。分发二进制时随包附带许可全文，修改后再分发需提供对应源码。
+```
+SelectedApp/   应用与核心源码（Swift）
+engine/        参数资源与回归护栏
+docs/          文档，其中 docs/specs/  # 设计规格 —— 2 份
+```
+
+## 许可证
+
+GNU General Public License v3.0，详见 [LICENSE](LICENSE)。Copyright © 2026 Eason.

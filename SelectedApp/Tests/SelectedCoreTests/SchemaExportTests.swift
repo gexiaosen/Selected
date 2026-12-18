@@ -2,13 +2,13 @@ import Foundation
 import XCTest
 @testable import SelectedCore
 
-/// 两个随包资源 JSON 与 Swift 生成源**逐字节**一致
+/// 随包资源 JSON 与 Swift 生成源**逐字节**一致
 ///
 /// 语义即"文件 == 生成结果"，**跑在 `swift test` 里**、不依赖解释器。
 ///
 /// 为什么必须逐字节而不是"解析后语义相等"：
-///   这两个 JSON 是**随包资源**，`build_app.sh` 会把它们 rsync 进 `.app`，
-///   而 `DataDirectory.swift:30` 还拿 `param_schema_export.json` 的存在当**打包模式哨兵**。
+///   该 JSON 是**随包资源**，`build_app.sh` 会把它 rsync 进 `.app`，
+///   而 `DataDirectory.swift` 还拿 `db_schema_export.json` 的存在当**打包模式哨兵**。
 ///   若允许"语义相等"，格式漂移（缩进/键序/浮点写法）就会在**每次生成**时产生无谓 diff，
 ///   让人分不清"元数据真变了"与"只是重新序列化"。
 ///
@@ -35,14 +35,6 @@ final class SchemaExportTests: XCTestCase {
         let got = SchemaExport.dbSchemaJSON()
         if want != got {
             XCTFail(diffSummary(label: SchemaExport.dbSchemaRelPath, want: want, got: got))
-        }
-    }
-
-    func testParamSchemaExportIsByteIdentical() throws {
-        let want = try onDisk(SchemaExport.paramSchemaRelPath)
-        let got = SchemaExport.paramSchemaJSON()
-        if want != got {
-            XCTFail(diffSummary(label: SchemaExport.paramSchemaRelPath, want: want, got: got))
         }
     }
 

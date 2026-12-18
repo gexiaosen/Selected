@@ -62,7 +62,6 @@ struct AlertEditSheet: View {
                     }
                     sameScaleNote
                     windowRow
-                    engineRef
                 }
                 .padding(14)
             }
@@ -215,35 +214,6 @@ struct AlertEditSheet: View {
             Text("三种时间都只在交易日评估 —— 否则「每日重复」会在周末拿周五收盘价重复提醒")
                 .font(.caption).foregroundStyle(.secondary)
                 .padding(.leading, 96)
-        }
-    }
-
-    // MARK: 引擎参考（只读 + 一键填入）
-
-    /// 引擎的止盈 / 止损锚点。只读参考：来自最近一次判定（`watch_judgments`），
-    /// 由引擎每日重算，**不会自动提醒**；要提醒请填入下方任一规则并确认。
-    @ViewBuilder
-    private var engineRef: some View {
-        let j = store.watchJudgments.first { $0.code == code }
-        let target = j?.targetPrice ?? 0
-        let stop = j?.stopLossPrice ?? 0
-        if target > 0 || stop > 0 {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("引擎参考（来自最近一次判定，每日重算；仅参考，不会自动提醒 —— 要提醒请填入下方并确认）")
-                    .font(.caption).foregroundStyle(.secondary)
-                HStack(spacing: 12) {
-                    if target > 0 {
-                        Button("填入目标价 \(fmt(target))") { texts[.upPrice] = fmt(target) }
-                    }
-                    if stop > 0 {
-                        Button("填入止损价 \(fmt(stop))") { texts[.downPrice] = fmt(stop) }
-                    }
-                    Spacer(minLength: 0)
-                }
-                .font(.caption)
-                .buttonStyle(.link)
-            }
-            .padding(.top, 4)
         }
     }
 

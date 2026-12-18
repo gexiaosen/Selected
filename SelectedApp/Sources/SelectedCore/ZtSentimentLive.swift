@@ -76,7 +76,7 @@ public enum ZtSentimentLive {
         if allowWrite {
             do {
                 try LimitUpPoolStore.saveDay(date: prevDay, records: fetched,
-                                             at: PhaseStore.nowStamp())
+                                             at: ChinaTime.stamp())
                 DataSources.logDataSource("limitup", "live_backfill",
                                           "盘中补回 \(prevDay) 涨停池 \(fetched.count) 条")
             } catch {

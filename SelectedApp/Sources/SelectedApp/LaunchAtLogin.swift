@@ -8,7 +8,7 @@ import ServiceManagement
 /// `NSWorkspace.didWakeNotification` 补偿），而窗口策略又是"关窗不退出"
 /// （`applicationShouldTerminateAfterLastWindowClosed → false`）。
 /// 于是**重启/换机后它不会自己回来**：
-/// · 09:30 预判、14:00/14:30/14:50 三轮、15:05 复盘…… 整天一个都不跑；
+/// · 15:10 板块热度、15:12 ETF 轮动、15:25 指标快照…… 整天一个都不跑；
 /// · 而且因为进程压根没运行，**连"超窗未执行"的记录与通知都不会产生**
 ///   （那是活着的调度器才会写的 `missed` 状态）—— 用户第二天看到的只是
 ///   "昨天怎么什么都没有"，没有任何一处说明"因为 App 没在跑"。

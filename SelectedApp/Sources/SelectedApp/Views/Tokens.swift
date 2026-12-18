@@ -232,34 +232,6 @@ enum Sem {
         }
     }
 
-    /// 信号类型（唯一入口）——入参是 Core 的枚举；
-    /// `unverified` 与 `nil`（缺失/空串/未识别）都落灰（≡ 原先的 `default`）
-    static func signal(_ type: SignalType?) -> Color {
-        // 三档按**强度**排成梯度：墨 → 靛 → 石墨灰。
-        // ⚠ 2026-12-15：原来是最强=墨 / 持续=石墨 / 脉冲=**橙**。橙色在本 App 已被
-        //   「黄灯 / 中风险 / 失败重试」占用，脉冲只是"轮次间消失"的弱信号，不是警告；
-        //   而它是数量最多的一段（8/12），一条长橙条把整屏的色觉预算全吃掉。
-        //   改成靛青后语义是"强度递减"，也把强调色带进了内容区。
-        switch type {
-        case .strongest: return accent
-        case .consensus: return brand
-        case .pulse: return info
-        case .unverified: return .gray
-        case nil: return .gray
-        }
-    }
-
-    /// 风险级别（唯一入口）——入参是 Core 的枚举，`nil` = 缺失/未识别 → 次级色
-    static func risk(_ level: RiskLevel?) -> Color {
-        switch level {
-        case .low: return down
-        case .medium: return warn
-        case .high: return up
-        case .extreme: return accent
-        case nil: return .secondary
-        }
-    }
-
     /// 回测变化（good→绿 / bad→红 / 无变化→次级）
     static func change(_ c: String) -> Color {
         switch c {

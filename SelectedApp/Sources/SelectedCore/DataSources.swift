@@ -126,9 +126,6 @@ public enum DataSources {
     /// m5 快照的 bar 日期与墙上时钟不符时分时特征整块算不出；指数连跌检测按墙上时钟剔「当日」
     /// 会剔错。fixture 回放取快照日期 → 「同快照必同结果」。
     public static func runDate() -> String {
-        // 回放模式：回放日**优先于一切** —— 它是编排器显式设定的事实，不是"今天"。
-        // 与 fixture 的 meta.json 同一条纪律：回放日的行情快照在不同日期跑必须得到同一结果。
-        if let d = HistoryReplayMode.activeDay { return d }
         if let d = fixtureDate() { return d }
         return dayFormatter.string(from: Date())
     }
@@ -664,13 +661,6 @@ public enum DataSources {
     }
 
     public static func tradingDayVerdict(_ d: Date = Date()) -> TradingDayVerdict {
-        // 回放模式：回放日是从缓存交易日历里挑出来的，**恒为交易日**（且是确认过的）。
-        //
-        // ⚠ 不能让它走下面的行情日期判定：那条会拿**实时**指数报价比对
-        // `quoteDate(idx) < 今天` → 而回放日的报价日期必然 < 今天 →
-        // 被判成"行情未更新（休市）"，整轮回放当场作废。
-        // `d` 参数只有默认值一个调用形态（`Date()`），故不参与判定。
-        if let day = HistoryReplayMode.activeDay { return .trading(reason: "回放 \(day)") }
         if let fx = fixture("meta.json") as? [String: Any] {
             let key = "is_trading_day"
             // ⚠ fixture 分支必须在周末判定之前（原注释的理由不变）：离线快照是唯一事实来源，

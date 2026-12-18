@@ -37,14 +37,11 @@ struct SettingsView: View {
     /// 当前分类（坏值回落第一个分类 —— 枚举改名 / 存储被手改都不会让窗口空白）
     var category: SettingsCategory { SettingsCategory(rawValue: categoryRaw) ?? .dashboard }
 
-    // MARK: 历史回放
-    //
-    // ⚠ 这两个 `@State` 必须声明在**结构体里**（不能放 extension）：
-    // Swift 的存储属性/属性包装器不能声明在 extension 里。放宽到 module-internal
-    // 是因为读写方在 `SettingsReplaySection.swift`（跨文件的 extension 看不到 private 成员）。
-    /// 回放区间起点（默认一年前）
+    // MARK: 历史日K缓存
+
+    /// 下载区间起点（默认一年前）
     @State var replayBeg = Date(timeIntervalSinceNow: -365 * 24 * 3600)
-    /// 回放区间终点（默认昨天 —— 今天的数据还没走完）
+    /// 下载区间终点（默认昨天）
     @State var replayEnd = Date(timeIntervalSinceNow: -24 * 3600)
 
     // MARK: 自选提醒
@@ -88,11 +85,11 @@ struct SettingsView: View {
     ///   （Core 层禁 `Observation`，见 `DataSourceLogStore.swift` 的说明）
     ///   ⇒ 属性变化不会自动触发 View 刷新，必须在每个动作后 `diagTick += 1`。
     @State var diagTick = 0
+    /// 原始日志列表默认折叠在「高级」里（自检与诊断的摘要始终可见）。
+    @State var showDiagLogs = false
+    /// ETF 异动设置「高级参数」展开状态（提到这里让 FitScrollView 的测高副本同步感知）。
+    @State var etfShowAdvanced = false
 
-    /// 历史回放结果是否展开：收起态只显示最近 5 天。
-    /// ⚠ 必须声明在**主声明**里 —— 读写方在 `SettingsReplaySection.swift`（extension）
-    ///   → 不能是 `private`（跨文件看不到）。
-    @State var replayExpanded = false
     /// 「清空日K缓存」的确认开关（读写方在 `SettingsReplaySection.swift`，不能 private）
     @State var confirmClearReplayCache = false
 
@@ -146,12 +143,9 @@ struct SettingsView: View {
         //   工具栏宿主与红绿灯保留、底部分隔线随之消失。
         .toolbarBackground(.hidden, for: .windowToolbar)
         .dismissKeyboardOnOutsideTap()
-        .task { store.refreshParams(); store.loadStockList(); store.refreshReplayCache()
+        .task { store.loadStockList(); store.refreshReplayCache()
                 store.loadIndexMemberStats()
                 store.loadFundamentalStats() }
-        // ⚠ 离开设置页时释放回放的**逐日结果** —— 它挂在 `Store.shared`（进程级），
-        //   不清就会一直驻留。⚠ 回放正在跑时 `clearReplayResults()` 自己会挡（不丢进行中的结果）。
-        .onDisappear { store.clearReplayResults() }
         .sheet(item: $alertEdit) { t in
             // sheet 层级之上看不到窗口根的 toast ⇒ 内容自己挂（审查 B6）
             AlertEditSheet(code: t.code, name: t.name).toastOverlay()
@@ -161,9 +155,8 @@ struct SettingsView: View {
 
     // MARK: 数据源自检
 
-    var selftestCard: some View {
-        Card("数据源自检", subtitle: "全 HTTP 链路 · 三层兜底") {
-            VStack(alignment: .leading, spacing: 10) {
+    var selftestSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
                 // 上方：已接入数据源胶囊
                 VStack(alignment: .leading, spacing: 6) {
                     Text("已接入数据源")
@@ -219,7 +212,6 @@ struct SettingsView: View {
                     .disabled(store.busy.contains("selftest"))
                 }
             }
-        }
     }
 
     private static let knownSources = ["腾讯", "新浪", "东财"]
@@ -339,7 +331,7 @@ struct SettingsView: View {
             Text("Selected")
                 .font(.title2.bold())
                 .padding(.top, 14)
-            Text("A股尾盘量化选股")
+            Text("ETF 轮动 · 市场观察")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .padding(.top, 3)
@@ -374,7 +366,7 @@ struct SettingsView: View {
                 .help("打开 GitHub 仓库的 Issue 新建页（需网络）")
             }
             .padding(.top, 16)
-            Text("三轮对比选股 × 四阶段验证闭环 × 菜单栏常驻")
+            Text("ETF 轮动 × 自选持仓 × 指标筛选 × 板块热度")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
                 .padding(.top, 18)

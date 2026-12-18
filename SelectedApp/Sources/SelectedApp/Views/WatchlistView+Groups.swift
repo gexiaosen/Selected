@@ -43,22 +43,6 @@ extension WatchlistView {
                     )) { groupEditSheet }
                 }
             }
-            // 判定状态徽章（放在表头名称格之外，不与列表内容挤）。
-            // 永远显示当前判定日期口径（自选页与全局查看日期无关）
-            if store.watchDate == store.today {
-                Label("今日已判定", systemImage: "checkmark.seal.fill")
-                    .font(.caption2.bold()).foregroundStyle(Sem.down)
-                    .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(Tok.tint(Sem.down), in: Capsule())
-                    .help("今日 \(ScheduleTimes.shared.clock("watch")) 自动判定（或手动全量判定）已执行")
-            } else if !store.watchItems.isEmpty {
-                Label("最近判定 \(String(store.watchDate.dropFirst(5)))",
-                      systemImage: "clock")
-                    .font(.caption2).foregroundStyle(.secondary)
-                    .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(Tok.chip, in: Capsule())
-                    .help("今日尚未判定，显示最近一次判定（\(store.watchDate)）")
-            }
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
     }
@@ -154,18 +138,14 @@ extension WatchlistView {
         /// `WatchColumn.alignment` / `HoldingColumn.alignment` 上，同一套口径）。
         /// 数值列右对齐（位数才对得上），分类量居中，名称左。
         static let nameAlignment: Alignment = .leading
-        static let judgeAlignment: Alignment = .center
         static let priceAlignment: Alignment = .trailing
-        static let scoreAlignment: Alignment = .center
 
         let scale: CGFloat
         let spacing: CGFloat
         /// 各指标列的实际渲染宽度（按 key 索引；压缩后的 frame 宽度，不是字体缩放）
         let columnWidths: [String: CGFloat]
         let nameWidth: CGFloat
-        let judgeWidth: CGFloat
         let priceWidth: CGFloat
-        let scoreWidth: CGFloat
         let actionsWidth: CGFloat
 
         /// 某指标列的渲染宽度（自选列）
@@ -193,7 +173,7 @@ extension WatchlistView {
         /// - 间隙数 = n + 4（n 指标列 + 4 个固定元素间隙）；
         /// - 窗口内容下界 904 = 侧栏 144（固定）+ 详情 minWidth 760 → 可用宽下限 760pt。
         static func compute(available: CGFloat, columns: [WatchColumn]) -> WatchColumnLayout {
-            let judgeW: CGFloat = 56, priceW: CGFloat = 72, scoreW: CGFloat = 46, actionW: CGFloat = 62
+            let priceW: CGFloat = 72, actionW: CGFloat = 62
             // 名称列 108：容纳"徽章 + 交易所前缀"的代码行（创 SZ300221 ≈ 70pt）
             // ⚠ 128 = 108 + 名称列最左状态开关 gutter（20pt），加宽正好补回来、再"稍微长一点点"；
             //   理由见 `nameGutterWidth` 的注释。
@@ -201,11 +181,11 @@ extension WatchlistView {
             let nameWFull: CGFloat = 128
             let paddings: CGFloat = 44   // 左右各 22
             let baseSpacing: CGFloat = 10, tightSpacing: CGFloat = 8, maxSpacing: CGFloat = 40
-            let gaps: CGFloat = CGFloat(columns.count + 4)
+            let gaps: CGFloat = CGFloat(columns.count + 2)
 
             let indicatorsWidth = columns.reduce(0.0) { $0 + $1.width }
             // 所有列除操作区都参与压缩（含名称/判定/现价/得分，不只压指标列）
-            let compressibleFull = nameWFull + judgeW + priceW + scoreW + indicatorsWidth
+            let compressibleFull = nameWFull + priceW + indicatorsWidth
             let actionFixed = actionW
 
             // 间距自适应：富余均摊
@@ -238,24 +218,24 @@ extension WatchlistView {
             let nameW = nameWFull * scale
             return WatchColumnLayout(
                 scale: scale, spacing: spacing, columnWidths: widths,
-                nameWidth: nameW, judgeWidth: judgeW * scale,
-                priceWidth: priceW * scale, scoreWidth: scoreW * scale,
+                nameWidth: nameW,
+                priceWidth: priceW * scale,
                 actionsWidth: actionW
             )
         }
 
         /// 持仓页布局计算（与自选页同一算法，列集不同）
         static func compute(available: CGFloat, holdingColumns: [HoldingColumn]) -> WatchColumnLayout {
-            let judgeW: CGFloat = 56, priceW: CGFloat = 72, scoreW: CGFloat = 46, actionW: CGFloat = 62
+            let priceW: CGFloat = 72, actionW: CGFloat = 62
             // ⚠ 128 = 108 + 名称列最左状态开关 gutter（20pt），加宽正好补回来、再"稍微长一点点"；
             //   理由见 `nameGutterWidth` 的注释。
             let nameWFull: CGFloat = 128
             let paddings: CGFloat = 44
             let baseSpacing: CGFloat = 10, tightSpacing: CGFloat = 8, maxSpacing: CGFloat = 40
-            let gaps: CGFloat = CGFloat(holdingColumns.count + 4)
+            let gaps: CGFloat = CGFloat(holdingColumns.count + 2)
 
             let indicatorsWidth = holdingColumns.reduce(0.0) { $0 + $1.width }
-            let compressibleFull = nameWFull + judgeW + priceW + scoreW + indicatorsWidth
+            let compressibleFull = nameWFull + priceW + indicatorsWidth
             let actionFixed = actionW
 
             let slack = available - paddings - actionFixed - compressibleFull
@@ -283,8 +263,8 @@ extension WatchlistView {
             let nameW = nameWFull * scale
             return WatchColumnLayout(
                 scale: scale, spacing: spacing, columnWidths: widths,
-                nameWidth: nameW, judgeWidth: judgeW * scale,
-                priceWidth: priceW * scale, scoreWidth: scoreW * scale,
+                nameWidth: nameW,
+                priceWidth: priceW * scale,
                 actionsWidth: actionW
             )
         }
@@ -351,7 +331,7 @@ extension WatchlistView {
         return WatchColumn.allCases.filter { selected.contains($0) }
     }
 
-    /// 表头行：名称/判定/现价/指标列/得分 + 右侧按钮。
+    /// 表头行：名称/现价/指标列 + 右侧编辑按钮。
     /// ⚠ 布局与数据行共用 WatchColumnLayout（同一套 spacing/scale/列宽），
     /// 保证严格对齐；左右留空与数据行一致（padding 22 = ScrollView 12 + 行内 10）。
     /// ⚠ 对齐几何（改任何一处必须同步）：
@@ -369,8 +349,6 @@ extension WatchlistView {
                 .lineLimit(1)
                 .padding(.leading, WatchColumnLayout.nameGutterWidth)
                 .frame(width: layout.nameWidth, alignment: WatchColumnLayout.nameAlignment)
-            WatchHeaderCell(title: "判定", width: layout.judgeWidth,
-                            alignment: WatchColumnLayout.judgeAlignment)
             WatchHeaderCell(title: "现价", width: layout.priceWidth,
                             alignment: WatchColumnLayout.priceAlignment,
                             sortKey: .price, active: sortStates[selectedGroup],
@@ -382,10 +360,6 @@ extension WatchlistView {
                                 active: sortStates[selectedGroup],
                                 onSort: { toggleSort($0) })
             }
-            WatchHeaderCell(title: "得分", width: layout.scoreWidth,
-                            alignment: WatchColumnLayout.scoreAlignment,
-                            sortKey: .score, active: sortStates[selectedGroup],
-                            onSort: { toggleSort($0) })
             // 末尾操作区（固定 62pt 容器 = 数据行判定按钮区；仅表头编辑滑杆一枚，
             // 添加自选统一走上方搜索框，容器宽度保留以对齐数据行）
             HStack(spacing: 10) {
@@ -423,19 +397,13 @@ extension WatchlistView {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12)       // 外层 = ScrollView 12，与数据行对齐
     }
-    /// 股票行：名称/现价/动态指标列/得分/单股判定 + 右键（移组/持仓/判定/移除）。
+    /// 股票行：名称/现价/动态指标列 + 右键（移组/持仓/移除）。
     /// 指标列由表头「编辑表头」控制，与表头共用 WatchColumnLayout
     /// （同一套 spacing/列宽），严格对齐；列多时按 scale 压缩 + 字体自适应缩小。
     private func stockRow(_ item: WatchItemRow, layout: WatchColumnLayout) -> some View {
         let code = item.code
         let name = item.displayName
         let live = store.liveQuotes[code]
-        let score = item.score
-        // 判定中：直接读 Store 的 busy 集合 —— **别**用 `judgingCode == code` + `sleep` 定时器猜时长
-        // （判定快于定时器时白转、慢于时提前停，与实际状态脱钩）。
-        // `runWatchJudgeNative` 用的是同一个 key，且 Store 是 @Observable，
-        // busy 变化会自动刷新本行。
-        let judging = store.busy.contains("watch-\(code)")
         let isHover = hoveredRow == code
         return HStack(spacing: layout.spacing) {
             // 名称列：**最左竖排两枚状态开关**（上 = 持仓标记 / 下 = 提醒铃铛）＋ 名称/代码。
@@ -456,21 +424,6 @@ extension WatchlistView {
                 .frame(maxWidth: .infinity, alignment: WatchColumnLayout.nameAlignment)
             }
             .frame(width: layout.nameWidth, alignment: WatchColumnLayout.nameAlignment)
-            // 判定列（固定宽居中，红涨绿跌配色；与表头同源，各行严格对齐）
-            Group {
-                if let j = store.watchJudgments.first(where: { $0.code == code }),
-                   j.hasAction {
-                    let a = j.action
-                    Text(a)
-                        .font(.caption.bold())
-                        .foregroundStyle(Sem.actionColor(a))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                } else {
-                    Text("—").font(.caption).foregroundStyle(.tertiary)
-                }
-            }
-            .frame(width: layout.judgeWidth, alignment: WatchColumnLayout.judgeAlignment)
             // 现价列（固定宽；数值 ⇒ 右对齐，与表头同一枚常量）
             Group {
                 if let q = live {
@@ -495,15 +448,7 @@ extension WatchlistView {
                     .fixedSize(horizontal: true, vertical: false)
                     .frame(width: layout.width(of: col), alignment: col.alignment)
             }
-            ScoreBadge(score: score, tier1: store.tier1Min, tier2: store.tier2Min,
-                       pill: true, zeroPlaceholder: true)
-                .frame(width: layout.scoreWidth, alignment: WatchColumnLayout.scoreAlignment)
-            // 末尾操作区（固定宽 62pt，与表头两按钮同源）：
-            // 常态只露「手动判定」；悬停补出「移出」——右键菜单里的高频项前置，免右键。
-            // ⚠ 「持仓」开关**不在本区** → 在名称列与提醒铃铛并排：
-            //   它是个**状态开关**（已持仓 / 未持仓），藏在悬停区等于"看不见自己持仓没有"。
-            // ⚠ 容器宽度仍恒定 62pt（`.frame(width: layout.actionsWidth)`）⇒ 悬停不推动前面任何列；
-            //   区内的「手动判定」用 `maxWidth: .infinity` 吃满剩余宽度（图标居中位置会随悬停微移，幅度小）。
+            // 末尾操作区（固定宽 62pt，与表头编辑按钮同源）：悬停显示「移出」
             HStack(spacing: 2) {
                 if isHover {
                     rowAction(icon: "xmark", help: "移出自选", tint: Sem.up) {
@@ -511,18 +456,6 @@ extension WatchlistView {
                     }
                     .transition(.opacity)
                 }
-                Button {
-                    store.runWatchJudge(code: code)
-                } label: {
-                    Image(systemName: judging ? "arrow.triangle.2.circlepath" : "circle.hexagongrid")
-                        .font(.caption)
-                        .symbolEffect(.rotate, isActive: judging)
-                        .foregroundStyle(judging ? Sem.info : Color.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 20)
-                }
-                .buttonStyle(.plain)
-                .iconHoverFeedback()
-                .help("手动判定该股（拉取最新行情与K线打分）")
             }
             .frame(width: layout.actionsWidth)
             .animation(Mot.hover, value: isHover)
@@ -596,7 +529,6 @@ extension WatchlistView {
             } else {
                 Button("添加持仓") { openHoldingEdit(item) }
             }
-            Button("手动判定") { store.runWatchJudge(code: code) }
             Divider()
             Button("移出自选", role: .destructive) {
                 rowRemoval = RowRemoval(code: code, name: name, isHolding: false)

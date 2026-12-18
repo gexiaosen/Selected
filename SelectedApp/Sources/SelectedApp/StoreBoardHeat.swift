@@ -80,16 +80,12 @@ extension Store {
         if silent {
             // ⚠ 静默路径的"挡住就跳过"：不调 `blockedByScheduler`（它会写 lastError + 弹 toast）
             guard Scheduler.shared.runningTaskId == nil else { return }
-            guard !isHistorical, !HistoryReplayMode.isBusy else { return }
+            guard !isHistorical else { return }
         } else {
             guard !blockedByScheduler("更新板块热度") else { return }
             guard !isHistorical else {
                 ToastCenter.shared.show("历史模式下不可抓取板块行情（源只有当日截面），请先回到最新交易日",
                                         style: .warning)
-                return
-            }
-            if HistoryReplayMode.isBusy {
-                ToastCenter.shared.show("历史回放进行中，暂不可抓取板块行情", style: .warning)
                 return
             }
         }

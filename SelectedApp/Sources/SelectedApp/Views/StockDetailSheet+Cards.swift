@@ -2,7 +2,7 @@ import SwiftUI
 import SwiftTradingView
 import SelectedCore
 
-// MARK: - 详情页卡片（一）：次日区间 → 筹码 → 形态 → 技术指标 → 早盘抢筹 → 涨停 → 回撤风险
+// MARK: - 详情页卡片（一）：次日区间 → 筹码 → 形态 → 技术指标 → 涨停 → 回撤风险
 
 extension StockDetailSheet {
     // MARK: 次日高低点区间（统计区间估计，不是预测承诺）
@@ -234,8 +234,7 @@ extension StockDetailSheet {
     /// 引擎侧调的是同一对函数** —— 两处各写一份必然漂移
     /// （"界面显示的形态 ≠ 打分的形态"，且不报错）。
     nonisolated static func loadPatternConfigs() -> (cfg: PatternConfig, scoreCfg: PatternScoreConfig) {
-        let params = ParamStore.shared.activeParams()
-        return (KLinePatterns.config(from: params), PatternScoreConfig.from(params))
+        (KLinePatterns.config(from: nil), PatternScoreConfig.from(nil))
     }
 
     private var patternSubtitle: String {
@@ -429,57 +428,6 @@ extension StockDetailSheet {
             + "⚠ MFI 的 80/20 是传统参考线，不是本项目的判据"
             + "（固定阈值买卖信号已被明确否决）。"
             + "四项「均不参与评分」 —— 方向尚未标定。"
-    }
-
-    // MARK: 早盘抢筹
-
-    /// 早盘窗口（09:30~10:00）的量能结构 —— **只展示、不进评分**。
-    ///
-    /// ⚠ 与「尾盘结构」是**同一份 5 分钟线**、但**口径不同**（不是同一张卡的两个数）：
-    /// 尾盘卡的基准是"当日已交易平均"，那套口径在早盘**不成立** ——
-    /// 10:00 时窗口 == 全天已交易时段，比值**恒等于 1**。
-    /// 所以这里用**跨日同窗口对比**：今日早盘量 ÷ 前 N 日**同时段**均量。
-    private var morningWindow: IntradayFeaturesCalc.MorningWindow? {
-        guard !intradayRawBars.isEmpty, !intradayDay.isEmpty else { return nil }
-        return IntradayFeaturesCalc.morningWindow(intradayRawBars, today: intradayDay)
-    }
-
-    @ViewBuilder
-    var morningCard: some View {
-        if let w = morningWindow {
-            Card("早盘抢筹", subtitle: morningSubtitle(w)) {
-                VStack(alignment: .leading, spacing: 8) {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 8)],
-                              spacing: 8) {
-                        metricCell("早盘量比", StockFmt.num(w.volRatioVsPriorDays))
-                        metricCell("早盘占当日", w.volShareOfDay.map { String(format: "%.1f%%", $0 * 100) } ?? "—")
-                        metricCell("早盘涨幅", w.gainPct.map { String(format: "%+.2f%%", $0) } ?? "—")
-                        metricCell("早盘新高", w.newHigh ? "是" : "否")
-                    }
-                    CaliberTip(text: morningCaliber(w), title: "早盘抢筹口径")
-                        .font(AppFont.detail).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-    }
-
-    private func morningSubtitle(_ w: IntradayFeaturesCalc.MorningWindow) -> String {
-        "\(intradayDay) \(w.from)~\(w.to) · 截止 \(w.lastTime) · \(w.bars) 根 5 分钟线"
-    }
-
-    /// 口径行 —— 早盘量比的基准与尾盘卡**不同**，这件事必须写在界面上，
-    /// 否则用户会把两张卡的数字当成同一个东西。
-    private func morningCaliber(_ w: IntradayFeaturesCalc.MorningWindow) -> String {
-        let ratioNote = w.priorDays > 0
-            ? "早盘量比 = 今日早盘量 ÷ 前 \(w.priorDays) 个交易日同时段均量"
-                + "（跨日同窗口对比，不受日内成交量 U 形分布影响）"
-            : "⚠ 数据里只有这一天，「算不出早盘量比」（不拿 1.0 冒充）"
-        return "与「尾盘结构」共用同一份 5 分钟线，但「基准不同」 —— "
-            + "尾盘那张用「当日已交易平均」，在早盘会「恒等于 1」（10:00 时窗口就是全天）。"
-            + ratioNote + "。"
-            + "「早盘占当日」的分母是「当日全部」成交（⚠ 盘中看时其实是「至今」）。"
-            + "只展示、不进评分。"
     }
 
     // MARK: 涨停统计

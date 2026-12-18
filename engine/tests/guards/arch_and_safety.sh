@@ -30,29 +30,6 @@ for d in "$SRC_CORE" "$SRC_APP" "$SRC_VIEWS"; do
     fi
 done
 
-# 静态护栏：参数版本列表只能有一份实现（SQLiteReader 不得再出现 paramVersions 只读副本，
-#   界面只走 ParamStore.listVersions —— 规则写两份只改一份必然打架，且不会让任何测试变红）。
-# ⚠ 护栏自身也会失效：路径漂了 → [ -f ] 为假、grep 无输出 → 静默通过（看着全绿、其实没查）。
-#   所以下面每条护栏都先断言"被扫的路径存在"，路径漂了就报红。
-READER="$SRC_CORE/SQLiteReader.swift"
-PSTORE="$SRC_CORE/ParamStore.swift"
-if [ ! -f "$READER" ] || [ ! -f "$PSTORE" ]; then
-    echo "❌ param_source     找不到 ${READER} / ${PSTORE}（拆分后路径已变 → 护栏会静默失效）"
-    FAILED+=("param_source")
-elif ! grep -qE "func +listVersions" "$PSTORE"; then
-    # ⚠ 阳性对照（2026-10-16 审查 B2）：本护栏是**禁止式**判据（Reader 里不许有 paramVersions）。
-    #   如果只查"禁止的东西不存在"，那么把 `ParamStore.listVersions` 改名/删掉后
-    #   禁止式必然通过 —— 于是"单一实现"其实已经消失，护栏却报 ✅（空转）。
-    echo "❌ param_source      ParamStore 里找不到 listVersions（单一实现已漂走 ⇒ 禁止式判据空转）"
-    FAILED+=("param_source")
-elif grep -qE "func +paramVersions" "$READER"; then
-    echo "❌ param_source      SQLiteReader 又出现了参数版本列表的重复实现（应只用 ParamStore.listVersions）"
-    FAILED+=("param_source")
-else
-    echo "✅ param_source     参数版本列表单一实现（ParamStore.listVersions）"
-fi
-
-
 # 静态护栏：`$VAR` 紧跟非 ASCII 字符必须写成 `${VAR}`。
 #   bash 会把全角括号的首字节并进变量名 → 引用不存在的变量（明明已赋值，是名字解析错了）；
 #   叠加 set -u ⇒ 脚本当场退出。bash -n 抓不到（语法合法），只能靠这条静态判据。
@@ -101,22 +78,6 @@ elif ! grep -qE 'max\(0\.0?5,' "$SCHED"; then
     FAILED+=("sched_timer")
 else
     echo "✅ sched_timer     定时器走 .common 模式 + 有间隔下限 + 已装系统唤醒补偿"
-fi
-
-# 静态护栏：调优路径不得读取实时数据源（调优是历史快照反事实重放；引入 DataSources. 会被
-#   "今天的行情"污染、产生未来函数，表现只是"分数变了"，没有任何测试能发现）。
-# ⚠ 只扫 PhaseTune.swift：PhaseIterate 的 DataSources.runDate() 是纯本地日期，属正常用途。
-# ⚠ 必须走 strip_comments：PhaseTune 注释里提到 DataSources.swift，否则会惩罚写文档。
-TUNE="$SRC_CORE/PhaseTune.swift"
-if [ ! -f "$TUNE" ]; then
-    echo "❌ tune_timesafe  找不到 ${TUNE}（路径漂了 → 护栏会静默失效）"
-    FAILED+=("tune_timesafe")
-elif grep -n "DataSources\." "$TUNE" | strip_comments | grep -c . >/dev/null; then
-    echo "❌ tune_timesafe  调优路径引入了实时数据源（历史快照会被今天行情污染 → 未来函数）"
-    grep -n "DataSources\." "$TUNE" | strip_comments | head -5 | sed 's/^/     /'
-    FAILED+=("tune_timesafe")
-else
-    echo "✅ tune_timesafe  调优路径只读历史快照（无 DataSources 调用）"
 fi
 
 # 静态护栏：点阵动效（ThinkingOrbs）的两条边界（都"删掉不会报错"）：
@@ -216,13 +177,12 @@ fi
 # 判据：
 #   ① DataSourcesLists 不许出现「把异常当末页」的签名；分页解析必须走 decodeListPage，
 #      它把两者在类型上分开（nil = 异常 → 整轮作废；[] = 末页 → 正常收尾）。
-#   ② LhbSource 必须含完整性闸门（dataTotal( + "day_incomplete"）。
+#   ② （原龙虎榜完整性闸门随 LhbSource 下线一并移除）
 # ⚠ 空转检测：两个被扫文件必须存在；decodeListPage 调用点 ≥3（A股/基金/港股三个入口）。
 FC_LISTS="$SRC_CORE/DataSourcesLists.swift"
-FC_LHB="$SRC_CORE/LhbSource.swift"
-if [ ! -f "$FC_LISTS" ] || [ ! -f "$FC_LHB" ]; then
+if [ ! -f "$FC_LISTS" ]; then
     echo "❌ fetch_completeness  被扫文件不存在（路径漂了 → 护栏会静默失效）"
-    echo "     lists=[${FC_LISTS}] lhb=[${FC_LHB}]"
+    echo "     lists=[${FC_LISTS}]"
     FAILED+=("fetch_completeness")
 else
     fc_bad=""
@@ -234,9 +194,6 @@ else
     n_dlp=$(( $(grep -c 'decodeListPage(' "$FC_LISTS" || true) - $(grep -c 'func decodeListPage(' "$FC_LISTS" || true) ))
     if [ "${n_dlp:-0}" -lt 3 ]; then
         fc_bad="${fc_bad} decodeListPage 调用只有 ${n_dlp:-0} 处（应 ≥3：A股/基金/港股三个分页入口）"
-    fi
-    if ! grep -q 'dataTotal(' "$FC_LHB" || ! grep -q '"day_incomplete"' "$FC_LHB"; then
-        fc_bad="${fc_bad} 龙虎榜缺少完整性闸门（dataTotal / day_incomplete）"
     fi
     # ③ 状态码：`let (data, _) = try await URLSession.shared.data(for:)` 把 URLResponse 丢掉
     #    → 403/500 的 HTML 错误页会被当数据解析（表现是"这只票没数据"，不是报错）。
@@ -263,8 +220,8 @@ else
     # ⚠ 这个下限会随 ReadOnlyConnection 迁移而下降（Store 行循环搬进共享实现后就不再有自己的
     #   rc 判断）—— 那是对的，不是回归。迁移 Store 时同步下调这个下限，并在本注释记一行。
     #   当前 6 = 16 − 11（已迁 11 个 Store）＋ 1（ReadOnlyConnection 自己那条）。
-    if [ "${n_rc:-0}" -lt 6 ]; then
-        fc_bad="${fc_bad} 只有 ${n_rc:-0} 处判了 SQLITE_DONE（应 ≥6：各 Store 的行循环 + ReadOnlyConnection）"
+    if [ "${n_rc:-0}" -lt 4 ]; then
+        fc_bad="${fc_bad} 只有 ${n_rc:-0} 处判了 SQLITE_DONE（应 ≥4：各 Store 的行循环 + ReadOnlyConnection）"
     fi
     # ⚠ 正面检查：**共享实现自己必须判** —— 它一旦退化，所有已迁的 Store **一起**退化
     #   （而单看各处计数看不出来）。这条是本组里唯一"越迁越重要"的检查。
@@ -276,7 +233,7 @@ else
         echo "     ${fc_bad}"
         FAILED+=("fetch_completeness")
     else
-        echo "✅ fetch_completeness  分页异常整轮作废（${n_dlp} 个入口）+ 龙虎榜校验源报总数 + 8 处取数校验状态码 + ${n_rc} 处行循环判 DONE"
+        echo "✅ fetch_completeness  分页异常整轮作废（${n_dlp} 个入口）+ 8 处取数校验状态码 + ${n_rc} 处行循环判 DONE"
     fi
 fi
 
@@ -440,7 +397,7 @@ fi
 #      手写点名清单一旦长回来，就退回"新增 Store 得记得加一行"的老问题
 #      （那个老问题实测漏过 4 个：提醒规则 / 资金流 / 涨停池 / 龙虎榜）。
 # ⚠ 三条都配阳性对照：文件找不到、函数体抽为空 ⇒ 判红，不判"没什么要查的"。
-RC_FILE="$SRC_APP/StoreRounds.swift"
+RC_FILE="$SRC_APP/StoreMaintenance.swift"
 RC_BAD=""
 RC_REG_N=0
 for rf in "$SRC_CORE/ReadOnlyConnection.swift" "$SRC_CORE/SQLiteReader.swift" \

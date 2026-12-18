@@ -7,33 +7,31 @@
 # 覆盖（**只剩这三类**）：
 #   core_unit        SelectedCore 与 SelectedApp 单元测试（`swift test`：数值口径 / 取值语义 / 参数契约 / UI 状态 / 分层）
 #                    —— 唯一还覆盖"引擎计算"的自动化
-#   自检类           sqlite_writer / history_replay / classify / limit_up_pool / alert /
-#                    pool_list / market_tag / chart_zoom / theme / audit_fixes / watch_group /
+#   自检类           sqlite_writer / classify / limit_up_pool / alert /
+#                    pool_list / market_tag / chart_zoom / theme / watch_group /
 #                    migration / diag_check / symbol_names
 #                    （验 Swift 侧行为契约，不比对任何历史期望值）
-#   静态护栏         guard_paths / param_source / theme_source / font_outlet /
+#   静态护栏         guard_paths / theme_source / font_outlet /
 #                    theme_accent / theme_tint / button_style / sh_var_brace / chart_param / sched_timer /
-#                    tune_timesafe / orb_layering / orb_whitelist /
+#                    orb_layering / orb_whitelist /
 #                    foreach_id_payload / alert_owner / alert_session /
 #                    alert_bell_hit / motion_whitelist / sched_no_text_state /
 #                    docs_no_test_count / syntax_check /
 #                    md_literal / fetch_completeness / docs_paths / a11y_absent /
 #                    install_signed / holding_precision / push2_throttled / toast_styled /
-#                    winrate_trend / holding_wording / log_level_prefix / version_sync / guard_count_sync /
+#                    holding_wording / log_level_prefix / version_sync / guard_count_sync /
 #                    suite_ran / readconn_close_cover / guard_doc_coverage / term_consistency /
 #                    sem_contrast / doc_baseline_numbers / host_fallback / plist_keys /
 #                    sidebar_notoggle / close_minimize / minute_volume_open / window_chrome /
 #                    signed_change / price_precision / bar_separation / no_zebra / table_geometry / row_cursor /
 #                    page_merge
-#                    （共 **53** 条，与 README / docs/功能说明.md 里写的数字一致；
+#                    （共 **50** 条，与 README / docs/功能说明.md 里写的数字一致；
 #                      guard_paths 是"护栏自身的护栏"—— 它只在失败时出声、没有 ✅ 行，
 #                      但同样独立产出 ❌，所以计入总数。改这条注释时**必须同步改那两份文档**。）
 #
 # ⚠ **按需审计驱动 —— 故意不进回归，在此登记**：
-#   `SelectedApp/Tools/compare_live_check.sh`  真实库 + 联网对比真实行情
 #   `SelectedApp/Tools/alert_realdb_check.sh`  需用户本机真实库
-#   `SelectedApp/Tools/param_calibrate_test.sh` 参数标定/验收，需真实库里的已评分历史
-#   —— 以上三者都**非 hermetic**（新机器 / CI 上没有那个库）→ 不能进回归，但必须在此登记。
+#   —— 非 hermetic（新机器 / CI 上没有那个库）→ 不能进回归，但必须在此登记。
 #      ⚠ 判据不是"有没有 ✅ 行"，而是**这个文件存不存在于本清单里**。跑法见各自脚本头部。
 #
 # 条数由 `guard_count_sync` 强制三处一致，并校验"三处数字 == `GUARD_NAMES` 的长度"。
@@ -91,12 +89,12 @@ strip_comments() { grep -vE '(^|:)[0-9]+:[[:space:]]*//'; }
 #   漏 ① → 本断言报红；漏 ② → 一致性断言报红。
 #   ⚠ 已知局限：加了护栏却不往数组里加 → 长度不变、断言仍通过，只能靠评审兜底。
 GUARD_NAMES=(
-    guard_paths param_source theme_source theme_accent theme_tint font_outlet sh_var_brace button_style
-    chart_param sched_timer tune_timesafe orb_layering orb_whitelist
+    guard_paths theme_source theme_accent theme_tint font_outlet sh_var_brace button_style
+    chart_param sched_timer orb_layering orb_whitelist
     foreach_id_payload alert_owner alert_session alert_bell_hit motion_whitelist
     sched_no_text_state docs_no_test_count syntax_check
     md_literal fetch_completeness docs_paths a11y_absent install_signed holding_precision
-    push2_throttled toast_styled winrate_trend holding_wording log_level_prefix version_sync guard_count_sync
+    push2_throttled toast_styled holding_wording log_level_prefix version_sync guard_count_sync
     suite_ran
     readconn_close_cover
     guard_doc_coverage

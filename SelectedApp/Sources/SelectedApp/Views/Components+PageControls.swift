@@ -127,24 +127,11 @@ struct PageActionBar<Content: View>: View {
                 .padding(.vertical, 6)
                 .background(Tok.tint(Sem.up, .block))
             }
-            // ⚠ 回放进行中必须让**每个页面**都知道（2026-10-16 审查 B6）：
-            //   `HistoryReplayMode` 是**进程级**开关 —— 它一打开，引擎侧的
-            //   `fetchTencentQuotes` / `fetchIndexQuote` / `runDate()` / `isTradingDay()`
-            //   全部改从历史库取数，而自选价与看板 hero 走的是另两条**不查该开关**的
-            //   直连路径（`QuoteAPI.batch` / `QuoteAPI.indexes`）。
-            //   原先全 App 只有「设置 › 历史回放」一张卡读这个状态，
-            //   于是回放跑的那几十分钟里，主窗口看起来与平时**完全一样**：
-            //   DateChip 仍是蓝色「最新」、判定与统计却按历史日市场环境算 ——
-            //   这是本项目可能造成误判的最大的一个静默态。
-            //   放在 `PageHeader`（主窗口与设置页共用）⇒ 一处加、处处有。
-            if Store.shared.busy.contains("replay") || Store.shared.busy.contains("replayDownload") {
+            if Store.shared.busy.contains("replayDownload") {
                 HStack(spacing: 6) {
-                    Image(systemName: "clock.arrow.circlepath")
+                    Image(systemName: "arrow.down.circle")
                         .foregroundStyle(Sem.warn)
-                    Text(HistoryReplayMode.isBusy
-                         ? "历史回放进行中（\(HistoryReplayMode.activeDay ?? "整段会话")）· 引擎取数走历史库，"
-                            + "行情与提醒仍为实时口径，两侧不同日"
-                         : "日K缓存下载中 · 期间请勿开始历史回放或手动写操作")
+                    Text("日K缓存下载中 · 已下载的部分不会重下，可随时取消")
                         .font(.caption)
                         .foregroundStyle(Sem.warn)
                         .lineLimit(2)
@@ -242,7 +229,7 @@ struct ActionBarButton: View {
     let title: String
     var icon: String = "arrow.clockwise"
     /// 次操作：设置/批量重跑这类辅助动作。**同一页最多一个 primary**
-    /// （指标筛选的「设置」、自选的「全量判定」都走这档，避免两颗实底蓝互相抢）。
+    /// （指标筛选的「设置」等次级操作走这档，避免两颗实底蓝互相抢）。
     var secondary = false
     var isBusy = false
     var isDisabled = false
@@ -284,22 +271,8 @@ private struct ActionBarButtonRole: ViewModifier {
     }
 }
 
-/// 未生成环节的空态提示（带预计生成时间；右上角操作栏已有手动按钮，这里不再重复放）
-/// compact：压缩占位高度（同页多空态一屏放下）；字号与各页 EmptyStateView 保持一致
-struct PendingStageView: View {
-    let stageName: String
-    let eta: String
-
-    var body: some View {
-        EmptyStateView(icon: "clock.badge.checkmark",
-                       title: "\(stageName)未生成",
-                       hint: "预计生成时间：\(eta)（自动执行，无需手动操作）",
-                       compact: true)
-    }
-}
-
 /// 最近记录跳转提示（今天模式下替代静默回退）
-/// lead：该环节的生成时机描述（按环节实际时点，对比是当天 15:02，预判/复盘是 T+1）
+/// lead：该日数据的生成时机描述
 struct RecentRecordHint: View {
     private let store = Store.shared
     var lead: String = "该记录将在 T+1 生成"

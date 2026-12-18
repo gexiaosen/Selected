@@ -11,10 +11,6 @@ import Foundation
 //   ② **排序值与显示值必须同一个算式**。持仓的市值/盈亏/盈亏率/回本以前只存在于
 //      视图侧的字符串格式化里；排序若自己再写一遍算式，两处迟早漂（换了排序值却和
 //      屏幕上对不上）。⇒ 算式收口成 `HoldingMetrics`，视图与排序都读它。
-//   ③ **判定列有意不可排**。动作词（买入 / 止盈卖出 / 止损卖出 / 清仓卖出 / 持有 /
-//      空仓观望 / 观察 / 回避）是分类量不是有序量：`Sem.actionColor` 把"买入"与
-//      "止盈卖出"归成同一支红，说明这套词里没有一条自洽的强弱轴。硬造 ordinal
-//      就是让读者猜"为什么卖出排在买入后面"⇒ 不给排序键。
 
 /// 持仓派生指标（**唯一算式**：视图显示与表头排序都读它）
 public struct HoldingMetrics: Sendable {
@@ -42,7 +38,7 @@ public struct HoldingMetrics: Sendable {
 }
 
 public enum WatchSortKey: String, CaseIterable, Hashable, Sendable {
-    case price, score
+    case price
     // 行情指标（与视图侧 `WatchColumn` 一一对应）
     case change, changePct, turnoverRate, amplitude, volumeRatio, volume, turnover
     // 持仓专有（与视图侧 `HoldingColumn` 一一对应）
@@ -72,9 +68,6 @@ public enum WatchSort {
     public static func value(row: WatchItemRow, live: StockQuote?, key: WatchSortKey) -> Double? {
         switch key {
         case .price:        return live?.currentPrice
-        case .score:        // 库里"没判过"与"判了 0 分"同形（score 缺省 0）⇒ 用 hasAction 区分，
-                            // 没判过的沉底，别混进"最低分"
-            return row.hasAction ? Double(row.score) : nil
         case .change:       return live?.change
         case .changePct:    return live?.changePercent
         case .turnoverRate: return live?.turnoverRate

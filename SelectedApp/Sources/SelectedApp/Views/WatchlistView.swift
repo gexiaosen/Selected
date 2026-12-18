@@ -3,9 +3,9 @@ import SwiftTradingView
 import SelectedCore
 
 // MARK: - 自选页 v2：上方分组栏 + 下方分组股票列表（+持仓特殊视图）
-// 数据链：SQLite 直读分组/自选/判定 → 引擎 watch-judge（14:50 定时 + 行内单股手动）
-// → 盘中批量行情轮询（列表实时价 + 盈亏计算 + 目标/止损触碰提醒）
-// 点击股票行 → StockDetailSheet 详情弹窗（行情 + K线 + 今日判定）
+// 数据链：SQLite 直读分组/自选/持仓
+// → 盘中批量行情轮询（列表实时价 + 盈亏计算 + 提醒）
+// 点击股票行 → StockDetailSheet 详情弹窗（行情 + K线 + 指标）
 
 struct WatchlistView: View {
     /// ⚠ module-internal（从 `private` 放宽）：持仓段拆到 `WatchlistHoldingSection.swift` 后
@@ -32,7 +32,6 @@ struct WatchlistView: View {
     @State var holdShares = ""
     /// 提醒编辑弹窗目标（nil = 关）
     @State var alertEditTarget: AlertEditTarget?
-    /// 单股判定中（行内 spinner）
     /// 鼠标悬停的行（代码）：整块高亮 + 补出「持仓/移出」两个行内按钮。
     /// 用"离开时只在仍指向自己才清空"的写法，避免快速掠过时 onHover(false) 后到把新行清掉
     @State var hoveredRow: String?
@@ -99,12 +98,6 @@ struct WatchlistView: View {
     var body: some View {
         VStack(spacing: 0) {
             PageActionBar {
-                ActionBarButton(title: "全量判定", icon: "circle.hexagongrid", secondary: true,
-                                isBusy: store.busy.contains("watch"),
-                                isDisabled: store.watchItems.isEmpty) {
-                    store.runWatchJudge()
-                }
-                .help("对全部自选执行今日判定（市场灯 → 打分 → 持仓）；每日 \(ScheduleTimes.shared.clock("watch")) 自动执行")
                 ActionBarButton(title: "区间预测", icon: "scope",
                                 helpText: "手动输入股票代码，估算次日高低点区间（统计估计，非预测承诺）") {
                     showForecast = true
@@ -193,7 +186,7 @@ struct WatchlistView: View {
             Button("取消", role: .cancel) {}
         } message: {
             let g = store.watchGroups.first { $0.id == showDeleteConfirm }
-            Text("将删除「\(g?.name ?? "")」及组内 \(g?.stockCount ?? 0) 只自选股，判定历史保留。此操作不可撤销。")
+            Text("将删除「\(g?.name ?? "")」及组内 \(g?.stockCount ?? 0) 只自选股，相关提醒会一并清理。此操作不可撤销。")
         }
         .alert(rowRemoval?.isHolding == true ? "清仓确认" : "移出自选", isPresented: Binding(
             get: { rowRemoval != nil },
@@ -213,7 +206,7 @@ struct WatchlistView: View {
                 //   而真正不可撤销的「删除分组」（`deleteWatchGroup` 无 undo）仍照实写。
                 Text(r.isHolding
                      ? "将清空「\(r.name)」的成本与持有数量（从持仓视图移出），自选列表保留，可按 ⌘Z 撤销。"
-                     : "将把「\(r.name)」从自选移除，判定历史保留，可按 ⌘Z 撤销。")
+                     : "将把「\(r.name)」从自选移除（相关提醒一并清理），可按 ⌘Z 撤销。")
             }
         }
     }

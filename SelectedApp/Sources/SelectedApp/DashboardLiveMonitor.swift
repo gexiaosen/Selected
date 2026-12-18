@@ -81,7 +81,6 @@ final class DashboardLiveMonitor {
 
         let store = Store.shared
         guard !store.previewMode else { return }
-        guard !HistoryReplayMode.isBusy else { return }
         let now = Date()
         guard !ChinaTime.isWeekend(now) else { return }
         guard store.isDashboardToday else { return }

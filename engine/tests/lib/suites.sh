@@ -77,25 +77,6 @@ out=$(bash "$ROOT/SelectedApp/Tools/writer_test.sh" 2>&1)
     fi
 fi
 
-# 历史回放真实库自检（隔离规则 / reviews.scan_mode 的 DEFAULT 语义 / 断点续传 / secid 口径；
-# 库在 $TMP 现造，全程离线）
-# 必须在真库上：这些断言要真连接与可切换的数据目录，而 XCTest 里换数据目录会写错库
-# （PhaseStore / SQLiteWriter 的句柄是进程级缓存的）。
-if command -v swiftc >/dev/null 2>&1 && [ -f "$ROOT/SelectedApp/Tools/history_replay_test.sh" ]; then
-    RAN+=("1")   # 套件登记（末尾校验「实际跑了几个」）
-out=$(bash "$ROOT/SelectedApp/Tools/history_replay_test.sh" 2>&1)
-    code=$?
-    summary=$(printf '%s\n' "$out" | grep -E '全部通过|检查 [0-9]+ 项|❌' | tail -1 \
-        | sed 's/^✅ history_replay *//')
-    if [ "$code" -eq 0 ]; then
-        echo "✅ history_replay $summary"
-    else
-        echo "❌ history_replay 失败"
-        printf '%s\n' "$out" | grep -E '^   |❌' | head -10 | sed 's/^/     /'
-        FAILED+=("history_replay")
-    fi
-fi
-
 # 分类标签真实库自检（指数成份 / 基本面：建表 / 整表替换 / 反查 / 下界护栏 / 清空；全程离线）
 # 必须在真库上：核心不变量「抓回来的数量不够就不写库」要读回旧数据证明"一条没动"。
 # ⚠ 抓取闭包由驱动注入，本项不打网络。
@@ -227,20 +208,6 @@ if command -v swiftc >/dev/null 2>&1 && [ -f "$ROOT/SelectedApp/Tools/migration_
         echo "$out"
         echo "❌ migration    schema 迁移自检失败（exit ${code}）"
         FAILED+=("migration")
-    fi
-fi
-
-if command -v swiftc >/dev/null 2>&1 && [ -f "$ROOT/SelectedApp/Tools/audit_fixes_test.sh" ]; then
-    RAN+=("1")   # 套件登记（末尾校验「实际跑了几个」）
-out=$(bash "$ROOT/SelectedApp/Tools/audit_fixes_test.sh" 2>&1)
-    code=$?
-    summary=$(printf '%s\n' "$out" | grep -E '^✅|^❌' | tail -1)
-    if [ "$code" -eq 0 ]; then
-        echo "✅ audit_fixes    $summary"
-    else
-        echo "❌ audit_fixes    失败"
-        printf '%s\n' "$out" | grep -E '^   ❌|^❌' | head -10 | sed 's/^/     /'
-        FAILED+=("audit_fixes")
     fi
 fi
 

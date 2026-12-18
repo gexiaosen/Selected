@@ -64,8 +64,7 @@ enum VisualSnapshot {
             }
             try? await Task.sleep(for: .seconds(0.8))
 
-            for page in [Page.dashboard, .results, .indicators, .predict, .review,
-                         .board, .watch, .params, .history] {
+            for page in [Page.dashboard, .rotation, .indicators, .board, .watch, .etf] {
                 try? await Task.sleep(for: .seconds(0.6))
                 if await selectPage(page, label: page.rawValue) {
                     await snap(window: window, to: out, name: page.rawValue)
@@ -73,7 +72,7 @@ enum VisualSnapshot {
                     await snap(window: window, to: out, name: "BADPAGE-\(page.rawValue)")
                 }
                 // 窄窗口另外抓两张（页面下界 920×560）
-                if page == .dashboard || page == .results {
+                if page == .dashboard {
                     window.setFrame(NSRect(x: 80, y: 80, width: 920, height: 560), display: true)
                     try? await Task.sleep(for: .seconds(1.0))
                     await snap(window: window, to: out, name: "min-\(page.rawValue)")

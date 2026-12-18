@@ -88,49 +88,6 @@ enum WatchColumn: String, CaseIterable, Identifiable {
     }
 }
 
-// MARK: - 选股结果页的列（数据源是 ScanPick，不是 StockQuote）
-
-extension WatchColumn {
-    /// 选股结果页能用的列 —— **只含 `ScanPick` 真有的字段**。
-    ///
-    /// ⚠⚠ **命名撞车，映射时必须逐个核对**（本扩展最容易出错的地方）：
-    ///   · `WatchColumn.turnover` = **成交额**（万元）→ 对应 `ScanPick.amount`
-    ///   · `ScanPick.turnover`    = **换手率**（%）  → 对应 `WatchColumn.turnoverRate`
-    ///   —— 两个类型里 `turnover` 含义**相反**，绝不能按名字直连。
-    ///
-    /// ⚠ **不在本列表里的两个是有意排除，不是遗漏**：
-    ///   · `.change`（涨跌额）：`picks` 表没存，且**不许自算** —— 项目契约是
-    ///     "涨跌额来源缺失必须回落 0，不许用「现价−昨收」反推"（反推在除权日会给出错误数字）
-    ///   · `.volume`（成交量）：`picks` 表只存 `amount`（成交额），没存股数
-    static let scanResultColumns: [WatchColumn] = [
-        .changePct, .turnoverRate, .amplitude, .volumeRatio, .turnover,
-    ]
-
-    /// 从**选股结果**取值（格式与 `text(_ q: StockQuote?)` 对齐，两页视觉一致）
-    func text(pick: ScanPick) -> String {
-        switch self {
-        case .changePct:    return String(format: "%+.2f%%", pick.changePct)
-        // ⚠ ScanPick.turnover 是**换手率**（见上方命名撞车说明）
-        case .turnoverRate: return String(format: "%.2f%%", pick.turnover)
-        case .amplitude:    return String(format: "%.2f%%", pick.amplitude)
-        case .volumeRatio:  return String(format: "%.2f", pick.volumeRatio)
-        // ⚠ ScanPick.amount 才是**成交额**
-        case .turnover:     return StockFmt.turnover(pick.amount)
-        case .change, .volume:
-            // 不支持的列（见 scanResultColumns 的说明）—— 显示占位，不编一个数出来
-            return "—"
-        }
-    }
-
-    /// 涨跌类随行情红绿（A股红涨绿跌）；其余中性
-    func color(pick: ScanPick) -> Color {
-        switch self {
-        case .changePct: return Sem.pnl(pick.changePct)
-        default:         return .primary
-        }
-    }
-}
-
 // MARK: - 持仓页可选指标列（自选指标 + 持仓专属）
 
 /// 持仓页列 = 自选 7 指标列 + 持仓 6 专属列，共 13 个可选项。

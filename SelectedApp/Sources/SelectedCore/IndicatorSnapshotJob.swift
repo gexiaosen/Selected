@@ -3,21 +3,21 @@ import Foundation
 /// 指标快照的**收盘后日更任务**。
 ///
 /// ## 为什么单独一个 job
-/// 与 `FundFlowJob` 同理：收盘后时点数据、独立状态、失败不牵连复盘/迭代。
+/// 收盘后时点数据、独立状态、失败不牵连其它任务。
 /// 快照值可由"历史K线 + 当日行情"重算，但**历史时点的名次不可重取**
 /// （今天的 MACD 金叉列表，明天回看要用今天落库的快照）—— 所以落库。
 ///
 /// ## 数据源架构（两道拼合，单位贯通"手"）
-///   · 历史窗口：`history.sqlite3` `daily_bars`（volume=手，仅由设置页"回放"写入）
+///   · 历史窗口：`history.sqlite3` `daily_bars`（volume=手，由设置页「历史日K缓存」下载）
 ///   · 今日 bar：收盘后全市场 quote 合成（`EngineQuote` 的 volume 本就是**手**，
 ///     **不 ×100** —— `EngineIndicators.appendTodayBar` 是引擎"股"单位体系，不可复用）
 ///   · 停牌/无有效报价 → 今日 bar 造不出来 → **整行不写**（陈旧值冒充今日是禁区）
 ///
 /// ## ⚠ 新鲜度闸门（历史库可能整体滞后或为空）
-/// 缺口 = 指数日历（`indexDays(sh000001)`，回放同源）里落在
-/// 「个股最后缓存日, 今日」开区间的交易日数。>1 或库空 → `data_insufficient`，
-/// 文案**指向"设置页执行回放"**（这是需要用户动作的失败，调度器自动重试补不出来）。
-/// 已知盲区（有意接受）：回放整体停摆时个股/指数同日同旧，缺口恒 0 —— 那时
+/// 缺口 = 指数日历（`indexDays(sh000001)`）里落在
+/// 「个股最后缓存日, 今日」开区间的交易日数。>1 或库空 → 数据不足，
+/// 文案**指向"设置页下载历史日K缓存"**（这是需要用户动作的失败，调度器自动重试补不出来）。
+/// 已知盲区（有意接受）：缓存整体停摆时个股/指数同日同旧，缺口恒 0 —— 那时
 /// 指标窗口含"洞"，与个股长期停牌同类；筛选页按 `trade_date` 展示入库日自证新鲜度。
 ///
 /// ## 幂等
@@ -31,31 +31,31 @@ public enum IndicatorSnapshotJob {
 
     /// 失败原因（`LocalizedError` → `Scheduler` 取 `errorDescription` 作重试原因文案）
     public enum Failure: LocalizedError {
-        /// 历史K线库为空（从没跑过回放）
+        /// 历史K线库为空（从没下载过日K缓存）
         case historyEmpty
         /// 历史K线库滞后（缺口 > 1 个交易日）
         case historyStale(latest: String, today: String, gapDays: Int)
-        /// 全市场行情覆盖率不足（同扫描口径 `ScanRunner.minQuoteCoverage`）
+        /// 全市场行情覆盖率不足（同扫描口径 `DataQualityGate.minQuoteCoverage`）
         case lowCoverage(ratio: Double, requested: Int, returned: Int)
 
         public var errorDescription: String? {
             switch self {
             case .historyEmpty:
                 // ⚠ 不写"稍后重试"：重试补不出历史，要的是用户去设置页动作
-                return "历史K线库为空，指标窗口算不出来 —— 请到 设置 › 历史回放 下载日K缓存后重试"
+                return "历史K线库为空，指标窗口算不出来 —— 请到 设置 › 数据 › 历史日K缓存 下载后重试"
             case .historyStale(let latest, let today, let gapDays):
                 return "历史K线库滞后（最新 \(latest)，期望 \(today)，缺 \(gapDays) 个交易日）——"
-                    + "请到 设置 › 历史回放 补下后重试"
+                    + "请到 设置 › 数据 › 历史日K缓存 补下后重试"
             case .lowCoverage(let ratio, let requested, let returned):
                 return "全量行情覆盖率仅 \(DataSources.pct1(ratio))（请求 \(requested) / 返回 \(returned)），"
-                    + "低于阻断阈值 \(ScanRunner.minQuoteCoverage)，本轮不落库"
+                    + "低于阻断阈值 \(DataQualityGate.minQuoteCoverage)，本轮不落库"
             }
         }
     }
 
     /// 收盘后跑一次：闸门 → 读窗口 → 合成今日 bar → 全指标末值 → 整日重插。
     ///
-    /// - Returns: `status` = `ok` / `not_trading_day`（后者不抛错，同 `FundFlowJob` 约定）
+    /// - Returns: `status` = `ok` / `not_trading_day`（后者不抛错，同其它收盘任务的约定）
     /// - Throws: `Failure`（可重试类失败，由调度器补跑窗口处理）
     /// - Parameter shouldStop: 取消检查闭包（审查 #12）：行情批处理与落库前各读一次，
     ///   `Scheduler.stop()` 置位取消盒后不再取数、不再写库。
@@ -74,7 +74,7 @@ public enum IndicatorSnapshotJob {
         let stockDays = HistoryBarStore.tradingDays()
         guard let lastCached = stockDays.last else { throw Failure.historyEmpty }
         let calendar = TradingCalendar(days: HistoryBarStore.indexDays(
-            symbol: HistoryReplayJob.indexSymbols[0]))
+            symbol: HistoryBarDownloader.indexSymbols[0]))
         let gap = Self.gapDays(calendar: calendar, lastCached: lastCached, today: today)
         guard gap <= 1 else {
             throw Failure.historyStale(latest: lastCached, today: today, gapDays: gap)
@@ -86,7 +86,7 @@ public enum IndicatorSnapshotJob {
         let req = stat["requested"] as? Int ?? rawQuotes.count
         let got = stat["returned"] as? Int ?? rawQuotes.count
         let ratio = stat["ratio"] as? Double ?? (req > 0 ? PyMath.round(Double(got) / Double(req), 4) : 0)
-        guard ratio >= ScanRunner.minQuoteCoverage else {
+        guard ratio >= DataQualityGate.minQuoteCoverage else {
             throw Failure.lowCoverage(ratio: ratio, requested: req, returned: got)
         }
 
@@ -100,6 +100,8 @@ public enum IndicatorSnapshotJob {
         // ⑤ 逐只：合成今日 bar → 全指标末值。无今日 bar（停牌/脏报价）整行不写。
         var rows: [IndicatorSnapshotStore.Row] = []
         rows.reserveCapacity(historyByCode.count)
+        var todayBars: [HistoryBar] = []
+        todayBars.reserveCapacity(historyByCode.count)
         for (code, cached) in historyByCode {
             guard let raw = rawQuotes[code] else { continue }
             let quote = EngineQuote(json: raw)
@@ -109,6 +111,7 @@ public enum IndicatorSnapshotJob {
             var bars = cached
             if Self.shouldAppendToday(lastCachedDay: bars.last?.day ?? "", today: today) {
                 bars.append(todayBar)
+                todayBars.append(Self.makeCacheBar(from: todayBar))
             }
             rows.append(IndicatorSnapshotStore.Row(code: code, values: Self.snapshotValues(bars: bars)))
         }
@@ -118,8 +121,19 @@ public enum IndicatorSnapshotJob {
 
         // ⑥ 整日重插 + 日志 —— 取消检查（审查 #12）：退出时不再写库
         if shouldStop() { return ["status": "cancelled", "date": today] }
-        let stamp = PhaseStore.nowStamp()
+        let stamp = ChinaTime.stamp()
         let saved = try IndicatorSnapshotStore.saveDay(date: today, rows: rows, at: stamp)
+        // 自维护日K缓存：把当日合成 bar 写回 history.sqlite3，下次快照无需手动重下。
+        // 指数日历也顺手补一根（失败不影响快照结果，缺了下次仍可正常算）。
+        var cacheSaved = 0
+        do {
+            cacheSaved = try HistoryBarStore.save(todayBars)
+            let idxBars = HistoryBarsSource.fetchIndex(
+                HistoryBarDownloader.indexSymbols[0], beg: today, end: today)
+            if !idxBars.isEmpty { try HistoryBarStore.saveIndex(idxBars) }
+        } catch {
+            DataSources.logDataSource("indsnap", "history_cache_writeback_fail", "\(error)")
+        }
         let elapsed = Date().timeIntervalSince(started)
         DataSources.logDataSource("indsnap", "indsnap_ok",
                                   "\(today) 落库 \(saved) 只（行情源 \(source)，"
@@ -128,6 +142,7 @@ public enum IndicatorSnapshotJob {
             "status": "ok",
             "date": today,
             "saved": saved,
+            "cache_bars": cacheSaved,
             "window_from": beg,
             "quote_source": source,
             "elapsed_sec": elapsed,
@@ -142,7 +157,7 @@ public enum IndicatorSnapshotJob {
         calendar.days.filter { $0 > lastCached && $0 < today }.count
     }
 
-    /// 是否追加今日 bar：缓存末根**已经含今日**（回放抓到当天）→ 不追加，防双计。
+    /// 是否追加今日 bar：缓存末根**已经含今日** → 不追加，防双计。
     public static func shouldAppendToday(lastCachedDay: String, today: String) -> Bool {
         lastCachedDay < today
     }
@@ -160,6 +175,15 @@ public enum IndicatorSnapshotJob {
                           volume: quote.volume, amount: quote.amount,
                           amplitude: quote.amplitude, changePct: quote.changePct,
                           turnover: quote.turnover)
+    }
+
+    /// 写回 `history.sqlite3` 用的规范化 bar：`daily_bars.amount` 是东财口径「元」，
+    /// 而行情 quote 的 amount 是「万元」—— 写回前统一换算，避免两套单位混存。
+    public static func makeCacheBar(from b: HistoryBar) -> HistoryBar {
+        HistoryBar(code: b.code, day: b.day, open: b.open, close: b.close,
+                   high: b.high, low: b.low, volume: b.volume,
+                   amount: b.amount * 10_000, amplitude: b.amplitude,
+                   changePct: b.changePct, turnover: b.turnover)
     }
 
     /// 全指标末值 → 列名字典（键必须与 `IndicatorSnapshotStore.columns` 双向一致，

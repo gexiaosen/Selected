@@ -71,9 +71,7 @@ public enum TradingCalendarSource {
     /// 某一月的日历；取不到（未发布 / 网络失败 / 形状非法）返回 `nil`。
     public static func calendar(forMonth month: String) -> MonthCalendar? {
         guard isMonthString(month) else { return nil }
-        // fixture / 回放：不发请求（理由见文件头）。回放判据用 `isBusy`（跨会话也拦），
-        // 与 `HistoryReplayMode` 自己写的纪律一致。
-        guard DataSources.fixtureDir == nil, !HistoryReplayMode.isBusy else { return nil }
+        guard DataSources.fixtureDir == nil else { return nil }
         let key = "szse_cal|\(month)"
         if let hit: MonthCalendar = DataSources.cacheGet(key, ttl: cacheTTL) { return hit }
         defer { DataSources.throttleAfterNetwork() }

@@ -33,43 +33,62 @@ extension SettingsView {
     private var diagStore: DataSourceLogStore { diagStoreRef }
 
 
-    var diagnosticsCard: some View {
-        // ⚠ `diagTick` 只为建立依赖：读它就等于声明"本视图依赖 Store 的刷新"，
-        //   但它本身不进 UI（否则会显示一个无意义的数字）。
+    /// 数据健康卡下半部：取数日志摘要 + 默认折叠的原始日志。
+    var diagnosticsSection: some View {
         let _ = diagTick
-        return Card("数据源诊断", subtitle: "取数日志 · 库内保留 30 天") {
-            VStack(alignment: .leading, spacing: 10) {
-                summaryRow
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Text("取数日志").font(.callout.bold())
+                Text("库内保留 30 天").font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+            summaryRow
 
-                if let err = diagStore.loadError {
-                    // 表不存在与「查询失败」要分开说 —— 前者的解法是「去跑迁移」
-                    Text(err)
-                        .font(.caption)
-                        .foregroundStyle(Sem.warn)
-                } else if diagStore.loadedAt == nil {
-                    // ⚠ "没有"与"没查"不能长得一样：用户**还没点「加载日志」**时
-                    //   不能无条件写「暂无日志（数据源还没被调用过）」—— 这正是本卡要消灭的歧义。
-                    HStack(spacing: 6) {
-                        if diagStore.isLoading {
-                            ProgressView().controlSize(.small)
-                            Text("正在读取…").font(.caption).foregroundStyle(.secondary)
-                        } else {
-                            Text("点上方「加载日志」查看最近 \(DataSourceLogStore.defaultLimit) 条取数日志。")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                } else {
-                    filterBar
-                    if diagStore.entries.isEmpty {
-                        Text(diagStore.diagFilter.isEmpty
-                             ? "暂无日志（数据源还没被调用过）"
-                             : "该筛选下没有记录")
-                            .font(.caption).foregroundStyle(.secondary)
+            if let err = diagStore.loadError {
+                Text(err)
+                    .font(.caption)
+                    .foregroundStyle(Sem.warn)
+            } else if diagStore.loadedAt == nil {
+                HStack(spacing: 6) {
+                    if diagStore.isLoading {
+                        ProgressView().controlSize(.small)
+                        Text("正在读取…").font(.caption).foregroundStyle(.secondary)
                     } else {
-                        logList
-                        loadOlderButton
+                        Text("点上方「加载日志」查看最近 \(DataSourceLogStore.defaultLimit) 条取数日志。")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+            } else {
+                DisclosureGroup(isExpanded: $showDiagLogs) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        filterBar
+                        if diagStore.entries.isEmpty {
+                            Text(diagStore.diagFilter.isEmpty
+                                 ? "暂无日志（数据源还没被调用过）"
+                                 : "该筛选下没有记录")
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            logList
+                            loadOlderButton
+                        }
+                    }
+                    .padding(.top, 8)
+                } label: {
+                    Text("原始日志（\(diagStore.entries.count) 条）")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    /// 自检 + 诊断合并成一张卡：自检看“现在能不能用”，日志看“过去出了什么事”。
+    var combinedDataCard: some View {
+        Card("数据健康", subtitle: "数据源自检 · 取数日志") {
+            VStack(alignment: .leading, spacing: 12) {
+                selftestSection
+                Divider()
+                diagnosticsSection
             }
         }
     }

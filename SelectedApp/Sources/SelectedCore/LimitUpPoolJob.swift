@@ -4,7 +4,7 @@ import Foundation
 ///
 /// ## 为什么单独一个 job，而不是塞进 `PhaseReview`
 ///
-/// 与 `LhbJob` / `FundFlowJob` 同一理由：
+/// 与 `BoardHeatJob` / `EtfRotationJob` 同一理由：
 ///   · **不给扫描轮次加失败点** —— 涨停池是收盘后的时点数据，独立任务 ⇒ 独立状态 ⇒
 ///     它挂了不会把 `review` / `iterate` 带成红色。
 ///   · **不进总分** —— 本文件不产出任何参与评分/判定的字段。
@@ -24,7 +24,7 @@ import Foundation
 ///
 /// ## ⚠ 回看补漏
 ///
-/// 与 `LhbJob` 同一套：App 当天没开着 / 抓取失败时，回看最近几个交易日，
+/// App 当天没开着 / 抓取失败时，回看最近几个交易日，
 /// 补上"**库里还没有**"的那一天。因为源只覆盖 10 余天，丢一天就少一天。
 public enum LimitUpPoolJob {
 
@@ -88,7 +88,7 @@ public enum LimitUpPoolJob {
         let saved: Int
         do {
             saved = try LimitUpPoolStore.saveDay(date: picked.day, records: picked.records,
-                                                 at: PhaseStore.nowStamp())
+                                                 at: ChinaTime.stamp())
         } catch {
             throw Failure.fetchFailed("落库失败：\(error)")
         }
@@ -98,7 +98,7 @@ public enum LimitUpPoolJob {
         let top = picked.records.max { $0.boards < $1.boards }
         let broken = picked.records.filter { $0.brokenCount > 0 }.count
         let elapsed = Date().timeIntervalSince(started)
-        // ⚠ 收盘后各 Job（龙虎榜/资金流/涨停池/板块热度）事件名**各自独立**，
+        // ⚠ 收盘后各 Job（涨停池/板块热度/ETF 轮动/指标快照）事件名**各自独立**，
         //   不要共用 `daily_ok` —— 它与"日K"毫无关系，诊断页按事件筛选会误导排障。
         DataSources.logDataSource("limitup", "limitup_ok",
                       "\(picked.day) 落库 \(saved) 条（最高 \(maxBoards) 连板，"

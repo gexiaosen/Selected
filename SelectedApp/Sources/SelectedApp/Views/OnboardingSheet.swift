@@ -28,7 +28,7 @@ struct OnboardingSheet: View {
                 switch page {
                 case 0: welcomePage
                 case 1: schedulePage
-                case 2: signalPage
+                case 2: rulesPage
                 default: startPage
                 }
             }
@@ -87,15 +87,15 @@ struct OnboardingSheet: View {
                 .font(AppFont.glyph(52))
                 .foregroundStyle(Sem.brand)
             VStack(spacing: 8) {
-                Text("Selected · A股尾盘量化选股").font(.title2.bold())
-                Text("全自动跑完「选股 → 验证 → 复盘」闭环，你只做决策")
+                Text("Selected · 市场观察与 ETF 轮动").font(.title2.bold())
+                Text("ETF 轮动、自选持仓、指标筛选与板块热度，集中在一个本地工作台")
                     .font(.callout).foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: 12) {
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("尾盘买入 · 次日午前卖出").font(.callout.bold())
-                        Text("系统只找「尾盘走强、次日大概率高开」的标的，纪律口径目标 +1.5%~2%")
+                        Text("周频 ETF 动量轮动").font(.callout.bold())
+                        Text("每周按收盘信号给出目标持仓，按手里的钱无脑买入或调仓即可")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 } icon: {
@@ -104,7 +104,7 @@ struct OnboardingSheet: View {
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("本地运行 · 数据不出机器").font(.callout.bold())
-                        Text("行情直连腾讯/新浪，选股库存在本机，无云端依赖")
+                        Text("行情直连公开数据源，数据保存在本机，无云端依赖")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 } icon: {
@@ -113,7 +113,7 @@ struct OnboardingSheet: View {
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("菜单栏常驻 · 不值守").font(.callout.bold())
-                        Text("到点自动执行全流程，完成弹通知；关窗口不影响调度")
+                        Text("到点自动抓取行情与信号，完成弹通知；关窗口不影响调度")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 } icon: {
@@ -150,83 +150,36 @@ struct OnboardingSheet: View {
         }
     }
 
-    /// 轮次行**按 `RoundPlan` 派生**（措辞按**位置**取：首轮 / 中间轮 / 末轮）。
-    /// ⚠ 写死三行的话，加第 4 轮后引导页永远只教三轮 —— 而引导页是用户建立心智模型的地方，
-    ///   "教少了"不会报错，只会让用户以为系统就这个节奏。
-    private static var roundRows: [(key: String, title: String, detail: String)] {
-        RoundPlan.slots.enumerated().map { i, num in
-            (RoundPlan.roundKey(num), "\(RoundPlan.ordinal(num))扫描",
-             i == 0 ? "全市场 ~5000 只筛选 + 打分"
-             : i == RoundPlan.count - 1 ? "末轮扫描，随行情逐轮趋紧"
-             : "同口径复扫，观察信号持续性")
-        }
-    }
-
-    /// ⚠ 时刻不写死：只存任务 key + 文案，时刻在渲染时从 `ScheduleTimes.shared.clock(key)` 取 ——
-    ///   用户改了调度设置后引导页必须跟着变，否则引导教的是错的时刻（比没有引导更糟）。
-    /// ⚠ **末轮扫描**与自选判定拆成两行：默认值相同，但用户可以把它们改成不同时刻，
-    ///   合成一行就只能显示其中一个。
+    /// 时刻不写死：只存任务 key + 文案，时刻在渲染时从 `ScheduleTimes.shared.clock(key)` 取。
     private static let timeline: [(key: String, title: String, detail: String)] = [
-        ("predict", "早盘预判", "对昨日选股给出红黄绿灯与逐标的卖出策略"),
-        ("verify", "盘中验证", "盘中快照统计昨日信号的真实胜率"),
-    ] + roundRows + [
-        ("watch", "全量判定", "对自选股执行三层判定并推送触碰提醒"),
-        ("compare", "三轮对比", "汇总三轮，分类最强/持续/脉冲信号"),
-        ("review", "收盘复盘", "四层胜率 + 预判准确度评分"),
-        ("iterate", "三天迭代", "每 3 个有效交易日输出偏差模式洞察"),
+        ("boardheat", "板块热度", "汇总当日领涨板块与涨跌幅排名"),
+        ("etfrot", "ETF 轮动", "计算本周目标持仓，结果自动同步到自选持仓"),
+        ("limitup", "涨停池", "记录涨停个股与连板高度"),
+        ("indsnap", "指标快照", "落库全市场技术指标快照，供指标筛选使用"),
     ]
 
-    // MARK: 第 3 页 · 信号纪律
+    // MARK: 第 3 页 · 轮动规则
 
-    private var signalPage: some View {
-        onboardingPage("怎么读信号", subtitle: "只操作经三轮确认的持续信号，是本系统的核心纪律") {
+    private var rulesPage: some View {
+        onboardingPage("ETF 轮动怎么读", subtitle: "固定规则、不开放调参；每期只给一份目标持仓") {
             VStack(alignment: .leading, spacing: 12) {
-                // 信号类型
-                HStack(spacing: 8) {
-                    SignalTag(type: .strongest)
-                    SignalTag(type: .consensus)
-                    SignalTag(type: .pulse)
-                    SignalTag(type: .unverified)
-                }
-                Text("最强 = 三轮均一档（优先操作）｜持续 = 三轮均入档｜脉冲 = 非全轮入选（谨慎）｜未验证 = 轮次不足（按脉冲对待）")
-                    .font(.caption).foregroundStyle(.secondary)
+                ruleRow("市场闸门", "沪深300ETF 收盘在 MA120 上方才开闸；否则 100% 国债ETF")
                 Divider()
-                // 打分体系
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("打分体系（0-100+ 加权分）").font(.callout.bold())
-                    HStack(spacing: 12) {
-                        // ⚠ 档位与**当前默认版本**（backtest_v1_3_0：tier1_min=85 / tier2_min=60 /
-                        //   tier_lock=49）一致；换默认参数版本时需同步这里（教学页不动态取数）。
-                        scoreChip("≥85 买入", Sem.up)
-                        scoreChip("60-84 观察", Sem.warn)
-                        scoreChip("<60 回避", Sem.down)
-                    }
-                    Text("均线未多头排列的高分票会被纪律锁进三档（显示原始分），档位代表资格而非仅分数")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+                ruleRow("动量排序", "39 只股票 ETF 按 60 日动量排名，取前 3 名等权")
                 Divider()
-                // 大盘灯
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("大盘灯（一票否决）").font(.callout.bold())
-                    HStack(spacing: 12) {
-                        LightBadge(level: .green)
-                        LightBadge(level: .yellow)
-                        LightBadge(level: .red)
-                    }
-                    Text("红灯 = 大盘连跌 ≥2 日，全部标的空仓观望，不给买入点")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+                ruleRow("波动控仓", "股票仓位 = min(100%, 20% ÷ 近 20 日年化波动)，其余配国债ETF")
+                Divider()
+                ruleRow("执行口径", "收盘出信号，下一交易日执行；已计入万 0.8 佣金（免 5）")
             }
             .padding(.horizontal, 8)
         }
     }
 
-    private func scoreChip(_ text: String, _ color: Color) -> some View {
-        Text(text)
-            .font(.caption.bold())
-            .foregroundStyle(color)
-            .padding(.horizontal, 10).padding(.vertical, 3)
-            .background(Tok.tint(color), in: Capsule())
+    private func ruleRow(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.callout.bold())
+            Text(detail).font(.caption).foregroundStyle(.secondary)
+        }
     }
 
     // MARK: 第 4 页 · 开始使用
@@ -237,7 +190,7 @@ struct OnboardingSheet: View {
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("允许通知").font(.callout.bold())
-                        Text("扫描完成、买入/卖出信号、自选止盈止损提醒都走系统通知；若刚才弹出的授权窗口点了拒绝，可到 系统设置 → 通知 中重新开启")
+                        Text("定时任务完成、自选提醒都走系统通知；若刚才弹出的授权窗口点了拒绝，可到 系统设置 → 通知 中重新开启")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 } icon: {
@@ -246,14 +199,14 @@ struct OnboardingSheet: View {
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("添加几只自选股").font(.callout.bold())
-                        Text("自选页支持分组与手动持仓（成本/数量），每天 \(ScheduleTimes.shared.clock("watch")) 自动判定买卖点并推送触碰提醒")
+                        Text("自选页支持分组、手动持仓（成本/数量）与价格提醒，ETF 轮动目标持仓会自动同步到持仓列表")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 } icon: {
                     Image(systemName: "star.circle").foregroundStyle(Sem.brand).frame(width: 24)
                 }
                 Divider()
-                Text("看板页每张卡片与右上角按钮都有悬停说明；侧栏「参数中心」管理选股参数版本，调优与回放在「设置」。遇到问题先看「设置 → 数据源自检」。")
+                Text("看板页每张卡片与右上角按钮都有悬停说明；侧栏可切换看板、自选、ETF 轮动、ETF 异动、指标筛选与板块热度。遇到问题先看「设置 → 数据 → 数据源自检」。")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
             }

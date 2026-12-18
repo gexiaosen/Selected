@@ -1,13 +1,7 @@
 import Foundation
 import SQLite3
 
-/// 自选股写操作（分组 / 自选 / 持仓的 CRUD）+ 判定所需的库访问（读 + 判定落库）。
-///
-///   · 读：`watchItems` / `judgmentsForState` / `latestMarketEnv` / `previousJudgment`
-///   · 写：`upsertJudgment` 与 CRUD
-///   ⚠ 判定跑在**后台线程**，不能用主线程专用的 `SQLiteReader` → 本类自带一条
-///     `query_only` 只读连接（与 `CompareStore` 同一套模式；两处同构是有意的：
-///     这类连接的生命周期/锁策略必须逐字相同，抽公共基类反而更容易在并发上出错）
+/// 自选股写操作（分组 / 自选 / 持仓的 CRUD）。
 ///
 /// **错误处理口径**：返回**空串 = 成功**，非空 = 拒绝原因（调用方直接展示）。
 ///   ⚠ `groupAdd`/`groupRename` 只把 UNIQUE 冲突翻译成"分组已存在"，
@@ -73,52 +67,11 @@ final public class WatchStore: @unchecked Sendable {
         conn.close()
     }
 
-    // MARK: - 判定所需的读
-
+    // MARK: - 只读
     /// 自选列表（按 added_at 升序）
     public func watchItems() -> [[String: Any]] {
         query("SELECT code, name, added_at, group_id, is_holding, cost_price, shares "
               + "FROM watchlist ORDER BY added_at")
-    }
-
-    /// 判定历史（持仓状态机用，按日期倒序）
-    public func judgmentsForState(code: String) -> [[String: Any]] {
-        query("SELECT action, baseline_price, target_price, stop_loss_price "
-              + "FROM watch_judgments WHERE code=? ORDER BY date DESC, id DESC", [code])
-    }
-
-    /// 最近一轮扫描的大盘环境（跨日期取最新一条）
-    public func latestMarketEnv() -> [String: Any] {
-        let rows = query("SELECT market_env_json FROM scan_rounds WHERE market_env_json IS NOT NULL "
-                         + "ORDER BY date DESC, run_time DESC LIMIT 1")
-        guard let s = rows.first?["market_env_json"] as? String,
-              let d = s.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return [:] }
-        return obj
-    }
-
-    /// 当日已存在的判定行（覆盖写前保留锚点用）
-    public func previousJudgment(date: String, code: String) -> [String: Any]? {
-        query("SELECT baseline_price, target_price, stop_loss_price, sell_window, "
-              + "position_advice, risk_level FROM watch_judgments WHERE date=? AND code=?",
-              [date, code]).first
-    }
-
-    /// 写入一条判定（INSERT OR REPLACE；details_json 由调用方给 JSON 字符串）
-    public func upsertJudgment(date: String, code: String, name: String, action: String,
-                        score: Any?, detailsJSON: String, targetPrice: Double?,
-                        stopLossPrice: Double?, baselinePrice: Double?, sellWindow: String?,
-                        positionAdvice: String?, riskLevel: String?, marketLight: String,
-                        createdAt: String) throws {
-        _ = try write { tx in
-            try tx.execute(
-                "INSERT OR REPLACE INTO watch_judgments"
-                + "(date, code, name, action, score, details_json, target_price, stop_loss_price,"
-                + " baseline_price, sell_window, position_advice, risk_level, market_light, created_at)"
-                + " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                [date, code, name, action, score, detailsJSON, targetPrice, stopLossPrice,
-                 baselinePrice, sellWindow, positionAdvice, riskLevel, marketLight, createdAt])
-        }
     }
 
     /// 写库时刻 `yyyy-MM-dd HH:mm:ss`（**北京时间**）。
@@ -382,6 +335,60 @@ final public class WatchStore: @unchecked Sendable {
             "UPDATE watchlist SET group_id = COALESCE("
             + "  (SELECT MIN(group_id) FROM watch_group_members WHERE code = ?), group_id) "
             + "WHERE code = ?", [code, code])
+    }
+
+    /// ETF 轮动持仓同步的一条记录
+    public struct HoldingUpsert: Sendable {
+        public let code: String
+        public let name: String
+        public let cost: Double
+        public let shares: Double
+
+        public init(code: String, name: String, cost: Double, shares: Double) {
+            self.code = code
+            self.name = name
+            self.cost = cost
+            self.shares = shares
+        }
+    }
+
+    /// 批量同步持仓（ETF 轮动页 → 自选持仓），同一写事务内完成：
+    /// · `upserts`：不在自选里则加入默认组；**已持仓保留原成本价**（只更新股数），
+    ///   新建仓的成本价用传入参考价；`is_holding = 1`。
+    /// · `clears`：清仓（`is_holding = 0`，成本与数量清空），自选列表行保留。
+    /// 金额（成本/市值）由 `cost_price × shares` 与现价派生，与自选持仓同一口径。
+    @discardableResult
+    public func syncHoldings(upserts: [HoldingUpsert], clears: [String]) throws -> String {
+        try write { tx in
+            try ensureDefaultGroup(tx)
+            let ts = Self.timestamp()
+            for u in upserts {
+                let code = Self.trim(u.code)
+                guard !code.isEmpty, u.cost > 0, u.shares > 0 else { continue }
+                try tx.execute(
+                    "INSERT INTO watchlist(code, name, added_at, group_id, is_holding, cost_price, shares) "
+                    + "VALUES(?,?,?,?,1,?,?) "
+                    + "ON CONFLICT(code) DO UPDATE SET "
+                    + "  is_holding = 1, "
+                    + "  cost_price = CASE WHEN watchlist.is_holding = 1 AND watchlist.cost_price IS NOT NULL "
+                    + "                     AND watchlist.cost_price > 0 THEN watchlist.cost_price ELSE excluded.cost_price END, "
+                    + "  shares = excluded.shares, "
+                    + "  name = CASE WHEN watchlist.name IS NULL OR watchlist.name = '' "
+                    + "              THEN excluded.name ELSE watchlist.name END",
+                    [code, u.name, ts, Self.defaultGroupID, u.cost, u.shares])
+                try tx.execute(
+                    "INSERT OR IGNORE INTO watch_group_members(code, group_id) VALUES(?,?)",
+                    [code, Self.defaultGroupID])
+            }
+            for raw in clears {
+                let code = Self.trim(raw)
+                guard !code.isEmpty else { continue }
+                _ = try tx.execute(
+                    "UPDATE watchlist SET is_holding=0, cost_price=NULL, shares=NULL WHERE code=?",
+                    [code])
+            }
+            return ""
+        }
     }
 
     /// 设置/更新手动持仓（仅 UI 盈亏显示；引擎信号判定不受影响）

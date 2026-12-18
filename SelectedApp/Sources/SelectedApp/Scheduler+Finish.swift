@@ -14,90 +14,12 @@ extension Scheduler {
         defer { tick(reason: "任务结束") }
 
         if ok {
-            // 状态判定走 `ScanResult` 实体。这三个状态（`data_insufficient` / `persist_failed` /
-            // `not_trading_day`）**只由扫描-落库路径产出**，其余任务的 `json` 不会有 → 走 `default`。
-            let r = json.map(ScanResult.init)
-
-            // ⚠ **取消是一个终态，不是失败**：`ScanRunner` 被取消时返回 `status=cancelled`（未落库）。
-            //   必须放在 `data_insufficient` / `persist_failed` / `not_trading_day` **之前**判：
-            //   取消是用户主动行为，既不该重试（用户已经不要了）、
-            //   也不该标完成（状态显示"完成"而库里没有这一轮）。
-            if r?.status == "cancelled" {
-                // 不写 attempts、不递增退避、不发通知 —— 与 `markDone` 的语义差别是
-                // 「这一轮没跑」而不是「跑了但没结果」。显式留在 pending，
-                // 用户取消调度后可重新触发。
-                var st = states[task.id] ?? TaskRuntimeState()
-                st.status = .pending
-                st.lastFailureAt = nil
-                st.message = "已取消（未落库）"
-                st.changedAt = Date()
-                states[task.id] = st
-                saveStates()
-                return
-            }
-
-            // 数据源健全性失败：引擎判定全量行情不足阈值，本轮未落库。
-            // 按可重试失败处理（不标记完成），窗口内自动重试，
-            // 避免"任务显示成功但当天其实没有数据"。
-            if r?.status == "data_insufficient" {
-                markRetry(task: task, message: r?.dataErrorDash ?? "全量行情不足，本轮不落库")
-                return
-            }
-            // 原生落库失败：runScan 不抛错而是置 status=persist_failed。
-            // 必须按可重试失败处理 —— 否则界面显示"完成"、库里却没有这一轮。
-            if r?.status == "persist_failed" {
-                markRetry(task: task, message: "落库失败：" + (r?.persistErrorDash ?? "未知原因"))
-                return
-            }
-            // 非交易日：`ScanRunner` 对休市返回 `status=not_trading_day` 而**不抛错**。
-            // 休市不是"扫出了 0 只"，是"根本没扫"：标记完成（避免当天空跑）
-            // 但**不发通知**、不写 lastError。
-            if r?.status == "not_trading_day" {
-                markDone(task)
-                return
-            }
-            // 参数配置非法（画像区间坏）：本轮根本没跑，绝不能进 `markDone` + "选股完成"
-            // （审查 B5-7）。按可重试失败处理 —— 用户很可能在补跑窗口（25 分钟）内
-            // 就把参数改回来，重试即可成功；重试用尽则终态失败 + 失败通知，可见可查。
-            if r?.status == "params_invalid" {
-                markRetry(task: task, message: "参数无效：" + (r?.paramsErrorDash ?? "画像区间非法"))
-                return
-            }
-            // ⚠「跑了但没数据」不是成功（2026-10-16 审查 B5-4）：
-            //   `CompareStore.runOnce` 在没有可对比轮次时返回 `status=no_data` **且不落库**，
-            //   `PhaseReview` 在缺预判时返回 `status=no_predict_data` —— 原先两者都落到
-            //   下面的 `markDone` + 成功通知，于是"通知写『三轮对比报告就绪』、
-            //   侧栏绿点、页面却是空态、库里一行没写"，用户完全没有线索可查。
-            //   按**可重试失败**处理：窗口内自动重试（补跑完轮次后就能出结果），
-            //   重试用尽则落终态失败并发失败通知 —— 与"完成"必须区分开。
-            //   `no_sel_data`（预判缺选股数据）/`no_new_review`（迭代当日无新复盘）同理
-            //   （2026-11-09 审查 #4）：都不落库，报「就绪」是虚报。
-            if r?.status == "no_data" || r?.status == "no_predict_data"
-                || r?.status == "no_sel_data" || r?.status == "no_new_review" {
-                let why: String
-                switch r?.status {
-                case "no_predict_data": why = "缺预判数据"
-                case "no_sel_data":     why = "缺选股数据"
-                case "no_new_review":   why = "今日无新复盘落库"
-                default:                why = "无可对比轮次"
-                }
-                markRetry(task: task, message: "没产出（\(why)）：本轮未落库")
-                return
-            }
-            // 迭代计数器未满（not_due）：有效完成（已落库一行 isDue=false），但不发
-            // 「报告就绪」—— 非到期日天天虚报会让通知失去意义（审查 #4）。完成广播照发，页面要刷新。
-            let notifyDone = r?.status != "not_due"
             markDone(task)
-
             if let json {
-                if notifyDone {
-                    let target = Self.notifyTarget(task: task, json: json)
-                    Notifier.shared.send(title: task.notifyTitle, body: Self.notifyBody(task: task, json: json),
-                                         identifier: "selected.sched.done.\(task.id).\(ChinaTime.day())",
-                                         page: target.page?.rawValue, section: target.section?.rawValue,
-                                         date: target.date)
-                }
-
+                let target = Self.notifyTarget(task: task, json: json)
+                Notifier.shared.send(title: task.notifyTitle, body: Self.notifyBody(task: task, json: json),
+                                     identifier: "selected.sched.done.\(task.id).\(ChinaTime.day())",
+                                     page: target.page?.rawValue, date: target.date)
                 NotificationCenter.default.post(name: .engineTaskCompleted, object: task.id)
             }
             return
@@ -192,93 +114,34 @@ extension Scheduler {
     /// ⚠ 日期同理不能省（2026-11-09 审查 #2）：预判/验证/复盘挂在**选股日**下（T+1 产出），
     ///   落地不带日期会停在「今天」的空态（通知说就绪、页面说没生成）。
     /// 返回 `page = nil` = 该任务没有对应页面（如收盘后的抓取类），点击只把 App 带到前台。
-    private static func notifyTarget(task: Task, json: JSONValue) -> (page: Page?, section: NotifySection?, date: String?) {
-        if RoundPlan.isRound(key: task.id) { return (.results, nil, ChinaTime.day()) }
+    private static func notifyTarget(task: Task, json: JSONValue) -> (page: Page?, date: String?) {
         switch task.id {
-        case "compare":                    return (.results, .compare, ChinaTime.day())
-        case "predict", "verify":          return (.predict, nil, json["sel_date"].string)
-        case "review":                     return (.review, nil, json["sel_date"].string)
-        case "iterate":                    return (.history, nil, ChinaTime.day())
-        case "watch":                      return (.watch, nil, nil)
-        case "boardheat":                  return (.board, nil, nil)
-        case "indsnap":                    return (.indicators, nil, nil)
-        default:                           return (nil, nil, nil)
+        case "watch":      return (.watch, nil)
+        case "boardheat":  return (.board, nil)
+        case "etfrot":     return (.rotation, nil)
+        case "indsnap":    return (.indicators, nil)
+        default:           return (nil, nil)
         }
     }
 
     private static func notifyBody(task: Task, json: JSONValue) -> String {
-        if RoundPlan.isRound(key: task.id) {
-            // 走 `ScanResult` 实体（键名编译期检查）
-            let r = ScanResult(json)
-            var body = "一档 \(r.stats.tier1Count) 只 / 二档 \(r.stats.tier2Count) 只"
-            // ⚠ 只在真有数值时附上 —— 用 `shChangePct`（缺省 0）会凭空播报"上证 +0.00%"
-            if let pct = r.marketEnv.shChangePctOrNil {
-                body += "｜上证 \(String(format: "%+.2f", pct))%"
-            }
-            return body
-        }
         switch task.id {
-        case "compare":
-            // 走 `CompareReport` 实体
-            let st = CompareReport(json).stability
-            // 轮次不足时不得播报"高置信"——持续性未经确认（缺失轮次会伪造出一致性）
-            // ⚠ 用 `isExplicitlyUnverified`（显式 false 才算）
-            if st.isExplicitlyUnverified {
-                let missing = st.missingSlots.map(String.init).joined(separator: "、")
-                return missing.isEmpty
-                    ? "轮次不足，持续性未验证，按脉冲对待"
-                    : "缺第 \(missing) 轮，持续性未验证，按脉冲对待"
+        case "etfrot":
+            let gate = json["gate"].bool ?? false
+            if !gate {
+                return "闸门关闭（沪深300ETF 在 MA120 下方）→ 100% 国债ETF"
             }
-            return st.alwaysTier1.isEmpty
-                ? "无三轮稳定标的，谨慎操作"
-                : "高置信：\(st.alwaysTier1.joined(separator: "、"))"
-        case "predict":
-            // 走 `PredictResult` 实体
-            let r = PredictResult(json)
-            let tail = r.isExplicitlyUnverified ? "｜轮次不足·未验证" : ""
-            return "灯级：\(r.marketEnv.lightDash)｜标的 \(r.stocks.count) 只\(tail)"
-        case "verify":
-            return "总体胜率 \(VerifyResult(json).stats.total.winrate)%"
-        case "fundflow":
-            // ⚠ 这里的键名与 `FundFlowJob.run()` 的返回字典一一对应，
-            // 但没有实体包着（不像 ScanResult 那样有编译期检查）→ 改键名必须两边一起改。
-            let saved = json["saved"].int ?? 0
-            let inflow = json["inflow_count"].int ?? 0
-            var body = "落库 \(saved) 只｜主力净流入 \(inflow) 只"
-            // ⚠ 只在**确实净流入**时才报"最强"：全市场普跌时 `max` 会挑出
-            //   "流出最少的那只"，播报成"最强"是反的。
-            if (json["top_main_net"].double ?? 0) > 0,
-               let name = json["top_name"].string, !name.isEmpty {
-                body += "｜最强 \(name)"
-            }
-            return body
-        case "lhb":
-            // ⚠ 这里的键名与 `LhbJob.run()` 的返回字典一一对应，
-            // 但没有实体包着（不像 ScanResult 那样有编译期检查）→ 改键名必须两边一起改。
-            let records = json["records"].int ?? 0
-            let inst = json["inst_count"].int ?? 0
-            var body = "上榜 \(records) 条｜机构买入 \(inst) 只"
-            // ⚠ 只在**确实净买入**时才报"最强"：全市场普跌时 `max` 会挑出
-            //   "卖出最少的那只"，播报成"最强"是反的（与资金流同一条理由）。
-            if (json["top_net"].double ?? 0) > 0,
-               let name = json["top_name"].string, !name.isEmpty {
-                body += "｜最强 \(name)"
-            }
-            // 回看补漏时把补的是哪一天写出来 —— 否则用户会以为这是"今天的数据"
-            if json["backfilled"].bool == true, let d = json["date"].string {
-                body += "（补 \(d)）"
-            }
-            return body
+            let names = (json["picks"].array ?? []).compactMap { $0["name"].string }
+            let eq = Int(((json["equity_weight"].double ?? 0) * 100).rounded())
+            let picks = names.isEmpty ? "" : "｜" + names.joined(separator: "、")
+            return "闸门开｜股票仓位 \(eq)%\(picks)"
         case "limitup":
-            // 涨停统计摘要，顺带播报昨日涨停表现。
-            //   ⚠ 键名与 `LimitUpPoolJob.run()` / `zt_sentiment` 子字典一一对应（无实体包着）。
             let records = json["records"].int ?? 0
             var body = "涨停 \(records) 只"
             if (json["max_boards"].int ?? 0) > 0 {
                 body += "｜最高 \(json["max_boards"].int ?? 0) 连板"
                 if let name = json["top_name"].string, !name.isEmpty { body += "（\(name)）" }
             }
-            // 情绪（功能 A）：只有算出来才播报（跳过时 `zt_sentiment` 键不存在）
             let s = json["zt_sentiment"]
             if !s.isNull {
                 let avg = s["avg_pct"].double ?? 0
@@ -288,41 +151,17 @@ extension Scheduler {
             }
             return body
         case "boardheat":
-            // ⚠ 键名与 `BoardHeatJob.run()` 一一对应（无实体包着）。
             let records = json["records"].int ?? 0
             var body = "板块 \(records) 个"
-            // ⚠ 只在**确实上涨**时才报"领涨"：全市场普跌时 `max` 会挑出"跌最少的板块"，
-            //   播报成"领涨"是反的（与资金流/龙虎榜同一条理由）。
             if (json["top_pct"].double ?? 0) > 0,
                let name = json["top_name"].string, !name.isEmpty {
                 body += "｜领涨 \(name) \(String(format: "%+.2f", json["top_pct"].double ?? 0))%"
             }
             return body
         case "indsnap":
-            // ⚠ 键名与 `IndicatorSnapshotJob.run()` 一一对应（无实体包着）。
             let saved = json["saved"].int ?? 0
             let date = json["date"].string ?? ""
             return "落库 \(saved) 只｜最新日 \(date)"
-        case "review":
-            return "窗口可用胜率 \(ReviewResult(json).fourLayerWinrate.window.winrate)%"
-        case "watch":
-            // 走 `WatchJudgeResult` 实体
-            // 自选判定摘要：买入/卖出数 + 大盘灯（空列表时如实说明）
-            let r = WatchJudgeResult(json)
-            if r.judged == 0 {
-                return r.summary.isEmpty ? "自选列表为空" : r.summary
-            }
-            var parts = [r.summary]
-            if !r.buys.isEmpty {
-                parts.append("买入：\(r.buys.joined(separator: "、"))")
-            }
-            // `sells` 每项是 `[原因, 名称]` 二元组
-            let txt = r.sells.compactMap { pair -> String? in
-                guard let a = pair.first, let n = pair.last, !a.isEmpty, !n.isEmpty else { return nil }
-                return "\(n)(\(a.replacingOccurrences(of: "卖出", with: "")))"
-            }.joined(separator: "、")
-            if !txt.isEmpty { parts.append("卖出：\(txt)") }
-            return parts.filter { !$0.isEmpty }.joined(separator: "｜")
         default:
             return task.label
         }

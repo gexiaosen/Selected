@@ -97,12 +97,9 @@ extension SettingsView {
             alertsCard.frame(maxHeight: .infinity, alignment: .top)
         case .etf:
             // ETF 异动：参数与开关的唯一编辑入口（2026-12-15 从页面右上角「参数」搬来）
-            EtfSettingsPage().frame(maxHeight: .infinity, alignment: .top)
+            EtfSettingsPage(showAdvanced: $etfShowAdvanced).frame(maxHeight: .infinity, alignment: .top)
         case .sources:
-            // 「数据」：自检 / 诊断 / 个股档案 / 历史回放四张卡上下直接列出。
-            selftestCard
-            diagnosticsCard
-            profileCard
+            combinedDataCard
             replayCard.frame(maxHeight: .infinity, alignment: .top)
         case .about:
             aboutCard

@@ -158,33 +158,6 @@ struct DateChip: View {
     }
 }
 
-// MARK: - 环节完整度圆点（6 环节位掩码）
-
-struct LinkDots: View {
-    /// bit0 选股 · bit1 对比 · bit2 预判 · bit3 验证 · bit4 复盘 · bit5 迭代
-    ///
-    /// ⚠ bit0 叫「选股」（与链路条 `Components.swift` 的 `Stage(name:)` 统一，同一环节不能两个词）。
-    ///   「第 N 轮」的用法保留 —— 那是量词，不是环节名。
-    let mask: Int
-
-    private static let names = ["选股", "对比", "预判", "验证", "复盘", "迭代"]
-
-    private var presentNames: [String] {
-        (0..<6).filter { mask & (1 << $0) != 0 }.map { Self.names[$0] }
-    }
-
-    var body: some View {
-        HStack(spacing: 3) {
-            ForEach(0..<6, id: \.self) { i in
-                Circle()
-                    .fill(mask & (1 << i) != 0 ? Sem.selection : Tok.stroke)
-                    .frame(width: 5, height: 5)
-            }
-        }
-        .help(presentNames.isEmpty ? "无数据" : "已有环节：\(presentNames.joined(separator: "·"))")
-    }
-}
-
 // MARK: - 年/月/日三级级联选择浮层（日列表仅显示有数据的日期 + 完整度标记）
 
 struct CascadeDatePicker: View {
@@ -215,7 +188,7 @@ struct CascadeDatePicker: View {
                 guard let day = Int(d.suffix(2)),
                       let date = f.date(from: d) else { return nil }
                 let wd = weekdays[ChinaTime.calendar.component(.weekday, from: date) - 1]
-                return DayItem(date: d, day: day, weekday: "周\(wd)", mask: meta[d] ?? 0)
+                return DayItem(date: d, day: day, weekday: "周\(wd)", mask: 1)
             }
             .sorted { $0.date > $1.date }
     }
@@ -234,7 +207,7 @@ struct CascadeDatePicker: View {
                 VStack(spacing: 10) {
                     Image(systemName: "calendar.badge.exclamationmark")
                         .font(.title2).foregroundStyle(.secondary)
-                    Text("暂无历史数据\n运行选股后自动积累")
+                    Text("暂无历史数据\n有数据后自动积累")
                         .font(.callout).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                     // ⚠ 走术语表：三处按钮文案的单一来源
@@ -257,10 +230,6 @@ struct CascadeDatePicker: View {
                 Divider()
 
                 HStack(spacing: 8) {
-                    LinkDots(mask: 63)
-                        .help("完整度：轮次·对比·预判·验证·复盘·迭代")
-                    Text("完整度（6 环节）")
-                        .font(.caption2).foregroundStyle(.secondary)
                     Spacer()
                     if store.isHistorical {
                     // ⚠ 走术语表：三处按钮文案的单一来源
@@ -315,7 +284,7 @@ struct CascadeDatePicker: View {
     }
 
     private var dayColumn: some View {
-        listColumn(title: "日 · 完整度", width: 192) {
+        listColumn(title: "日", width: 160) {
             ForEach(days) { item in
                 Button {
                     store.setViewDate(item.date)
@@ -328,7 +297,6 @@ struct CascadeDatePicker: View {
                             .font(.caption).foregroundStyle(.secondary)
                             .frame(width: 36, alignment: .leading)
                         Spacer()
-                        LinkDots(mask: item.mask)
                         if item.date == store.today {
                             Text("今天")
                                 .font(.caption2.bold())

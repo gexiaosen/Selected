@@ -372,83 +372,11 @@ public enum ScheduleEngine {
     }
 }
 
-// MARK: - 轮次时间顺序
+// MARK: - 调度时刻排序
 
-/// 「各轮扫描时间必须**依次递增**」这条约束的纯函数实现。
-///
-/// ⚠ **为什么必须挡**：`boundaries(...)` 取**相邻两轮的中点**
-///   （`b1 = (r1+r2)/2`、`b2 = (r2+r3)/2`），而 `Screener.resolveSlot` 的判定是顺序比较：
-///   `if t < b1 { 第1轮 }` / `if t < b2 { 第2轮 }` / `else { 第3轮 }`。
-///
-///   ⚠ 倒挂的后果分两档（**判据是 `b1 > b2` ⟺ `r1 > r3`，不是 `r1 > r2`**）：
-///
-///   | 情形 | 边界 | 后果 |
-///   |---|---|---|
-///   | `r1 > r2` 但 `r1 < r3`（部分倒挂） | `b1 < b2`，**仍递增** | 边界语义错乱：**第 1 轮自己的触发时刻会落进第 3 轮**。例：`r1=14:50, r2=14:30, r3=15:00` → `b1=14:40, b2=14:45` → 14:50 触发的那轮被记成 **slot 3** |
-///   | `r1 > r3`（严重倒挂） | `b1 > b2` | **第 2 轮分支不可达**：`t < b2` 在 `t >= b1 > b2` 下永远为假 → "第二轮永远选不出票" |
-///
-///   两种都**不报错、界面上看不出来**。而"依次递增"是能同时挡住这两者的**最小约束**。
-///   按本项目纪律（**要挡就做成阻断性错误，不要只告警**），
-///   调用方拿到非 `nil` 时必须**拒绝写入**。
-///
-/// ⚠ **为什么放在 `SelectedCore` 而不是 `ScheduleTimes`（App 层）**：
-///   `Tests/SelectedCoreTests` 只依赖 `SelectedCore` —— App 层的类型**结构上无法**被
-///   `swift test` 覆盖，而这条约束恰恰是"删掉不会变红"的那一类。
-///   按本项目纪律：**纯计算进 Core**，视图/App 层只负责调它。
-///
-/// ⚠ **入参是数组、不是 `round1/round2/round3` 三个形参**（审查 B8-1 第二片）：
-///   arity-3 的签名等于把"几轮"又写死一次 —— `RoundPlan` 加到 4 轮后，
-///   这里只校验前 3 轮，第 4 轮的时刻**非法也不报错**。数组按 `RoundPlan.slots` 同序传入即可。
+/// 调度时刻的纯计算（放在 Core 以便单测覆盖）。
 public enum RoundOrder {
-
-    /// - Parameter minutes: 各轮的**当日分钟数**（与 `RoundPlan.slots` 同序）；
-    ///   任一为 `nil`（该键缺失）→ 无从判定 → 返回 `nil`（不误报）
-    /// - Returns: `nil` = 合法；否则返回**用户可读**的原因（调用方应拒绝写入）
-    public static func error(minutes: [Int?]) -> String? {
-        guard let m = all(minutes) else { return nil }
-        guard m.count >= 2 else { return nil }
-        guard zip(m, m.dropFirst()).allSatisfy({ pair in pair.0 < pair.1 }) else {
-            let detail = m.enumerated()
-                .map { "第\($0.offset + 1)轮 \(hhmm($0.element))" }
-                .joined(separator: " / ")
-            return "\(RoundPlan.cn(m.count))轮扫描时间必须依次递增（当前 \(detail)）"
-                + " —— 顺序倒挂会让某几轮的轮次归属不可达，那些轮永远选不出票"
-        }
-        return nil
-    }
-
-    /// 缺键 → `nil`（调用方据此不误报）；否则 compact 成升序分钟数数组
-    private static func all(_ minutes: [Int?]) -> [Int]? {
-        minutes.contains(where: { $0 == nil }) ? nil : minutes.compactMap { $0 }
-    }
-
-    /// 一天中的分钟数 → `"HH:mm"`
-    public static func hhmm(_ minutes: Int) -> String {
-        String(format: "%02d:%02d", minutes / 60, minutes % 60)
-    }
-
-    /// 各轮时间 → 轮次归属边界（格式 `"HH:mm"`，**升序 `轮数-1` 个**）。
-    ///
-    /// `b[i] = (r[i] + r[i+1]) / 2`；任一键缺失（`nil`）→ `nil`。
-    ///
-    /// ⚠ 它**依赖各轮依次递增**（由 `error(...)` 在写入时保证）。倒挂的后果见 `RoundOrder` 的
-    ///   类型注释 —— 关键判据是 **`b1 > b2` ⟺ `r1 > r3`**（不是 `r1 > r2`）：
-    ///   · `r1 > r3` → `b1 > b2` → `Screener.resolveSlot` 的**第 2 轮分支不可达**；
-    ///   · `r1 > r2` 但 `r1 < r3` → 边界仍递增，但**第 1 轮自己的触发时刻会落进第 3 轮**。
-    public static func boundaries(minutes: [Int?]) -> [String]? {
-        guard let m = all(minutes), m.count >= 2 else { return nil }
-        return zip(m, m.dropFirst()).map { pair in hhmm((pair.0 + pair.1) / 2) }
-    }
-
     /// 按「一天中的分钟数」**稳定**升序排（同刻保持传入顺序）。
-    ///
-    /// ⚠ 为什么放在这里：它与 ``hhmm(_:)`` / ``boundaries(minutes:)`` 同属
-    ///   「调度时刻的纯计算」—— 只有放在 Core 才能被 `swift test` 覆盖
-    ///   （`ScheduleTimes` 在 App 层，`Tests/SelectedCoreTests` 结构上看不到它）。
-    ///
-    /// ⚠ 为什么必须**稳定**：调度项里 `round3` 与 `watch` 默认**同为 14:50**。
-    ///   `Swift.sorted` **不保证稳定** → 这两格每次重排都可能换位，用户会以为自己的设置被改了。
-    ///   所以这里显式用 `enumerated()` 的下标做并列时的次序键。
     public static func sortedByMinuteOfDay<T>(_ items: [T], _ minuteOfDay: (T) -> Int) -> [T] {
         items.enumerated()
             .sorted { a, b in

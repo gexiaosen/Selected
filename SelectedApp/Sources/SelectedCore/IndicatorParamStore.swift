@@ -106,7 +106,7 @@ public enum IndicatorParamStore {
         guard v.isFinite, v >= entry.min, v <= entry.max else {
             throw SQLiteWriteError(message: "参数 \(key) 越界：\(value)（允许 \(entry.min)…\(entry.max)）")
         }
-        let stamp = PhaseStore.nowStamp()
+        let stamp = ChinaTime.stamp()
         _ = try SQLiteWriter.shared.write { tx in
             // 在同一写事务内读取旧值，消除并发写入下的 TOCTOU
             let old = Num.doubleOrNil(
@@ -129,7 +129,7 @@ public enum IndicatorParamStore {
         guard let entry = IndicatorParamSpec.entry(key: key) else {
             throw SQLiteWriteError(message: "未知指标参数键：\(key)")
         }
-        let stamp = PhaseStore.nowStamp()
+        let stamp = ChinaTime.stamp()
         _ = try SQLiteWriter.shared.write { tx in
             let old = Num.doubleOrNil(
                 try tx.query("SELECT value FROM \(table) WHERE key=?", [key]).first?["value"]

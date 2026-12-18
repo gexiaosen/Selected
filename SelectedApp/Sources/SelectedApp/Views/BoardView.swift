@@ -76,6 +76,12 @@ struct BoardView: View {
         //   全局日期会被重置为今天，其它页面也跟着变。
         .task {
             if store.viewDate != store.today { store.jump(toDate: store.today) }
+            if let code = BoardRoute.pendingCode {
+                BoardRoute.pendingCode = nil
+                selected = code
+                query = ""
+                page = 0
+            }
         }
     }
 

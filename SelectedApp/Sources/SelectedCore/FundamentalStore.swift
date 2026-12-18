@@ -108,7 +108,7 @@ public enum FundamentalStore {
             return report
         }
         do {
-            let n = try replaceAll(items, at: PhaseStore.nowStamp())
+            let n = try replaceAll(items, at: ChinaTime.stamp())
             report.stocks = n
             // ⚠ "刷新了 5000 只"与"其中 5000 只有数据"是两件事 ——
             //   源对退市/停牌票会返回全 `-`，那些行**落库了但没有数据**。

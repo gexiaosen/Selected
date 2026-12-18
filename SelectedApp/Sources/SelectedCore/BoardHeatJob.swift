@@ -3,7 +3,7 @@ import Foundation
 /// 板块热度的**收盘后日更任务**（调度器入口）
 ///
 /// ## 为什么单独一个 job
-/// 与 `FundFlowJob` / `LhbJob` / `LimitUpPoolJob` 同一理由：收盘后的**时点数据**抓取，
+/// 与 `LimitUpPoolJob` / `EtfRotationJob` 同一理由：收盘后的**时点数据**抓取，
 /// 独立任务 ⇒ 独立状态 ⇒ 它挂了不会把复盘/迭代带成红色。**不进总分**。
 ///
 /// ## 为什么必须落库
@@ -104,7 +104,7 @@ public enum BoardHeatJob {
         let saved: Int
         do {
             saved = try BoardHeatStore.saveDay(date: today, rows: stamped,
-                                               at: PhaseStore.nowStamp())
+                                               at: ChinaTime.stamp())
         } catch {
             throw Failure.fetchFailed("落库失败：\(error)")
         }

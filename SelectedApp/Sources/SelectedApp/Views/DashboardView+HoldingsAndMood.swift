@@ -31,10 +31,19 @@ extension DashboardView {
                         // 左：市值/盈亏汇总（总市值在第一行） | 中：当日盈亏 | 右：今日贡献。
                         // 左右都吃 maxWidth ⇒ 两翼等宽，当日盈亏真正居中。
                         HStack(alignment: .center, spacing: 12) {
-                            holdingsLeftMetrics(pnl)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Divider().frame(height: 54)
-                            holdingsDayPnl(pnl)
+                            Button {
+                                Page.select(.watch)
+                            } label: {
+                                HStack(alignment: .center, spacing: 12) {
+                                    holdingsLeftMetrics(pnl)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    Divider().frame(height: 54)
+                                    holdingsDayPnl(pnl)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("查看自选持仓")
                             Divider().frame(height: 54)
                             holdingsContributions(pnl)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -276,20 +285,33 @@ extension DashboardView {
             } else {
                 VStack(spacing: 5) {
                     ForEach(top) { r in
-                        HStack(spacing: 8) {
-                            Text(r.boardName).font(.callout)
-                                .foregroundStyle(Tok.label)
-                                .lineLimit(1)
-                            Spacer(minLength: 8)
-                            Text(StockFmt.signedFlowYi(r.mainNet))
-                                .font(.caption.monospacedDigit()).foregroundStyle(Sem.pnl(r.mainNet))
-                            Text(String(format: "%+.2f%%", r.changePct))
-                                .font(.callout.monospacedDigit()).foregroundStyle(Sem.pnl(r.changePct))
-                                .frame(width: 62, alignment: .trailing)
+                        Button {
+                            BoardRoute.pendingCode = r.boardCode
+                            Page.select(.board)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text(r.boardName).font(.callout)
+                                    .foregroundStyle(Tok.label)
+                                    .lineLimit(1)
+                                Spacer(minLength: 8)
+                                Text(StockFmt.signedFlowYi(r.mainNet))
+                                    .font(.caption.monospacedDigit()).foregroundStyle(Sem.pnl(r.mainNet))
+                                Text(String(format: "%+.2f%%", r.changePct))
+                                    .font(.callout.monospacedDigit()).foregroundStyle(Sem.pnl(r.changePct))
+                                    .frame(width: 62, alignment: .trailing)
+                            }
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .help("在板块热度中查看")
                     }
                 }
             }
         }
     }
+}
+
+/// 看板领涨板块 → 板块热度页的一次性选中传递（视图层内共享）。
+enum BoardRoute {
+    static var pendingCode: String?
 }

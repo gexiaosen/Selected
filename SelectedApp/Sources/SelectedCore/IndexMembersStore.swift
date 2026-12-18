@@ -91,7 +91,7 @@ public enum IndexMembersStore {
                                fetch: (IndexMembers.Index) -> [IndexMembers.Member]
                                     = IndexMembersSource.fetch) -> Report {
         var report = Report()
-        let stamp = PhaseStore.nowStamp()
+        let stamp = ChinaTime.stamp()
         for idx in targets {
             let members = fetch(idx)
             let verdict = IndexMembersSource.acceptance(count: members.count, index: idx)

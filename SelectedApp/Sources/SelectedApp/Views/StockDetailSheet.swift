@@ -125,14 +125,6 @@ struct StockDetailSheet: View {
     /// 该代码不在 `securities` 里（ETF / 指数 / 冷门代码）→ 整张卡隐藏。
     /// `stock_fund_flows` 的口径是「A 股个股」，见 `FundFlowStore.isKnownStock`。
     @State var fundFlowUnsupported = false
-    /// 龙虎榜：最近一次上榜的**派生**视图（原因 / 金额 / 席位）。
-    /// **只读库、不回源** —— 理由见 `lhbCard` 的「数据从哪来」。
-    @State var lhb: LhbDigest.Card?
-    /// `primary` 那条口径的席位明细（买 5 + 卖 5）
-    @State var lhbSeats: [LhbSeat] = []
-    /// `stock_lhb` 表内的最新日期。**没有记录时靠它区分「未上榜」与「还没抓」** —— 见 `loadLhb()`。
-    @State var lhbCoverage: String?
-    @State var lhbLoading = true
     /// 最近一次涨停的记录。
     ///
     /// ⚠ 表只覆盖**最近约 10 余个交易日**（源的限制，不是实现）→ 卡上必须写清"库内最近 N 天"，
@@ -140,24 +132,6 @@ struct StockDetailSheet: View {
     @State var limitUpRecord: LimitUpRecord?
     /// 库里已有多少个交易日的涨停池（0 = 还没抓过 → 整张卡不显示）
     @State var limitUpCoveredDays = 0
-    /// 尾盘结构。**只读展示**，按需取一次 5 分钟线 —— 见 `loadIntraday()`。
-    @State var intraday: IntradayFeatures?
-    /// 该特征对应的交易日（可能是**上一个交易日** —— 周末/开盘前也看得到完整尾盘结构）
-    @State var intradayDay = ""
-    /// 行情是否取自**实时**；false = 由当日 bar 重建（见 `IntradayDigest`）
-    @State var intradayLive = false
-    /// 计算时**实际用的**参数（显示在口径里：否则"界面窗口 ≠ 引擎窗口"看不出来）
-    @State var intradayWindowMin = 30
-    @State var intradayMinBars = 20
-    @State var intradayLoading = true
-    /// 该代码不在 `securities` 里（ETF / 指数）→ 整张卡隐藏：引擎的尾盘结构只对 A 股个股算
-    @State var intradayUnsupported = false
-    /// **原始** 5 分钟线（含前几天）。
-    ///
-    /// ⚠ 必须留着：`IntradayDigest.pickLatest` 只返回**选中那一天**的 bar，
-    /// 而「早盘抢筹」的量比是**跨日同窗口对比**（今日早盘量 ÷ 前 N 日同时段均量）
-    /// —— 需要前几天的 bar。同一份响应里本来就有（新浪一次给约 4~5 天），零额外请求。
-    @State var intradayRawBars: [MinuteBar] = []
     /// K 线形态的识别阈值。从 `scoring.patterns` 读一次并缓存 ——
     /// ⚠ 不在计算属性里现读：`activeParams()` 每次都查库，而形态会随行情轮询重算。
     @State var patternCfg = PatternConfig()
@@ -172,6 +146,21 @@ struct StockDetailSheet: View {
     /// 注意 fullCode 变化会触发图表重载（见下方 .task(id:)），所以推断错了也能自愈。
     var fullCode: String { quote?.fullCode ?? StockQuotes.fullCode(code) }
 
+    /// 详情页分组（K 线固定置顶，其余卡片按主题收敛，避免十几张卡纵向堆叠）。
+    enum DetailTab: String, CaseIterable, Identifiable {
+        case quote, technical, capital
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .quote: return "行情"
+            case .technical: return "技术面"
+            case .capital: return "资金与基本面"
+            }
+        }
+    }
+
+    @State private var detailTab: DetailTab = .quote
+
     var body: some View {
         VStack(spacing: 0) {
             // 固定头部：名称 / 现价 / 涨跌 / 关键价。看 K 线时不随滚动消失（成熟行情软件的通行做法）
@@ -180,27 +169,34 @@ struct StockDetailSheet: View {
             ScrollView {
                 VStack(spacing: 12) {
                     chartCard       // 最常看的东西置顶
-                    anomalyCard     // 异动提示（涨跌停/一字板/放量大跌；只在命中时出现）
-                    watchCard       // 今日动作（仅自选股显示）
-                    forecastCard    // 次日区间
-                    chipCard        // 筹码分布（仅日K时显示；只展示、不参与评分）
-                    patternCard     // K 线形态（仅日K时显示；只展示、不参与评分）
-                    indicatorCard   // 技术指标四件套（仅日K时显示；只展示、不参与评分）
-                    drawdownCard    // 回撤风险（仅日K时显示；只展示、不参与筛选）
-                    strategyCard    // 策略命中（六条独立策略；仅日K时显示；只展示、不参与评分/筛选）
-                    oscillatorCard  // 超买超卖（六条固定阈值信号；仅日K时显示；只展示、不参与评分）
-                    intradayCard    // 尾盘结构（按需取一次 5 分钟线）
-                    morningCard     // 早盘抢筹（同一份 5 分钟线，跨日同窗口口径）
-                    fundFlowCard    // 资金流向（只展示、不参与评分）
-                    lhbCard         // 龙虎榜（只展示、不参与评分）
-                    limitUpCard     // 涨停统计（只展示、不参与评分）
-                    metricsGrid     // 估值 / 活跃度
-                    fundamentalCard // 基本面（★ C1；五组。只展示、不进评分/筛选）
+                    Picker("", selection: $detailTab) {
+                        ForEach(DetailTab.allCases) { tab in
+                            Text(tab.title).tag(tab)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+
+                    switch detailTab {
+                    case .quote:
+                        anomalyCard     // 异动提示（涨跌停/一字板/放量大跌；只在命中时出现）
+                        forecastCard    // 次日区间
+                    case .technical:
+                        chipCard        // 筹码分布
+                        patternCard     // K 线形态
+                        indicatorCard   // 技术指标四件套
+                        drawdownCard    // 回撤风险
+                        oscillatorCard  // 超买超卖
+                    case .capital:
+                        fundFlowCard    // 资金流向（按需抓取）
+                        limitUpCard     // 涨停统计
+                        metricsGrid     // 估值 / 活跃度
+                        fundamentalCard // 基本面
+                    }
                 }
                 .padding(14)
             }
-            // macOS 浮层滚动条默认只在滚动时出现；详情页内容很长（图表下方还有 14 张卡），
-            // 常显滚动条，打开就能看出下面还有内容。
+            // macOS 浮层滚动条默认只在滚动时出现；分组后仍可能滚动，常显滚动条提示下方有内容。
             .scrollIndicators(.visible)
         }
         .frame(width: SheetMetrics.stockDetail.width)
@@ -228,9 +224,6 @@ struct StockDetailSheet: View {
         //   只是"按 Esc"这条路径被按层分派了。
         .interactiveDismissDisabled(showForecastSheet)
         .task(id: "\(code)|\(period)") { await runQuoteLoop() }
-        // 当尾盘结构按降级重建（打开时 quote 还没到），首帧行情到达后增量重算一次
-        .onChange(of: quote?.currentPrice) { _, _ in refreshIntradayWithQuoteIfNeeded() }
-        .onChange(of: quote?.volume) { _, _ in refreshIntradayWithQuoteIfNeeded() }
         // 盘口列：打开取一次 + 每 30s 复检（与 Core 的 30s TTL 对齐）。
         // ⚠ 不并进 1 秒行情轮询：分笔是分页请求，每秒重取等于白打。
         .task { await runOrderBookLoop() }
@@ -256,9 +249,7 @@ struct StockDetailSheet: View {
         .task { rearmLoadEarlier() }
         .task(id: code) { await loadForecast() }
         .task(id: code) { await loadFundFlow() }
-        .task(id: code) { await loadLhb() }
         .task(id: code) { await loadLimitUp() }
-        .task(id: code) { await loadIntraday() }
         // 日K（供"按交易日定义"的派生卡片用）—— 与图表周期解耦，见 `dailyKline` 的注释。
         // ⚠ 用 `fullCode` 做 id：北交所等票的推断代码与行情返回的不一致，变了要重取。
         .task(id: fullCode) { await loadDailyBars() }
@@ -285,7 +276,7 @@ struct StockDetailSheet: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("将把「\(stockName)」从自选移除，判定历史保留，可按 ⌘Z 撤销。")
+            Text("将把「\(stockName)」从自选移除（相关提醒一并清理），可按 ⌘Z 撤销。")
         }
         // ⚠ 详情页消失时取消"加载更早历史"在飞任务（孤儿请求收口）
         .onDisappear { loadEarlierTask?.cancel() }
@@ -299,59 +290,6 @@ struct StockDetailSheet: View {
         //     关闭按钮的 Esc 绑定 ＋ 上面那行 `.interactiveDismissDisabled(showForecastSheet)`。
         //     ⚠ 完整的**三条实测**写在 `frame(...)` 下面那段注释里，别只读这里。
         // 轮询由上面 `.task(id: "\(code)|\(period)")` 的生命周期负责取消，无需手动 cancel
-    }
-
-    // MARK: 自选判定卡（在自选中才显示：动作/得分/持仓盈亏）
-
-    @ViewBuilder
-    private var watchCard: some View {
-        if let item = Store.shared.watchItems.first(where: { $0.code == code }) {
-            let j = Store.shared.watchJudgments.first { $0.code == code }
-            // ⚠ 保持旧口径：`action` 缺失（无判定行）才是 nil，**空串仍是空串**
-            let action: String? = j.map(\.action)
-            let score: Int? = j.map(\.score)
-            let isHold = item.isHolding
-            let cost = item.costPrice
-            let shares = item.shares
-            let price = quote?.currentPrice
-            Card("自选判定") {
-            HStack(spacing: 16) {
-                // 今日判定
-                // ⚠ `Text + Text` 的 `+` 在 macOS 26 已废弃（"Use string interpolation on Text instead"），
-                //   但这里**不能**换成字符串插值 —— 两段是**不同样式**（caption 灰 + callout 粗彩），
-                //   插值会丢掉各自的字体与颜色 ⇒ 用 `HStack`，`.firstTextBaseline` 与原 `+` 的对齐一致。
-                HStack(alignment: .firstTextBaseline, spacing: 0) {
-                    Text("今日判定 ").font(.caption).foregroundStyle(.secondary)
-                    Text(action ?? "待判定").font(.callout.bold())
-                        .foregroundStyle(Sem.actionColor(action))
-                }
-                if let s = score, s > 0 {
-                    ScoreBadge(score: s, tier1: Store.shared.tier1Min, tier2: Store.shared.tier2Min)
-                }
-                Divider().frame(height: 14)
-                // 引擎信号的目标/止损（有买入信号才有）
-                if let t = j?.targetPriceOrNil, t > 0,
-                   let st = j?.stopLossPriceOrNil, st > 0 {
-                    Text("目标 \(StockFmt.price(t, code: code))").font(.callout)
-                        .foregroundStyle(Sem.up)
-                    Text("止损 \(StockFmt.price(st, code: code))").font(.callout)
-                        .foregroundStyle(Sem.down)
-                }
-                Spacer()
-                // 手动持仓盈亏（有持仓标记才有）
-                if isHold, cost > 0, shares > 0 {
-                    let p = price ?? cost
-                    let pnlPct = (p - cost) / cost * 100
-                    // ⚠ 成本价 3 位小数（摊薄成本/ETF 净值就是 3 位），金额另给一行
-                    Text("持仓 \(String(format: "%.0f", shares))股 × \(StockFmt.costPrice(cost))")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Text(String(format: "%+.2f%%", pnlPct))
-                        .font(.callout.bold().monospacedDigit())
-                        .foregroundStyle(Sem.pnl(pnlPct))
-                }
-                }
-            }
-        }
     }
 
     // MARK: 弹窗头部

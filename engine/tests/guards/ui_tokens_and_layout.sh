@@ -455,43 +455,6 @@ else
     fi
 fi
 
-# 静态护栏：四层胜率走势的范围与聚合口径必须写在界面上（三条纯展示口径，改掉不会让测试变红）：
-#   ① 默认范围 20 —— 改默认值 = 静默换掉所有人看到的东西（加功能不该有这个副作用）；
-#   ② 聚合阈值 120 —— 与 WinrateTrend.weeklyThreshold 脱节时，图上按周而副标题不说 ⇒ 周线被读成日线；
-#   ③ 副标题必须写明「按自然周聚合」—— 库里只存胜率不存样本数，周均值只能是简单平均
-#      （某天 3 只票与 300 只票权重相同）；这是唯一可得的口径，但必须让用户知道。
-# 判据：① 空转检测 WinrateTrend.layerKeys 四层键还在；② Store 默认 == 20、阈值 == 120；
-#   ③ ReviewView 真的消费 weeklyThreshold（而不是又写死一个数）；④ 副标题出现「按自然周聚合」。
-# ⚠ ③④ 必须剔掉注释行再 grep（说明注释里就写着这些词，会被自己的注释喂饱）。
-WT_CORE="$SRC_CORE/WinrateTrend.swift"
-WT_STORE="$SRC_APP/Store.swift"
-WT_VIEW="$SRC_VIEWS/ReviewView.swift"
-if [ ! -f "$WT_CORE" ] || [ ! -f "$WT_STORE" ] || [ ! -f "$WT_VIEW" ]; then
-    echo "❌ winrate_trend  被扫文件不存在（路径漂了 → 护栏会静默失效）"
-    FAILED+=("winrate_trend")
-elif ! grep -q 'public static let layerKeys = \["window", "close", "snapshot", "ceiling"\]' "$WT_CORE"; then
-    echo "❌ winrate_trend  WinrateTrend.layerKeys 的四层键声明不见了（护栏空转）"
-    FAILED+=("winrate_trend")
-elif ! grep -qE 'var winrateTrendRange: Int = 20' "$WT_STORE"; then
-    echo "❌ winrate_trend  Store.winrateTrendRange 的默认值不是 20"
-    echo "     （加「范围切换」不该顺带换掉默认看到的东西；改默认值 = 静默换掉所有人的视图）"
-    FAILED+=("winrate_trend")
-elif ! grep -qE 'public static let weeklyThreshold = 120' "$WT_CORE"; then
-    echo "❌ winrate_trend  WinrateTrend.weeklyThreshold 不是 120（与界面上的聚合说明脱节）"
-    FAILED+=("winrate_trend")
-else
-    wt_code=$(grep -vE '^[[:space:]]*//' "$WT_VIEW")
-    if ! printf '%s\n' "$wt_code" | grep -c 'WinrateTrend\.weeklyThreshold' >/dev/null; then
-        echo "❌ winrate_trend  ReviewView 没消费 WinrateTrend.weeklyThreshold（又写死了一个阈值？）"
-        FAILED+=("winrate_trend")
-    elif ! printf '%s\n' "$wt_code" | grep -c '按自然周聚合' >/dev/null; then
-        echo "❌ winrate_trend  ReviewView 副标题没写明「按自然周聚合」（周线会被读成日线）"
-        FAILED+=("winrate_trend")
-    else
-        echo "✅ winrate_trend  默认 20 / 阈值 120 / 副标题写明按周聚合（口径写在界面上）"
-    fi
-fi
-
 # 静态护栏：自选行「添加持仓」文案三处必须一致（行右键菜单项 / 行内按钮悬浮提示 / 持仓区空态提示）。
 #   改一处忘改另一处 ⇒ 提示里点名的菜单项在菜单里不存在，用户按提示去找找不到。
 #   纯文案、没有任何自动化能验（要看真实菜单），只能靠护栏。
@@ -543,7 +506,7 @@ fi
 # ⚠ 正向断言：在册的表格页必须**真的引用** `TableMetrics` / `SharedDataTable` ——
 #   只有定义、没人引用 = 这套 token 已经名存实亡，护栏自己也空转。加表格页就往外加名字（只准变长）。
 _DT="$SRC_VIEWS/Components+DataTable.swift"
-_TABLE_PAGES="ResultsView ReviewView TunePanelView CompareView BoardView IndicatorScreenerView"
+_TABLE_PAGES="BoardView IndicatorScreenerView"
 if [ ! -f "$_DT" ]; then
     echo "❌ table_geometry  找不到 ${_DT}（路径漂了 → 护栏会静默失效）"
     FAILED+=("table_geometry")
@@ -567,7 +530,7 @@ else
         fi
     done
     # 正向断言：三处消费方必须真的走 ColumnLayout（只留定义没人调 = 收口又散回去）
-    for _cl in "ResultsView" "IndicatorScreenerView"; do
+    for _cl in "IndicatorScreenerView"; do
         grep -q 'ColumnLayout\.' "$SRC_VIEWS/${_cl}.swift" \
             || _TG_ORPHAN="${_TG_ORPHAN}${_cl}.swift 不再引用 ColumnLayout（列宽算法又自己写了一份？）"$'\n'
     done
@@ -706,28 +669,10 @@ else
     echo "✅ sidebar_notoggle  两扇窗口都是固定两列骨架（玻璃单层且只当背景 · 内容层无面板底 · 探针死代码/三件套无回潮）"
 fi
 
-# 静态护栏：「三轮对比」变成结果页时间线第四格的接线（2026-10-29 老板两步拍板）。
-#   M1「拆开没必要」⇒ 并入选股结果页；M2「三轮入口调整到这，不要平铺在最下面 ——
-#   他们正好是一个时间线：第一轮、第二轮、第三轮、三轮对比」⇒ 它是段选器的**第四格**，
-#   切到那一格 = 整页换成对比内容。同一批还把页内那条「链路状态条」整行下掉（三处调用）。
-#   拆回去不会让任何测试变红，而四种失效都长得像正常：
-#   ① 侧栏悄悄多回一行（十页）；② 对比成了没人渲染的孤儿（界面上整个功能消失、不报错）；
-#   ③ 点通知只把 App 带到前台、停在某一轮那格（正文说的是对比结论）；
-#   ④ 链路状态条回潮 —— 老板 2026-10-29 明确判"这一行去掉"，页内进度另有出口（按钮转圈 +
-#      LoadingView），全局状态在侧栏底部圆点条，这一行是第三份重复。
-#   另外「声明顺序 = 侧栏顺序 = ⌘1…⌘9」这条纪律原先只有注释在维持（`SelectedApp.swift` 自己写的），
-#   加页/删页漏一处就是某页键盘进不去、或分派落不到视图 —— 这里把三处计数钉成必须相等。
+# 静态护栏：页面清单三处必须数齐（枚举 / ⌘ 菜单 / 详情分派），且旧策略页面不再回来。
 _PM_APP="$SRC_APP/SelectedApp.swift"
-_PM_RV="$SRC_VIEWS/ResultsView.swift"
-_PM_CS="$SRC_VIEWS/CompareView.swift"
-_PM_NT="$SRC_APP/Notifier.swift"
-_PM_SC="$SRC_APP/Scheduler+Finish.swift"
-_PM_ST="$SRC_APP/Store.swift"
 _pm_missing=""
-for _f in "$_PM_APP" "$_PM_RV" "$_PM_CS" "$_PM_NT" "$_PM_SC" "$_PM_ST"; do
-    [ -f "$_f" ] || _pm_missing="${_pm_missing}${_f}"$'\n'
-done
-# 三个计数：枚举 case 数 / ⌘ 菜单按钮数 / 详情分派 case 数
+[ -f "$_PM_APP" ] || _pm_missing="${_pm_missing}${_PM_APP}"$'\n'
 _pm_cases=$(sed -n '/^enum Page: /,/^    var id: String/p' "$_PM_APP" \
             | grep -E '^    case ' | sed 's/^    case //' | tr ',' '\n' \
             | sed 's/^ *//;s/ *$//' | grep -c .)
@@ -735,52 +680,29 @@ _pm_short=$(grep -cE 'Button\(Page\.[a-z]+\.title\) \{ Page\.select' "$_PM_APP")
 _pm_disp=$(grep -cE '^[[:space:]]*case \.[a-z]+: [A-Z][A-Za-z]*View\(\)$' "$_PM_APP")
 _pm_case_list=$(sed -n '/^enum Page: /,/^    var id: String/p' "$_PM_APP" \
                 | grep -E '^    case ' | sed 's/^    case //' | tr ',' '\n' | sed 's/^ *//;s/ *$//')
-_pm_orphan=""
-grep -qE 'struct CompareSection: View' "$_PM_CS" \
-    || _pm_orphan="${_pm_orphan}CompareView.swift 里已经没有 struct CompareSection（那一格的本体改名/搬走，登记要跟上）"$'\n'
-# 第四格必须在段选器上真的存在（只写 enum case 而没进 Picker = 时间线少一格）
-# 第四格可以写在原生 Picker（tag(Leg.compare)）或自绘 GlassSegmented（(Leg.compare, 文案)）
-grep -qE 'tag\(Leg\.compare\)|\(Leg\.compare,' "$_PM_RV" \
-    || _pm_orphan="${_pm_orphan}段选器里没有「三轮对比」那一格（tag(Leg.compare) 不见了）"$'\n'
 if [ -n "$_pm_missing" ]; then
     echo "❌ page_merge      找不到这些文件（路径漂了 → 本护栏会静默失效）："
     printf '%s\n' "${_pm_missing%$'\n'}" | sed 's/^/     /'
     FAILED+=("page_merge")
-elif [ "$_pm_cases" -eq 0 ]; then
-    echo "❌ page_merge      取不到 Page 枚举的 case 清单（声明写法变了 → 计数断言全是空转）"
+elif [ "$_pm_cases" -ne 6 ]; then
+    echo "❌ page_merge      Page 枚举应为 6 页（看板/ETF轮动/自选/ETF异动/指标筛选/板块热度），实际 ${_pm_cases}"
     FAILED+=("page_merge")
-elif printf '%s\n' $_pm_case_list | grep -qx compare; then
-    echo "❌ page_merge      Page 枚举里又出现 compare —— 侧栏回到十页，M1 的合并被推翻（要改就连带删掉深链那一整条链）"
+elif printf '%s\n' $_pm_case_list | grep -qE '^(results|predict|review|history|params|compare)$'; then
+    echo "❌ page_merge      旧策略页面回到 Page 枚举（尾盘策略已下线）"
     FAILED+=("page_merge")
 elif [ "$_pm_short" -ne "$_pm_cases" ] || [ "$_pm_disp" -ne "$_pm_cases" ]; then
     echo "❌ page_merge      三处页面清单数不齐：枚举 ${_pm_cases} / ⌘ 菜单 ${_pm_short} / 详情分派 ${_pm_disp}"
-    echo "     ⇒ 少一个 ⌘ 那条页键盘进不去；少一个分派 case 那页是空白。改页要三处一起数。"
     FAILED+=("page_merge")
-elif ! grep -qE 'CompareSection\(\)' "$_PM_RV"; then
-    echo "❌ page_merge      结果页不再渲染 CompareSection —— 对比成了孤儿（侧栏已无该页，等于整个功能从界面上消失且无报错）"
+elif [ -e "$SRC_VIEWS/ResultsView.swift" ] || [ -e "$SRC_VIEWS/CompareView.swift" ] \
+     || [ -e "$SRC_VIEWS/ReviewView.swift" ] || [ -e "$SRC_VIEWS/TunePanelView.swift" ] \
+     || [ -e "$SRC_VIEWS/ParamsCenterView.swift" ]; then
+    echo "❌ page_merge      旧策略视图文件重新出现（已下线功能不应留在仓内）"
     FAILED+=("page_merge")
 elif grep -rn 'PipelineStatusBar' "$SRC_APP" "$SRC_CORE" | strip_comments | grep -q .; then
-    echo "❌ page_merge      链路状态条回潮（老板 2026-10-29 判「这一行去掉」；页内进度看按钮转圈，全局看侧栏圆点条）："
-    grep -rn 'PipelineStatusBar' "$SRC_APP" "$SRC_CORE" | strip_comments | head -3 | sed 's/^/     /'
-    FAILED+=("page_merge")
-elif ! grep -qE 'return \(\.results, \.compare[,)]' "$_PM_SC"; then
-    echo "❌ page_merge      Scheduler 的 compare 落点不再是（结果页 + 第四格）—— 点通知会停在某一轮那格或错页"
-    FAILED+=("page_merge")
-elif ! grep -qE '\["section"\] *= *section' "$_PM_NT" || ! grep -qE 'userInfo\["section"\]' "$_PM_NT"; then
-    echo "❌ page_merge      通知不再携带 / 读取 section —— 那一格的标记在 userInfo 边界上断了"
-    FAILED+=("page_merge")
-elif ! grep -qE 'requestCompareLeg\(\)' "$_PM_NT" || ! grep -qE 'func requestCompareLeg' "$_PM_ST"; then
-    echo "❌ page_merge      didReceive → Store 的切格请求这一环断了（点通知只剩「把 App 叫到前台」）"
-    FAILED+=("page_merge")
-elif ! grep -qE 'leg = \.compare' "$_PM_RV" || ! grep -qE 'consumeCompareLeg\(\)' "$_PM_RV"; then
-    echo "❌ page_merge      结果页没把请求兑现成切格（或不作废）—— 深链到不了第四格，或下次进页又自己跳过去"
-    FAILED+=("page_merge")
-elif [ -n "$_pm_orphan" ]; then
-    echo "❌ page_merge      那一格的本体 / 入口不在位："
-    printf '%s\n' "${_pm_orphan%$'\n'}" | sed 's/^/     /'
+    echo "❌ page_merge      链路状态条回潮"
     FAILED+=("page_merge")
 else
-    echo "✅ page_merge      ${_pm_cases} 页三处数齐 · 对比在时间线第四格且深链可切 · 链路状态条已下线"
+    echo "✅ page_merge      ${_pm_cases} 页三处数齐 · 旧尾盘策略页面已彻底下线 · 链路状态条已下线"
 fi
 
 # 静态护栏：窗口 chrome 的两条**非显然**约束（删掉不会让任何测试变红，2026-10-19 老板两连问逼出来的）。

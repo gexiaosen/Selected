@@ -98,7 +98,7 @@ public enum DBBootstrap {
            FileManager.default.fileExists(atPath: env) {
             return env
         }
-        return ParamSchema.resourceCandidates("engine/params/db_schema_export.json")
+        return ResourcePaths.candidates("engine/params/db_schema_export.json")
             .first { FileManager.default.fileExists(atPath: $0) }
     }
 
@@ -224,7 +224,6 @@ public enum DBBootstrap {
         // ⚠ 补种**单独一步**，不进 `ensureSwiftOnlySchema`：它会改写
         //   `param_versions.params_json`，而自检驱动只需要结构对齐，
         //   不该被改写参数版本。
-        backfillRegimeThresholds(db)
         backfillWatchGroupMembers(db)
         cleanOrphanWatchAlerts(db)
     }
@@ -264,36 +263,19 @@ public enum DBBootstrap {
     }
 
     private static func ensureSwiftOnlySchema(_ db: OpaquePointer) {
-        if let e = exec(db, "ALTER TABLE param_versions ADD COLUMN effective_from TEXT") {
-            if !e.lowercased().contains("duplicate column") {
-                NSLog("[ERROR] Swift-only 迁移失败（param_versions.effective_from）：%@", e)
-            }
-        }
-        // 存量回填：迁移前的行没有生效日期 → 用**该版本首次出现在 scan_rounds 的日期**做代理。
-        // 这是数据里真实存在的下界（那一版确实在当天被用过），不是编造的时间。
-        // 查不到的（从未跑过扫描的版本）保持 NULL → 反查时回落当前激活版本，不猜。
-        if let e = run(db, "UPDATE param_versions SET effective_from = ("
-                       + "SELECT MIN(date) FROM scan_rounds"
-                       + " WHERE scan_rounds.param_version = param_versions.name"
-                       + ") WHERE effective_from IS NULL") {
-            NSLog("[ERROR] effective_from 回填失败：%@", e)
-        }
-
         createFundFlows(db)
-        createLhb(db)
         createIndexMembers(db)
         createLimitUpPool(db)
         createBoardHeat(db)
+        createEtfRotation(db)
         createZtSentiment(db)
         createIndicatorSnapshots(db)
         createIndicatorParams(db)
-        dropStockIndustry(db)
         createStockFundamentals(db)
-        addOutcomeWindows(db)
-        addReviewScanMode(db)
         createWatchAlerts(db)
         createWatchGroupMembers(db)
         createHotPathIndexes(db)
+        dropLegacyStrategyTables(db)
         verifySwiftOnlyStructures(db)
     }
 
@@ -313,10 +295,6 @@ public enum DBBootstrap {
     ///     （生产库累计数千条 `event='error'` + 更多 `5min_insufficient`，每次开诊断页全表扫）
     private static func createHotPathIndexes(_ db: OpaquePointer) {
         let ddl = """
-        CREATE INDEX IF NOT EXISTS idx_excluded_round ON excluded_stocks(round_id);
-        CREATE INDEX IF NOT EXISTS idx_excluded_date ON excluded_stocks(date);
-        CREATE INDEX IF NOT EXISTS idx_etf_picks_round ON etf_picks(round_id);
-        CREATE INDEX IF NOT EXISTS idx_etf_picks_date ON etf_picks(date);
         CREATE INDEX IF NOT EXISTS idx_dsl_event ON data_source_logs(event, id DESC);
         """
         if let e = exec(db, ddl) {
@@ -334,15 +312,12 @@ public enum DBBootstrap {
     /// ⚠ 设计不变：只做存在性检查、**不改变任何返回值**，仍不阻断启动。
     /// ⚠ 同一天最多记一条（30 天保留 × 每天多次启动会刷噪声）。
     private static func verifySwiftOnlyStructures(_ db: OpaquePointer) {
-        let expectedTables = ["stock_fund_flows", "stock_lhb", "stock_lhb_seats", "index_members",
+        let expectedTables = ["stock_fund_flows", "index_members",
                               "limit_up_pool", "board_heat", "zt_sentiment", "indicator_snapshots",
                               "indicator_params", "indicator_param_changes",
                               "stock_fundamentals", "watch_alerts", "watch_alert_settings",
-                              "watch_group_members"]
-        // 列里挑**非展示型**的两条：缺了它们不是"少个字段"，是**静默改变结论**
-        // （`effective_from` = 参数版本反查、`scan_mode` = 调优池 live/replay 分流）
-        let expectedColumns = [("param_versions", "effective_from"),
-                               ("reviews", "scan_mode")]
+                              "watch_group_members", "rot_bars", "rot_signals", "rot_meta"]
+        let expectedColumns: [(String, String)] = []
         var missing: [String] = []
         for t in expectedTables {
             let n = intScalar(db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='\(t)'") ?? 0
@@ -441,6 +416,14 @@ public enum DBBootstrap {
         }
     }
 
+    /// `rot_bars` / `rot_signals` / `rot_meta` 建表（周频 ETF 动量轮动）。
+    /// 纪律同上面「Swift-only 建表纪律」。
+    private static func createEtfRotation(_ db: OpaquePointer) {
+        if let e = exec(db, EtfRotationStore.createSQL) {
+            NSLog("[ERROR] Swift-only 建表失败（etf_rotation）：%@", e)
+        }
+    }
+
     /// `zt_sentiment` 建表（昨日涨停表现）。一天一行汇总，主键 `trade_date`，无二级索引。
     /// 纪律同上面「Swift-only 建表纪律」。
     private static func createZtSentiment(_ db: OpaquePointer) {
@@ -480,79 +463,17 @@ public enum DBBootstrap {
         }
     }
 
-    /// `stock_lhb` + `stock_lhb_seats` 建表（龙虎榜）。
-    /// 纪律同上面「Swift-only 建表纪律」（**两张表 + 两个索引都要登记**）。
-    private static func createLhb(_ db: OpaquePointer) {
-        if let e = exec(db, LhbStore.createSQL) {
-            NSLog("[ERROR] Swift-only 建表失败（stock_lhb / stock_lhb_seats）：%@", e)
-        }
-    }
-
-    /// `stock_outcomes` 加 `sel_price` / `t3_close_pct` / `t5_close_pct`（多观察窗回测）。
-    ///
-    /// **为什么只有两列观察窗、没有 T+1**：T+1 收盘涨跌**已经存在** —— 就是 `close_profit`
-    /// （目标交易日 = T+1 的收盘涨跌）。再补一列等于同一列存两遍，两个字段迟早分叉。
-    ///
-    /// **⚠ `sel_price` 不是观察窗，是基准价**：`stock_outcomes` 原先**不存**选股日价格，
-    /// 而 T+3/T+5 是**两天后**才算的。若那时再从 `picks` 反推基准价，一旦 picks 被事后
-    /// 补写（重跑扫描会追加轮次），T+3/T+5 就会与 `close_profit` 用上**不同基准** ——
-    /// 三个窗不再可比，而界面上三个数看着都正常。落一列把它钉死。
-    ///
-    /// 执行纪律同上面「Swift-only 建表纪律」（登记进 Swift-only 列清单）。
-    /// 失败时回填器在列不存在处自然查不到行、静默跳过。
-    private static func addOutcomeWindows(_ db: OpaquePointer) {
-        // ⚠ 顺序无关（各自独立 ALTER），但 `sel_price` 排最前以对齐"先有基准价才有观察窗"的读法
-        let cols = ["sel_price"] + OutcomeWindow.allCases.map(\.column)
-        for col in cols {
-            if let e = exec(db, "ALTER TABLE stock_outcomes ADD COLUMN \(col) REAL") {
-                if !e.lowercased().contains("duplicate column") {
-                    NSLog("[ERROR] Swift-only 迁移失败（stock_outcomes.%@）：%@", col, e)
-                }
+    /// 旧尾盘策略下线后清掉遗留表（模块已删，保留只会随归档一直空占体积）。
+    /// 也一并清理旧龙虎榜表（详情龙虎榜卡与 17:30 调度已移除）。
+    private static func dropLegacyStrategyTables(_ db: OpaquePointer) {
+        let tables = ["stock_industry", "stock_lhb_seats", "stock_lhb",
+                      "compare_reports", "etf_picks", "excluded_stocks", "iterate_reports",
+                      "param_versions", "picks", "predicts", "reviews", "scan_rounds",
+                      "signal_classes", "stock_outcomes", "verifies", "watch_judgments"]
+        for t in tables {
+            if let e = exec(db, "DROP TABLE IF EXISTS \(t)") {
+                NSLog("[ERROR] Swift-only 删表失败（\(t)）：%@", e)
             }
-        }
-    }
-
-    /// `reviews` 加 `scan_mode`（历史日期批量重跑）。
-    ///
-    /// **这一列是什么**：该选股日的**选股轮次的价格口径** —— `'live'`（尾盘盘中价）或
-    /// `'replay_close'`（历史回放的收盘价）。回放样本与 live 样本口径不同，
-    /// 调优器默认**只用 live**（`PhaseTune.buildPool`），这一列是唯一的区分依据。
-    ///
-    /// **⚠ `DEFAULT 'live'` 是关键**：存量行、以及**将来其它路径的插入**（不做回放）
-    /// 都会自动落到 `'live'`，所以**不需要回填**。回放侧的标记是插入之后由
-    /// `PhaseStore.markReviewScanMode` 做的一次 UPDATE —— 有意不往 `persistReview`
-    /// 的 INSERT 里加列。
-    ///
-    /// **⚠ 与结果 JSON 里的 `data_mode` 语义不同**：`data_mode` 说的是"这次复盘的**目标日**
-    /// 行情是不是实时取的"，`scan_mode` 说的是"这个**选股日**的选股轮次是什么价格口径"。
-    /// 一次真实的 T+1 复盘在补跑时会是 `data_mode=replay_daily_kline` 而 `scan_mode=live`。
-    ///
-    /// 执行纪律同上面「Swift-only 建表纪律」。这一列补不上的代价只是回放标记写不进去，
-    /// 调优器仍按 live 处理，方向安全。
-    private static func addReviewScanMode(_ db: OpaquePointer) {
-        if let e = exec(db, reviewScanModeSQL) {
-            if !e.lowercased().contains("duplicate column") {
-                NSLog("[ERROR] Swift-only 迁移失败（reviews.scan_mode）：%@", e)
-            }
-        }
-    }
-
-    /// `reviews.scan_mode` 的迁移语句 —— 抽成常量是为了**单测能锁住 `DEFAULT 'live'`**。
-    ///
-    /// ⚠ `DEFAULT 'live'` 不是装饰：**存量行**与**其它路径的插入**全靠它落到 `'live'`。
-    /// 一旦少了它，那些行是 NULL，而 `PhaseTune.buildPool` 的 `AND scan_mode='live'`
-    /// 会把 NULL **静默排除** → 调优池里所有历史样本凭空消失，界面只显示"样本不足"。
-    static let reviewScanModeSQL = "ALTER TABLE reviews ADD COLUMN scan_mode TEXT DEFAULT 'live'"
-
-    /// 下线「行业信息」模块后清掉它留下的表（2026-10-28 他拍板删除）。
-    ///
-    /// **为什么要 DROP 而不是留着**：这张表由 Swift-only 建表纪律创建，模块整条链路删掉后
-    /// 它就成了没人建、没人读、也没人清的孤儿表，还会跟着每次数据归档一直传下去
-    /// （`DROP TABLE` 会连带删掉它上面的 `idx_stock_industry_name` 索引）。
-    /// 表里从来没有过数据（取数判据的死结，见当天的日志与记忆），所以这一句不销毁任何事实。
-    private static func dropStockIndustry(_ db: OpaquePointer) {
-        if let e = exec(db, "DROP TABLE IF EXISTS stock_industry") {
-            NSLog("[ERROR] Swift-only 删表失败（stock_industry）：%@", e)
         }
     }
 
@@ -560,82 +481,6 @@ public enum DBBootstrap {
     private static func createStockFundamentals(_ db: OpaquePointer) {
         if let e = exec(db, FundamentalStore.createSQL) {
             NSLog("[ERROR] Swift-only 建表失败（stock_fundamentals）：%@", e)
-        }
-    }
-
-    /// `predict_rules.regime_thresholds` 补键（数据迁移）。
-    ///
-    /// **为什么需要**：该键是 **schema 项**（进参数中心），而 `validate` 对「**键缺失**」
-    /// 一律报错 —— 存量用户版本（库里已存的 `params_json`）没有这个键，
-    /// 一旦激活并保存参数就会被拒。
-    ///
-    /// ⚠ **只增不改**：仅当键**缺失**时注入默认表；已有值**原样保留**。
-    ///   注入值 == `PredictRules.defaultRegimeThresholds`，而引擎本来就在缺键时**回落它**
-    ///   → **行为不变**（补键只是把"隐式回落"变成"显式写下来"）。
-    /// ⚠ **独立于版本水位执行**（同建表）：数据迁移混进 `schema.migrations`
-    ///   会在老库被**永久跳过**。
-    /// ⚠ **幂等**：第二次跑时没有任何行命中"缺键"，UPDATE 0 行。
-    /// ⚠ **只碰用户自建版本**（`is_builtin = 0`）：出厂行由随包文件刷新带进新键。
-    /// ⚠ 全程**不用 JSON1 扩展**（`json_extract` / `json_set` 在旧 SQLite 上不一定可用）——
-    ///   读出来在 Swift 里解析、写回去，行为可预测。编码器用 `PyJSON.encode`
-    ///   （与 `ParamStore.saveVersion` 落库同款，键序按字典序）。
-    private static func backfillRegimeThresholds(_ db: OpaquePointer) {
-        var stmt: OpaquePointer?
-        // ⚠ **只处理用户自建版本**（`is_builtin = 0`）：出厂行每次启动都会按随包文件
-        //   刷新，补种逻辑会把新键带进来 —— 在这里改它们既多余，也会破坏
-        //   「已有出厂行原文不得被改写」的约定。
-        //   （已废弃的旧命名出厂行不在随包清单里、也不会被刷新，但引导会把激活指针
-        //    从它们身上重定向走，所以同样不需要补。）
-        guard sqlite3_prepare_v2(db, "SELECT name, params_json FROM param_versions"
-                                     + " WHERE is_builtin = 0", -1, &stmt, nil)
-                == SQLITE_OK else { return }
-        // ⚠ `sqlite3_finalize` 用 `defer` 收尾：step 中途失败时的 `return` 若跳过它，
-        //   每次失败就泄漏一个语句句柄（`finalize(nil)` 是安全的空操作）。
-        defer { sqlite3_finalize(stmt) }
-        var rows: [(name: String, json: String)] = []
-        var rc = SQLITE_OK
-        while true {
-            rc = sqlite3_step(stmt)
-            if rc == SQLITE_DONE { break }        // 正常结束（没有更多行）
-            if rc != SQLITE_ROW {
-                // ⚠ step 中途失败 → **丢弃已取到的部分行**：把"出错"当"正常结尾"
-                //   会返回**半截结果**且无任何报错。丢弃 = 安全方向。
-                NSLog("[ERROR] DBBootstrap.backfillRegimeThresholds step 失败 rc=%d → 丢弃已取的 %d 行",
-                      rc, rows.count)
-                // ⚠ 本函数返回 Void → 直接返回（已取的 rows 被丢弃，不做半截回填）
-                return
-            }
-            guard let nc = sqlite3_column_text(stmt, 0),
-                  let jc = sqlite3_column_text(stmt, 1) else { continue }
-            rows.append((String(cString: nc), String(cString: jc)))
-        }
-        guard !rows.isEmpty else { return }
-
-        // 默认表 → `[String: Any]`（原类型是 [String: [String: Double]]）
-        let defaultTable: [String: Any] = PredictRules.defaultRegimeThresholds
-            .reduce(into: [String: Any]()) { acc, kv in acc[kv.key] = kv.value }
-
-        var patched = 0
-        for (name, json) in rows {
-            guard let data = json.data(using: .utf8),
-                  var obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-            else {
-                NSLog("[ERROR] regime_thresholds 补键：%@ 的 params_json 解析失败（跳过）", name)
-                continue
-            }
-            var rules = (obj["predict_rules"] as? [String: Any]) ?? [:]
-            guard rules["regime_thresholds"] == nil else { continue }   // 已有 → 原样保留
-            rules["regime_thresholds"] = defaultTable
-            obj["predict_rules"] = rules
-            if let e = run(db, "UPDATE param_versions SET params_json=? WHERE name=?",
-                           [.text(PyJSON.encode(obj)), .text(name)]) {
-                NSLog("[ERROR] regime_thresholds 补键失败（%@）：%@", name, e)
-                continue
-            }
-            patched += 1
-        }
-        if patched > 0 {
-            NSLog("[NOTICE] regime_thresholds 补键：%d 个存量参数版本", patched)
         }
     }
 

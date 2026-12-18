@@ -43,7 +43,7 @@ public enum ZtSentimentJob {
         switch outcome {
         case .computed(let r):
             do {
-                try ZtSentimentStore.save(r, at: PhaseStore.nowStamp())
+                try ZtSentimentStore.save(r, at: ChinaTime.stamp())
                 DataSources.logDataSource("zt_sentiment", "ok",
                     "\(today) 昨涨停 \(r.sample) 只（缺 \(r.missing)）："
                     + "均涨 \(String(format: "%+.2f", r.avgPct))%｜晋级 \(r.promoted)"

@@ -126,9 +126,7 @@ final class DataQualityTests: XCTestCase {
 
     func testJSONShape() {
         let q = DataQuality.evaluate(bars(weekdaySeries(20)))
-        XCTAssertEqual(Set(q.json.keys), ["bars", "span_days", "max_gap_days", "level"],
-                       "键集必须与 ScanDataQuality.declaredKeys 一致（否则键覆盖测试/消费方会踩空）")
-        XCTAssertEqual(Set(q.json.keys), ScanDataQuality.declaredKeys)
+        XCTAssertEqual(Set(q.json.keys), ["bars", "span_days", "max_gap_days", "level"])
         XCTAssertEqual(q.json["bars"] as? Int, 20)
         XCTAssertEqual(q.json["level"] as? String, "ok")
     }

@@ -57,8 +57,6 @@ extension WatchlistView {
                 .lineLimit(1)
                 .padding(.leading, WatchColumnLayout.nameGutterWidth)
                 .frame(width: layout.nameWidth, alignment: WatchColumnLayout.nameAlignment)
-            WatchHeaderCell(title: "判定", width: layout.judgeWidth,
-                            alignment: WatchColumnLayout.judgeAlignment)
             WatchHeaderCell(title: "现价", width: layout.priceWidth,
                             alignment: WatchColumnLayout.priceAlignment,
                             sortKey: .price, active: sortStates[Self.holdingSortGroup],
@@ -69,10 +67,6 @@ extension WatchlistView {
                                 active: sortStates[Self.holdingSortGroup],
                                 onSort: { toggleHoldingSort($0) })
             }
-            WatchHeaderCell(title: "得分", width: layout.scoreWidth,
-                            alignment: WatchColumnLayout.scoreAlignment,
-                            sortKey: .score, active: sortStates[Self.holdingSortGroup],
-                            onSort: { toggleHoldingSort($0) })
             HStack(spacing: 10) {
                 Menu {
                     ForEach(HoldingColumn.allCases) { col in
@@ -180,12 +174,6 @@ extension WatchlistView {
         let code = item.code
         let name = item.displayName
         let live = store.liveQuotes[code]
-        let score = item.score
-        // 判定中：直接读 Store 的 busy 集合 —— **别**用 `judgingCode == code` + `sleep` 定时器猜时长
-        // （判定快于定时器时白转、慢于时提前停，与实际状态脱钩）。
-        // `runWatchJudgeNative` 用的是同一个 key，且 Store 是 @Observable，
-        // busy 变化会自动刷新本行。
-        let judging = store.busy.contains("watch-\(code)")
         let isHover = hoveredRow == code
         return HStack(spacing: layout.spacing) {
             // 名称列：与自选行**同构** —— 最左竖排两枚开关（上 = 持仓标记 / 下 = 提醒铃铛）。
@@ -203,21 +191,6 @@ extension WatchlistView {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(width: layout.nameWidth, alignment: WatchColumnLayout.nameAlignment)
-            // 判定列
-            Group {
-                if let j = store.watchJudgments.first(where: { $0.code == code }),
-                   j.hasAction {
-                    let a = j.action
-                    Text(a)
-                        .font(.caption.bold())
-                        .foregroundStyle(Sem.actionColor(a))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                } else {
-                    Text("—").font(.caption).foregroundStyle(.tertiary)
-                }
-            }
-            .frame(width: layout.judgeWidth, alignment: WatchColumnLayout.judgeAlignment)
             // 现价列
             Group {
                 if let q = live {
@@ -242,12 +215,7 @@ extension WatchlistView {
                     .fixedSize(horizontal: true, vertical: false)
                     .frame(width: layout.width(of: col), alignment: col.alignment)
             }
-            ScoreBadge(score: score, tier1: store.tier1Min, tier2: store.tier2Min,
-                       pill: true, zeroPlaceholder: true)
-                .frame(width: layout.scoreWidth, alignment: WatchColumnLayout.scoreAlignment)
-            // 末尾操作区（与自选行同一套：常态只露判定，悬停补出「清仓」）
-            // ⚠ 「编辑持仓」开关**不在本区** → 在名称列与提醒铃铛并排
-            //   （本页恒为已持仓 ⇒ 那枚是亮蓝的实心公文包）。
+            // 末尾操作区：悬停显示「清仓」
             HStack(spacing: 2) {
                 if isHover {
                     rowAction(icon: "xmark", help: "清仓", tint: Sem.up) {
@@ -255,18 +223,6 @@ extension WatchlistView {
                     }
                     .transition(.opacity)
                 }
-                Button {
-                    store.runWatchJudge(code: code)
-                } label: {
-                    Image(systemName: judging ? "arrow.triangle.2.circlepath" : "circle.hexagongrid")
-                        .font(.caption)
-                        .symbolEffect(.rotate, isActive: judging)
-                        .foregroundStyle(judging ? Sem.info : Color.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 20)
-                }
-                .buttonStyle(.plain)
-                .iconHoverFeedback()
-                .help("手动判定该股（拉取最新行情与K线打分）")
             }
             .frame(width: layout.actionsWidth)
             .animation(Mot.hover, value: isHover)
@@ -301,7 +257,6 @@ extension WatchlistView {
         }
         .contextMenu {
             Button("编辑持仓信息") { openHoldingEdit(item) }
-            Button("手动判定") { store.runWatchJudge(code: code) }
             Divider()
             // ⚠ 清仓走 `rowRemoval` 确认：它会清掉成本价与持仓量（⌘Z 可撤销，见 `StoreWatch`），
             //   必须与同一动作的另两条入口（行内悬停钮、自选页右键）同一标准 ——

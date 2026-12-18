@@ -140,39 +140,9 @@ struct MigrationCheck {
         //   只**删掉** `migration_sql` 那几条 ALTER 对应的列（下面用 `-- 迁移会补` 标出）。
         //   ⇒ **造老库必须照抄 schema，不能凭记忆** —— 同「夹具不可再生」那类约束。
         rawExec(db, """
-CREATE TABLE IF NOT EXISTS scan_rounds(
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  date TEXT NOT NULL, slot INTEGER NOT NULL, slot_label TEXT,
-  run_time TEXT NOT NULL,
-  screener_version TEXT, param_version TEXT,
-  total_scanned INTEGER, after_hard_filter INTEGER, after_profile_filter INTEGER,
-  after_form_filter INTEGER, excluded_count INTEGER, final_count INTEGER,
-  tier1_count INTEGER, tier2_count INTEGER,
-  market_env_json TEXT, result_json TEXT,
-  status TEXT DEFAULT 'ok',
-  UNIQUE(date, slot, run_time)
-);
-CREATE TABLE IF NOT EXISTS picks(
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  round_id INTEGER NOT NULL REFERENCES scan_rounds(id),
-  date TEXT, slot INTEGER,
-  code TEXT, name TEXT, tier INTEGER, score REAL,
-  
-  
-  
-  score_raw REAL, ma_qualified INTEGER, tier_lock_applied INTEGER DEFAULT 0,
-  price REAL, change_pct REAL, volume_ratio REAL, turnover REAL,
-  amplitude REAL, amount REAL, avg_price REAL,
-  deep_info_json TEXT, score_details_json TEXT, penalty_details_json TEXT,
-  market_weak INTEGER DEFAULT 0
-);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS watchlist(
   code TEXT PRIMARY KEY, name TEXT, added_at TEXT);   -- 迁移会补 group_id/is_holding/cost_price/shares
-CREATE TABLE IF NOT EXISTS reviews(
-  sel_date TEXT PRIMARY KEY, review_time TEXT, four_layer_json TEXT,
-  accuracy_json TEXT, stocks_json TEXT, is_empty_day INTEGER DEFAULT 0,
-  report_md TEXT, updated_at TEXT);   -- 迁移会补 insights_json/reference_json/scan_mode
 """)
         rawExec(db, "INSERT INTO meta(key, value) VALUES('schema_version', '14')")
 
@@ -182,15 +152,6 @@ CREATE TABLE IF NOT EXISTS reviews(
               ('600276','恒瑞医药','2026-01-05'),
               ('000001','平安银行','2026-01-06'),
               ('300750','宁德时代','2026-01-07');
-            INSERT INTO scan_rounds(id, date, slot, run_time, screener_version, status) VALUES
-              (1, '2026-09-28', 1, '14:05:00', 'classic_2026_7_16', 'ok'),
-              (2, '2026-09-28', 2, '14:35:00', 'classic_2026_7_16', 'ok');
-            INSERT INTO reviews(sel_date, review_time, four_layer_json, is_empty_day, updated_at) VALUES
-              ('2026-09-25', '15:20:00', '{"t1":9,"t2":7,"t3":5,"t4":3}', 0, '2026-09-25T15:20:00'),
-              ('2026-09-28', '15:20:00', '{"t1":11,"t2":8,"t3":6,"t4":4}', 0, '2026-09-28T15:20:00');
-            INSERT INTO picks(id, round_id, date, slot, code, name, tier, score) VALUES
-              (1, 1, '2026-09-28', 1, '600276', '恒瑞医药', 1, 87.5),
-              (2, 1, '2026-09-28', 1, '300750', '宁德时代', 2, 79.2);
             """)
         let n = rawQueryInt(db, "SELECT COUNT(*) FROM watchlist")
         return (path, n)
@@ -243,11 +204,8 @@ CREATE TABLE IF NOT EXISTS reviews(
             check(hasColumn(db, "watchlist", "shares"), "watchlist.shares 已补")
             check(hasColumn(db, "watchlist", "is_holding"), "watchlist.is_holding 已补")
             check(hasColumn(db, "watchlist", "group_id"), "watchlist.group_id 已补")
-            check(hasColumn(db, "reviews", "insights_json"), "reviews.insights_json 已补（迁移 #6）")
-            check(hasColumn(db, "reviews", "reference_json"), "reviews.reference_json 已补（迁移 #7）")
-            check(hasColumn(db, "picks", "score_raw"), "picks.score_raw 已补（迁移 #11）")
-            check(hasColumn(db, "picks", "ma_qualified"), "picks.ma_qualified 已补（迁移 #12）")
-            check(hasColumn(db, "picks", "tier_lock_applied"), "picks.tier_lock_applied 已补（迁移 #13）")
+            check(rawQueryInt(db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('scan_rounds','picks','reviews','param_versions')") == 0,
+                  "旧尾盘策略遗留表已被清掉")
             // Swift-only 结构齐备 ⇒ 运行时收尾自检**不该**留痕。
             //   `verifySwiftOnlyStructures` 只在缺表/缺列时写一条
             //   `swift_only_structure_missing`（诊断页可见）⇒ 这里断言"没有那条"，
@@ -269,13 +227,8 @@ CREATE TABLE IF NOT EXISTS reviews(
             let db = rawOpen(legacyPath)
             defer { sqlite3_close(db) }
             eq(rawQueryInt(db, "SELECT COUNT(*) FROM watchlist"), 3, "watchlist 行数不变")
-            eq(rawQueryInt(db, "SELECT COUNT(*) FROM scan_rounds"), 2, "scan_rounds 行数不变")
-            eq(rawQueryInt(db, "SELECT COUNT(*) FROM reviews"), 2, "reviews 行数不变")
-            eq(rawQueryInt(db, "SELECT COUNT(*) FROM picks"), 2, "picks 行数不变")
             eq(rawQueryStr(db, "SELECT name FROM watchlist WHERE code='600276'"),
                "恒瑞医药", "存量字段内容未被改写（600276 的 name）")
-            eq(rawQueryStr(db, "SELECT four_layer_json FROM reviews WHERE sel_date='2026-09-28'"),
-               #"{"t1":11,"t2":8,"t3":6,"t4":4}"#, "存量 JSON 内容逐字不变")
             // 新列在存量行上应是 NULL（或默认值），而不是被塞了脏值
             check(rawQueryInt(db, "SELECT COUNT(*) FROM watchlist WHERE cost_price IS NOT NULL") == 0,
                   "新列 cost_price 在存量行上是 NULL（不是被塞了值）")
@@ -337,10 +290,10 @@ CREATE TABLE IF NOT EXISTS reviews(
             // 整段包在事务里、失败回滚 ⇒ 库回到迁移前的样子。
             // ⇒ 这两条是**核心判据**：只看"版本号没推进"是不够的
             //    （无事务版本也满足那条），那会让"加了事务"和"没加"测出来一样。
-            // 用**老库本来就有**的表（scan_rounds / picks）来验，不依赖迁移新建的表。
-            check(!hasColumn(db, "scan_rounds", "slot_label_missing_marker"),
-                  "回滚生效：坏迁移之前执行的 ALTER 未残留")
-            // 老库只有 4 张表 + 迁移本该补齐其余；**回滚后应当一张都没补上**
+            // 回滚后旧表也不该被补建
+            eq(rawQueryInt(db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='scan_rounds'"),
+               0, "回滚生效：迁移阶段建的表未残留")
+            // 老库只有 2 张表 + 迁移本该补齐其余；**回滚后应当一张都没补上**
             eq(rawQueryInt(db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
                                + "AND name='trading_days'"),
                0, "回滚生效：建表也一并撤销（trading_days 不存在）")

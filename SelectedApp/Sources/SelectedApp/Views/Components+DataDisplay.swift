@@ -257,18 +257,6 @@ struct KVRow: View {
     }
 }
 
-// MARK: - 环境灯推导
-//
-// 判定规则（"连续下跌 → 红；sh_ok 非真 → 黄；否则绿"）已下沉到
-// `SelectedCore.MarketEnv.lightLevel` —— 那里可以单测，也不必再持有 `JSONValue`。
-// 这里只负责"档位 → 文案 + 配色"（配色属 UI 层，Core 不许 import SwiftUI）。
-
-/// ⚠ 文案与颜色都走 `Sem` 的单一来源（`Sem.lightText` / `Sem.light`），不在此就地写。
-func envLight(_ env: MarketEnv?) -> (String, Color) {
-    guard let env else { return ("未知", .gray) }
-    return (Sem.lightText(env.lightLevel), Sem.light(env.lightLevel))
-}
-
 // MARK: - 指标格（"值 + 标签"小格）
 
 /// 「指标格」的统一形态：**mono semibold 值 + detailSmall 次级标签**。

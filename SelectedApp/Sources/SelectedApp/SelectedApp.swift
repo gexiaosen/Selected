@@ -48,27 +48,14 @@ struct SelectedApp: App {
                     .keyboardShortcut("1", modifiers: .command)
                 Button(Page.watch.title) { Page.select(.watch) }
                     .keyboardShortcut("2", modifiers: .command)
-                // ETF 异动：侧栏位置在「自选」之后，但快捷键用 **⌘0** ——
-                //   插在 ⌘3 会让后面七页整体顺移，改的是全 App 的肌肉记忆；
-                //   ⌘0 原先留空（「九页 + ⌘1…⌘9」的扩展位），正好给它。
-                Button(Page.etf.title) { Page.select(.etf) }
-                    .keyboardShortcut("0", modifiers: .command)
-                Button(Page.indicators.title) { Page.select(.indicators) }
+                Button(Page.rotation.title) { Page.select(.rotation) }
                     .keyboardShortcut("3", modifiers: .command)
-                Button(Page.results.title) { Page.select(.results) }
+                Button(Page.etf.title) { Page.select(.etf) }
                     .keyboardShortcut("4", modifiers: .command)
-                Button(Page.predict.title) { Page.select(.predict) }
+                Button(Page.indicators.title) { Page.select(.indicators) }
                     .keyboardShortcut("5", modifiers: .command)
-                Button(Page.review.title) { Page.select(.review) }
-                    .keyboardShortcut("6", modifiers: .command)
-                Button(Page.history.title) { Page.select(.history) }
-                    .keyboardShortcut("7", modifiers: .command)
                 Button(Page.board.title) { Page.select(.board) }
-                    .keyboardShortcut("8", modifiers: .command)
-                Button(Page.params.title) { Page.select(.params) }
-                    .keyboardShortcut("9", modifiers: .command)
-                //  `Page.params` 已从早先独立第十页 `⌘0` 收进 `⌘9`：现在 `⌘0` 留空，**不补新页、也不留占位** ——
-                //   「九页 + ⌘1…⌘9」是自解释的，硬凑一个 ⌘0 反而让人以为还有第十页。
+                    .keyboardShortcut("6", modifiers: .command)
                 Divider()
                 Button("刷新今日数据") { Store.shared.refreshToday() }
                     .keyboardShortcut("r", modifiers: .command)
@@ -137,8 +124,6 @@ struct MenuBarMenu: View {
         if let running = scheduler.runningTaskId,
            let task = Scheduler.shared.tasks.first(where: { $0.id == running }) {
             Text("执行中：\(task.label)…")
-        } else if store.busy.contains("round") || store.busy.contains("compare") {
-            Text("执行中：手动扫描…")
         } else if let next = scheduler.nextPending {
             Text("下一任务 \(String(format: "%02d", next.hour)):\(String(format: "%02d", next.minute))")
         } else {
@@ -151,31 +136,9 @@ struct MenuBarMenu: View {
 
         Divider()
 
-        Button("立即全轮选股") {
-            Task { @MainActor in
-                store.runMissingRounds()
-            }
-        }
-
-        Text(roundStatusText)
-
-        Divider()
-
         Button("退出") {
             NSApp.terminate(nil)
         }
-    }
-
-    /// 轮次状态行：让「立即全轮选股」的效果可读（已扫几轮 / 还缺第几轮）
-    private var roundStatusText: String {
-        // 菜单栏说的是「今日」轮次：必须用今日口径（roundSummaries 随 viewDate，
-        // 查看昨日时会把昨日已扫误显示成今日已扫）
-        let done = store.todayDoneSlots
-        let missing = RoundPlan.missing(done)
-        let n = RoundPlan.cn(RoundPlan.count)
-        if done.isEmpty { return "今日尚未扫描" }
-        if missing.isEmpty { return "今日\(n)轮已齐全" }
-        return "已扫 \(done.count)/\(RoundPlan.count) 轮，缺第 \(missing.map(String.init).joined(separator: "、")) 轮"
     }
 
     /// 单窗口策略：有主窗口则激活置前，无才开新（判据集中在 `focusExistingMainWindow()`）
@@ -203,27 +166,15 @@ enum PageProbe {
 /// ⚠ **`settings` 不在本枚举**：设置是独立的 `Settings` scene（见 `SelectedApp.body`），
 ///   由系统提供「设置…」（`Cmd+,`）菜单项与「窗口 → 设置」。
 ///   **不要**为了「侧栏也能进设置」而把它加回来 —— 那样就是两套入口。
-/// ⚠ 「参数中心」是选股参数的唯一入口（从设置窗口搬出，单一入口纪律）。
 enum Page: String, CaseIterable, Identifiable, Hashable {
-    /// 声明顺序 = 侧栏顺序 = ⌘1…⌘9 的顺序（三处一起走，别只改一处）。
-    /// ⚠ 2026-10-23 老板把「自选」提到第二位（看板之后）；`rawValue` 是**字符串**不是序号，
-    ///   所以换序不动任何持久化数据。
-    /// ⚠ 2026-10-29 去掉 `.compare`（三轮对比并入「选股结果」尾段，见 `CompareSection`）：
-    ///   老用户持久域里可能还存着 `"compare"` ⇒ 回落逻辑见 `AppShellView` 的 `category` 同款口径
-    ///   （`Page(rawValue:) ?? .dashboard`），窗口不会空白。
-    /// 2026-12-14 新增 `etf`（ETF 异动）放在「自选」之后。
-    ///   ⚠ 侧栏顺序 = 声明顺序；快捷键映射**不按顺序**（见 `SelectedApp.body` 的 ⌘0 注释）。
-    case dashboard, watch, etf, indicators, results, predict, review, history, board, params
+    /// 声明顺序 = 侧栏顺序：看板 → 自选 → ETF 轮动 → ETF 异动 → 指标筛选 → 板块热度。
+    case dashboard, watch, rotation, etf, indicators, board
 
     var id: String { rawValue }
 
-    /// 当前页在 `UserDefaults` 里的键（`@AppStorage` 与快捷键命令**共用这一个常量**，
-    /// 不再各处写字面量字符串）。
+    /// 当前页在 `UserDefaults` 里的键（`@AppStorage` 与快捷键命令**共用这一个常量**）。
     static let storageKey = "sidebar.page"
 
-    /// 切换当前页（供「前往页面 ⌘1…⌘9」菜单命令用）。
-    ///
-    /// `@AppStorage` 观察同一个键 ⇒ 写这里，`AppShellView` 会即时跟着换页。
     static func select(_ p: Page) {
         UserDefaults.standard.set(p.rawValue, forKey: storageKey)
     }
@@ -231,30 +182,22 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
     var title: String {
         switch self {
         case .dashboard: return "看板"
-        case .indicators: return "指标筛选"
-        case .results: return "选股结果"
-        case .predict: return "早盘预判"
-        case .review: return "复盘验证"
-        case .history: return "历史迭代"
-        case .board: return "板块热度"
-        case .params: return "参数中心"
+        case .rotation: return "ETF 轮动"
         case .watch: return "自选"
         case .etf: return "ETF 异动"
+        case .indicators: return "指标筛选"
+        case .board: return "板块热度"
         }
     }
 
     var icon: String {
         switch self {
         case .dashboard: return "square.grid.2x2"
-        case .indicators: return "chart.xyaxis.line"
-        case .results: return "doc.text.magnifyingglass"
-        case .predict: return "sunrise"
-        case .review: return "chart.bar.doc.horizontal"
-        case .history: return "clock.arrow.circlepath"
-        case .board: return "square.3.layers.3d"
-        case .params: return "slider.horizontal.3"
+        case .rotation: return "arrow.triangle.2.circlepath"
         case .watch: return "star.circle"
         case .etf: return "waveform.path.ecg"
+        case .indicators: return "chart.xyaxis.line"
+        case .board: return "square.3.layers.3d"
         }
     }
 }
@@ -409,15 +352,11 @@ struct AppShellView: View {
         // （各 case 本就是不同视图类型，切页天然重建，不需要 `.id`/`.transition`。）
         switch page {
         case .dashboard: DashboardView()
-        case .results: ResultsView()
-        case .predict: PredictView()
-        case .review: ReviewView()
-        case .history: HistoryView()
-        case .board: BoardView()
-        case .indicators: IndicatorScreenerView()
-        case .params: ParamsCenterView()
+        case .rotation: EtfRotationView()
         case .watch: WatchlistView()
         case .etf: EtfView()
+        case .indicators: IndicatorScreenerView()
+        case .board: BoardView()
         }
     }
 }

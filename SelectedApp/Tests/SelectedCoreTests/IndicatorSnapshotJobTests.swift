@@ -97,12 +97,12 @@ struct IndicatorSnapshotJobTests {
 
     // MARK: - 失败文案（纪律：指向用户动作，不写"稍后重试"）
 
-    @Test("历史库类失败文案指向『设置 › 历史回放』，不含『稍后重试』")
+    @Test("历史库类失败文案指向『设置 › 数据 › 历史日K缓存』，不含『稍后重试』")
     func failureWording() {
         for msg in [IndicatorSnapshotJob.Failure.historyEmpty.errorDescription ?? "",
                     IndicatorSnapshotJob.Failure.historyStale(latest: "2026-10-01", today: "2026-10-14",
                                                               gapDays: 3).errorDescription ?? ""] {
-            #expect(msg.contains("历史回放"), "文案应指向回放动作：\(msg)")
+            #expect(msg.contains("历史日K缓存"), "文案应指向下载动作：\(msg)")
             #expect(!msg.contains("稍后重试"), "需要用户动作的失败不许写『稍后重试』：\(msg)")
         }
     }

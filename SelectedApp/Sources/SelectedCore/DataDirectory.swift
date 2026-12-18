@@ -12,7 +12,7 @@ public enum DataDirectory {
 
     /// 解析规则（优先级）：
     /// 1. 环境变量 `SELECTED_DATA_DIR`（**空串视为未设置**）
-    /// 2. 打包模式（App 内带 `engine/params/param_schema_export.json`）→ 用户数据目录
+    /// 2. 打包模式（App 内带 `engine/params/db_schema_export.json`）→ 用户数据目录
     /// 3. 开发模式（`<cwd>/data/selected.sqlite3` 或 `<cwd>/../data/…` 存在）→ 工程内 `data/`
     /// 4. 兜底 → 用户数据目录
     ///
@@ -24,7 +24,7 @@ public enum DataDirectory {
         }
         if let r = Bundle.main.resourceURL,
            FileManager.default.fileExists(
-               atPath: r.appendingPathComponent("engine/params/param_schema_export.json").path) {
+               atPath: r.appendingPathComponent("engine/params/db_schema_export.json").path) {
             return NSHomeDirectory() + "/Library/Application Support/Selected"
         }
         // 开发模式探测：直接看盘符，不依赖任何 Store（避免初始化循环依赖）

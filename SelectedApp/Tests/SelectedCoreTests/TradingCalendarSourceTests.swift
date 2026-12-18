@@ -71,16 +71,6 @@ final class TradingCalendarSourceTests: XCTestCase {
         XCTAssertFalse(TradingCalendarSource.isDayString("2026-11-02&x=1"))
     }
 
-    /// 回放 / fixture 模式**一个请求都不发**：离线快照是唯一事实来源，
-    /// 结论不能取决于日历接口通不通（「同快照必同结果」）。
-    func testReplayModeDoesNotFetch() {
-        XCTAssertTrue(HistoryReplayMode.begin("2026-01-05"))
-        defer { HistoryReplayMode.end() }
-        XCTAssertNil(TradingCalendarSource.calendar(forMonth: "2026-11"))
-        XCTAssertNil(TradingCalendarSource.isTradingDay("2026-11-02"))
-        XCTAssertNil(TradingCalendarSource.verdict(for: Date()))
-    }
-
     /// 表里没有的日子 = 未知（不是"某天都开过盘"），月末 31 号这种也要能如实落到 nil。
     func testDayAbsentFromTableIsUnknown() throws {
         let cal = try XCTUnwrap(TradingCalendarSource.parse(november, month: "2026-11"))

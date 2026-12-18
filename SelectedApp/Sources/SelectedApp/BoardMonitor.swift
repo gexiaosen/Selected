@@ -52,7 +52,6 @@ final class BoardMonitor {
         if let last = lastRunAt, now.timeIntervalSince(last) < interval { return }
         let store = Store.shared
         guard store.viewDate == store.today, !store.isHistorical else { return }
-        guard !HistoryReplayMode.isBusy else { return }
         lastRunAt = now
         // ⚠ `silent: true` —— 后台轮询**不弹任何提示**（5 分钟一次的 toast 会变噪声）；
         //   成功时它仍会把页面数据刷新（`loadBoardHeat`）

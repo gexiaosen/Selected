@@ -108,10 +108,6 @@ extension DataSources {
     public static func fetchTencentQuotes(_ codes: [String],
                                           shouldStop: () -> Bool = { false })
         -> [String: [String: Any]] {
-        // 回放模式：由缓存重建这些票在**回放日**的行情
-        if let day = HistoryReplayMode.activeDay {
-            return replayQuotes(codes: codes, day: day)
-        }
         if let fx = fixture("quotes.json") as? [String: Any] {
             var out: [String: [String: Any]] = [:]
             for c in codes {
@@ -164,10 +160,6 @@ extension DataSources {
 
     /// 指数实时行情（fixture 原样返回；否则网络解析，指数代码无前缀故取唯一结果）。
     public static func fetchIndexQuote(symbol: String = "sh000001") -> [String: Any] {
-        // 回放模式：由指数缓存重建**回放日**那根
-        if let day = HistoryReplayMode.activeDay {
-            return replayIndexQuote(symbol: symbol, day: day)
-        }
         if let fx = fixture("index_quote.json") as? [String: Any] { return fx }
         guard let text = httpGet(DataSourceEndpoints.tencentQuotes + symbol, gbk: true) else { return [:] }
         let data = parseTencentQuote(text)
@@ -178,10 +170,6 @@ extension DataSources {
 
     /// 隔夜外盘（道琼斯/纳指）
     public static func fetchOverseas() -> [String: Any] {
-        // 回放模式：外盘**无历史端点**（腾讯只给最新一跳）。
-        // 返回空 → `market_env.us_market` 落到"数据获取失败"，与真实缺数据同形；
-        // 若照常取网络，就会把**今天的**美股涨跌写进历史日的大盘环境（静默错值）。
-        if HistoryReplayMode.isActive { return [:] }
         if let fx = fixture("overseas.json") as? [String: Any] { return fx }
         var out: [String: Any] = [:]
         for (sym, key) in [("usDJI", "dji_change_pct"), ("usIXIC", "ixic_change_pct")] {
@@ -227,55 +215,6 @@ extension DataSources {
                           "覆盖率仅 \(pct1(ratio))（请求 \(req) / 返回 \(got)），可能有整批失败")
         }
         return (quotes, "tencent")
-    }
-
-    // MARK: - 回放模式：由历史缓存重建行情
-
-    /// 回放模式下重建指定票在 `day` 的行情。
-    ///
-    /// 窗口往前留 `HistoryReplay.warmupCalendarDays` 个自然日：`quote` 需要「前收 + 前 5 日量」，
-    /// 而交易日与自然日不是 1:1（有周末与长假）。
-    ///
-    /// ⚠ 缓存里查不到的票**直接不产出**（不填 0、不回落网络）——
-    /// 返回空行情会让它在硬过滤阶段被剔除，这是对的；编造一个全 0 的行情
-    /// 会让它带着"零成交零涨幅"的假面目参与后面的打分。
-    static func replayQuotes(codes: [String], day: String) -> [String: [String: Any]] {
-        guard !codes.isEmpty, !day.isEmpty else { return [:] }
-        let beg = HistoryReplay.shiftCalendarDays(day, -HistoryReplay.warmupCalendarDays)
-        let byCode = HistoryBarStore.barsByCode(from: beg, to: day)
-        guard !byCode.isEmpty else { return [:] }
-        let names = stockNames()
-        var out: [String: [String: Any]] = [:]
-        out.reserveCapacity(codes.count)
-        for code in codes {
-            guard let bars = byCode[code],
-                  let q = HistoryReplay.quote(code: code, name: names[code] ?? "",
-                                              day: day, bars: bars) else { continue }
-            out[code] = q
-        }
-        return out
-    }
-
-    /// 回放模式下重建指数在 `day` 的行情
-    static func replayIndexQuote(symbol: String, day: String) -> [String: Any] {
-        guard !symbol.isEmpty, !day.isEmpty else { return [:] }
-        let bars = HistoryBarStore.indexBars(symbol: symbol, upTo: day)
-        return HistoryReplay.quote(code: symbol, name: "", day: day, bars: bars) ?? [:]
-    }
-
-    /// 代码 → 名称（取当前证券主列表）。
-    ///
-    /// ⚠ 回放用的是**当前**清单，不是历史清单（历史清单不可得）→ 早年回放的候选池偏小，
-    /// 且退市票缺失（幸存者偏差方向是"高估策略收益"）。
-    static func stockNames() -> [String: String] {
-        var out: [String: String] = [:]
-        for s in fetchStockList() {
-            guard let c = s["code"] as? String, let n = s["name"] as? String, !c.isEmpty else {
-                continue
-            }
-            out[c] = cleanName(n)
-        }
-        return out
     }
 
     /// 最近一次全量行情覆盖率统计 {requested, returned, ratio}，无则空 dict

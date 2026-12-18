@@ -268,20 +268,4 @@ final class FundFlowTests: XCTestCase {
         XCTAssertEqual(sqlite3_column_int(cnt, 0), 1, "同 (date, code) 应覆盖，不应变成两行")
         XCTAssertEqual(sqlite3_column_text(cnt, 1).map { String(cString: $0) }, "b")
     }
-
-    // MARK: - 任务失败文案
-
-    /// `Scheduler.finish` 把**含「非交易日」的失败**当成"当天完成"（静默吞掉）。
-    /// 资金流的"数据没准备好"是可重试失败，文案里绝不能出现那四个字。
-    func testNotReadyMessageDoesNotLookLikeNonTradingDay() {
-        let msg = FundFlowJob.Failure.notReady(latest: "2026-09-21", today: "2026-09-22")
-            .errorDescription ?? ""
-        XCTAssertFalse(msg.contains("非交易日"), "会被 Scheduler 当成休市而静默完成")
-        XCTAssertTrue(msg.contains("2026-09-21"))
-        XCTAssertTrue(msg.contains("2026-09-22"))
-
-        let msg2 = FundFlowJob.Failure.fetchFailed("快照为空").errorDescription ?? ""
-        XCTAssertFalse(msg2.contains("非交易日"))
-        XCTAssertTrue(msg2.contains("快照为空"))
-    }
 }

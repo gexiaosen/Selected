@@ -309,7 +309,7 @@ struct IndicatorScreenerView: View {
             }
             // 两段数据依赖拆成两条，替代原先一整段“①…②…”长句
             VStack(alignment: .leading, spacing: 4) {
-                Label("设置 › 历史回放：下载日K缓存（首次必须）", systemImage: "1.circle")
+                Label("设置 › 数据 › 历史日K缓存：下载日K缓存（首次必须）", systemImage: "1.circle")
                 Label("收盘后 \(ScheduleTimes.shared.clock("indsnap")) 自动计算快照", systemImage: "2.circle")
             }
             .font(.caption)
@@ -654,7 +654,7 @@ struct IndicatorScreenerView: View {
     /// 超出样本的更长内容会被 `lineLimit(1)` 截断 —— 改造前写死 58/70 时同样截断，不是回退。
     private static let measureRows = 80
 
-    /// 铺满分摊走 `ColumnLayout`（与选股结果、静态表同一份口径）：
+    /// 铺满分摊走 `ColumnLayout`（与静态表同一份口径）：
     /// 内容实测 ×1.35+4 起算 → 富余先填**等宽间隙**（≤32pt）→ 封顶后按比例回摊列内。
     /// 原先这里是"名称拿 62%、其余平分 + 各带上限"的第三套算法，同一个 App 里三种列宽行为。
     private func tableLayout(for available: CGFloat) -> TableLayout {

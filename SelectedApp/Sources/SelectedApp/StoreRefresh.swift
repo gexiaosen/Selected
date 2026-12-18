@@ -60,57 +60,12 @@ extension Store {
         }
         let d = viewDate
 
-        let roundRows = reader.todayRounds(d)
-        roundSummaries = roundRows.map(RoundSummaryRow.init)
-        // ⚠ 今日轮次集合**在这里算**，不要留成计算属性给 body 反复查库（审查 B3）：
-        //   常驻菜单栏的 body 每渲染一次就发一条 `todayRounds(today)`。
-        //   当 viewDate == 今天时，上面那条查询正好就是它需要的结果 ⇒ 复用同一次读。
-        //   命令路径（补跑 / 对比的"今日是否齐全"）要的是**实时**值，走
-        //   `freshTodayDoneSlots()`，不依赖这里的刷新节奏。
-        todayDoneSlots = d == today
-            ? Set(roundRows.compactMap { $0["slot"].int })
-            : freshTodayDoneSlots()
-        todaySignals = reader.signals(date: d).map(SignalClassRow.init)
-
-
-        // 全页面统一口径：所选日期 = 选股日。
-        // 预判/验证/复盘/迭代全部按 sel_date=所选日期 查——
-        // 选哪天就看"那天选的股票"的完整生命周期（T+1 的预判/验证/复盘挂在选股日下）。
-        compareReport = reader.compareReport(date: d).map(CompareReport.init)
-        predictReport = reader.predictBySelDate(d).map(PredictResult.init)
-        verifyReport = reader.verifyBySelDate(d).map(VerifyResult.init)
-        reviewReport = reader.reviewBySelDate(d).map(ReviewResult.init)
-        iterateReport = reader.iterateByDate(d).map(IterateResult.init)
-
-        // 开盘回退（审查 #1）：看板跟随当天且当日信号/结论未产出时，信号卡给「今日预判」、
-        // 结论卡给最新历史结论 —— 否则显要一行在开盘（唯一使用时点）恒为占位文案。
-        // 预判必须 predict_date=今天（今早 09:30 那份），昨天及更早的不顶上来。
-        if isDashboardToday, todaySignals.isEmpty, compareReport?.suggestions.isEmpty ?? true {
-            let pred = reader.latestPredict().map(PredictResult.init)
-            dashboardPredictFallback = pred?.predictDate == today ? pred : nil
-            let cmp = reader.latestCompareReport().map(CompareReport.init)
-            dashboardConclusionFallback = (cmp?.isOK ?? false) && cmp?.date != today ? cmp : nil
-        } else {
-            dashboardPredictFallback = nil
-            dashboardConclusionFallback = nil
-        }
-
-        // 轮次明细一次刷齐（毫秒级直读，页面切换无需再触发）
-        var rd: [Int: JSONValue] = [:]
-        for slot in RoundPlan.slots {
-            if let detail = reader.roundDetail(date: d, slot: slot) { rd[slot] = detail }
-        }
-        roundDetails = rd
-
-        historyRecord = reader.history(date: d).map(HistoryRecord.init)
         // 板块热度 / 昨涨停表现（同为按日直读，毫秒级）
         loadBoardHeat()
+        // ETF 轮动：最新信号 + 覆盖概况（只读小查询，回测在页面按需后台算）
+        loadEtfRotation()
         // 指标快照：库级新鲜度三件套（毫秒级，只读不抓）
         loadIndicatorSnapshot()
-        reloadWinrateTrend()
-        multiWindow = MultiWindowSummary.make(rows: reader.recentOutcomeWindowRows(limit: 20))
-        isPicklessSelDay = reader.isPicklessDay(d)
-        refreshParams()
 
         // 实时指数：首次拉取或距上次超过 60s 则刷新
         let needRefresh = liveIndex == nil
@@ -155,16 +110,6 @@ extension Store {
                 self.computeRealtimeLight(force: true)
             }
         }
-    }
-
-    /// 重新拉取四层胜率走势（范围变了要重拉）。
-    ///
-    /// ⚠ 数据就在库里，多拉几十行**很便宜**（`reviews` 一天一行）⇒ 不做增量缓存。
-    /// ⚠ `range == 0` 表示"全部" ⇒ 传一个足够大的上限（`recentReviewWinrates` 内部会
-    ///   再乘 2 去过滤无样本日，所以这里给 10 万足够覆盖几十年）。
-    func reloadWinrateTrend() {
-        let n = winrateTrendRange > 0 ? winrateTrendRange : 100_000
-        winrateTrend = reader.recentReviewWinrates(limit: n).map(WinrateTrendRow.init)
     }
 
     /// 强制刷新实时指数（绕过 60s 缓存；看板页每次出现时调用，保证打开即最新）

@@ -13,18 +13,6 @@ struct DashboardView: View {
     ///   根因在 macOS 26 + ViewThatFits + NSApp.appearance 的解析链，别删这条。
     @Environment(\.colorScheme) var colorScheme
 
-    // MARK: 信号分类交互
-    //
-    // 语义：**悬停**堆叠条的某一列（数字 + 胶囊段）→ 提示"该档多少只"；
-    //       **点击**该列 → 右侧清单只看该档；再点一次当前档 → 恢复全部。
-    //       默认 = **全部**标的，按**强度序**展示（最强 → 持续 → 脉冲 → 其他）。
-    /// 当前筛选的信号档（nil = 全部）。口径与图表同源：`chartKey`（`"other"` = 其他）
-    @State var signalFilter: String?
-    /// 当前悬停的信号档（nil = 未悬停）
-    @State var signalHover: String?
-    /// 信号分类清单的**实测内容高**（只用于反推"恰好放下 5 行"的固定窗口高，不参与展示）
-    @State var signalListContentH: CGFloat = 0
-
     var body: some View {
         VStack(spacing: 0) {
             PageActionBar {
@@ -32,7 +20,6 @@ struct DashboardView: View {
                 ActionBarButton(title: "刷新") {
                     refreshDashboard()
                 }
-                .disabled(store.busy.contains("round"))
             }
             // ⚠ 用共享组件 `FitScrollView`：`ScrollView{VStack}` 内容不足一屏时底部露白，
             //   且滚动容器内的 `.frame(maxHeight:.infinity)` 无法让卡片拉伸。
@@ -94,21 +81,6 @@ struct DashboardView: View {
                     topBoardsCard
                         .frame(maxHeight: hasSentimentContent ? .infinity : nil, alignment: .top)
                 }
-                // 信号分类 / 今日结论：即使今天尚未扫描也保留空态卡，
-                // 让盘中页面结构稳定（而不是整行突然消失/出现）。
-                // ⚠ 无内容时不拉伸：否则 FitScrollView 会把空卡撑成一大块空白。
-                HStack(alignment: .top, spacing: 14) {
-                    signalsCard
-                        .frame(maxHeight: hasSignalContent ? .infinity : nil, alignment: .top)
-                    conclusionCard
-                        .frame(maxHeight: hasSignalContent ? .infinity : nil, alignment: .top)
-                }
-                // ⚠ 「各轮次摘要」卡已下线（2026-11-05 用户要求）：那一行行档位/参数/用时
-                //   要到收盘三轮跑完才有内容，而看板的使用时点是**开盘** —— 展示得比看到得早。
-                //   原先这张卡还兼作「吸收剩余高度、页面底部不露白」的角色，现在这个角色
-                //   交给上面那行情绪/板块卡（它有内容时就拉伸，行为与今天一致）。
-                //   数据链一律保留：`store.roundSummaries` 仍供大盘 Hero 的回退链
-                //   （`latestEnv`）、「已扫描 N/3 轮」与空态判定使用；删的只是这张卡。
             }
         }
     }
@@ -123,12 +95,6 @@ struct DashboardView: View {
         AlertMonitor.shared.kick()
         // 历史日手动刷新：重试四指数日K回填
         store.loadHistoricalIndicesIfNeeded(force: true)
-    }
-
-    /// 信号/结论行是否有内容（决定是否让两卡等高拉伸）。开盘回退内容同样算有内容。
-    private var hasSignalContent: Bool {
-        !store.todaySignals.isEmpty || !(store.compareReport?.suggestions.isEmpty ?? true)
-            || store.dashboardPredictFallback != nil || store.dashboardConclusionFallback != nil
     }
 
     /// 昨涨停/领涨板块行是否有内容（决定是否让两卡等高拉伸）。
@@ -148,42 +114,30 @@ struct DashboardView: View {
         let hasZt = (store.ztSentimentLive?.result.sample ?? 0) > 0
             || (store.ztSentimentToday?.sample ?? 0) > 0
         let hasBoards = !store.liveTopBoards.isEmpty || !store.boardHeatRows.isEmpty
-        return store.roundSummaries.isEmpty
-            && store.todaySignals.isEmpty
-            && !hasHoldings
-            && !hasZt
-            && !hasBoards
-            && (store.compareReport?.suggestions.isEmpty ?? true)
+        return !hasHoldings && !hasZt && !hasBoards
     }
 
     private var dashboardEmptyCard: some View {
-        let times = RoundPlan.slots
-            .map { ScheduleTimes.shared.clock(RoundPlan.roundKey($0)) }
-            .joined(separator: " / ")
         let viewingPast = store.viewDate != store.today
-        let backTitle = store.dashboardDefaultDate == store.today ? "回到当日" : "回到最近交易日"
-        return Card(viewingPast ? "该日无扫描数据" : "今日尚未扫描",
-                    subtitle: viewingPast ? "未落库轮次结果" : "交易日尾盘自动运行") {
+        return Card(viewingPast ? "该日暂无数据" : "暂无市场数据",
+                    subtitle: viewingPast ? "可切换日期或回到当日" : "盘中会自动刷新") {
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: viewingPast ? "calendar.badge.exclamationmark" : "clock.badge.checkmark")
+                Image(systemName: viewingPast ? "calendar.badge.exclamationmark" : "chart.line.uptrend.xyaxis")
                     .font(AppFont.glyph(24))
                     .foregroundStyle(viewingPast ? Sem.warn : Sem.info)
                 VStack(alignment: .leading, spacing: 8) {
                     Text(viewingPast
-                         ? "该日没有落库的三轮结果；指数已按该日收盘回填，信号分类与结论没有快照。可切换日期或回到当日。"
-                         : "尾盘 \(times) 自动跑三轮选股；盘中这里会先显示指数、持仓盈亏、昨涨停表现与领涨板块。")
+                         ? "该日没有持仓盈亏、涨停情绪或板块数据。可切换日期或回到当日。"
+                         : "盘中会显示指数行情、持仓盈亏、昨涨停表现与领涨板块；添加自选持仓后会显示当日盈亏。")
                         .font(.callout).foregroundStyle(.secondary)
                     HStack(spacing: 8) {
                         if viewingPast {
-                            Button(backTitle) { store.backToDashboardToday() }
+                            Button("回到当日") { store.backToDashboardToday() }
                                 .btnSecondary()
                         } else {
                             Button("刷新数据") { refreshDashboard() }
                                 .btnSecondary()
-                                .disabled(store.busy.contains("round"))
                         }
-                        Button("查看选股结果") { Page.select(.results) }
-                            .btnSecondary()
                     }
                 }
                 Spacer(minLength: 0)

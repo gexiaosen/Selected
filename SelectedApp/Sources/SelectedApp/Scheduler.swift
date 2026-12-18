@@ -3,7 +3,7 @@ import AppKit
 import Observation
 import SelectedCore
 
-/// 任务调度器（F2）：三轮 + 四阶段，时间从 `ScheduleTimes` 独立配置动态读取（修改即时生效）。
+/// 任务调度器：4 项数据任务，时间从 `ScheduleTimes` 独立配置动态读取（修改即时生效）。
 ///
 /// ## 架构
 ///   · **决策全部交给 `ScheduleEngine`**（`SelectedCore` 里的纯函数，可离线单测）
@@ -25,10 +25,6 @@ final class Scheduler {
         let hour: Int
         let minute: Int
         let label: String
-        /// 轮次任务的槽位号；非轮次任务为 `nil`。
-        /// ⚠ 派生自 `RoundPlan`，**不再从 `args` 里抠数字**（原先 `Int(args.last ?? "") ?? 1`
-        ///   在 args 形状一变时会静默按第 1 轮跑 —— 而"跑成哪一轮"直接决定库里那条 `scan_rounds.slot`）。
-        let slot: Int?
         let suffix: ScheduleCatalog.NotifySuffix
 
         var minuteOfDay: Int { hour * 60 + minute }
@@ -230,7 +226,7 @@ final class Scheduler {
             //   界面上连一格圆点都没有"，而按出厂时刻跑至少还是对的日期。
             let tm = times.time(of: t.id) ?? (t.hour, t.minute)
             return Task(id: t.id, hour: tm.hour, minute: tm.minute,
-                        label: t.label, slot: RoundPlan.slot(forKey: t.id), suffix: t.suffix)
+                        label: t.label, suffix: t.suffix)
         }
         // 时间被改动的任务 → 重置当日状态。
         // 否则"把 14:00 改到 16:00"会继承旧状态（可能已是 missed/done）→ 改了时间却永远不跑。
@@ -485,7 +481,7 @@ final class Scheduler {
             // —— 后者会阻止系统睡眠，为一个选股工具付这个代价不值得。
             activity = ProcessInfo.processInfo.beginActivity(
                 options: [.userInitiated],
-                reason: "尾盘调度窗口内保持准时")
+                reason: "调度窗口内保持准时")
         } else if !hold {
             releaseActivity()
         }

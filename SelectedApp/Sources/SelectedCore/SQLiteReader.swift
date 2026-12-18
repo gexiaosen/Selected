@@ -332,306 +332,40 @@ final public class SQLiteReader: DataConnection {
     private func jarray(_ raw: Any?) -> Any { parseJSON(raw) ?? [] }
     private func jdict(_ raw: Any?) -> Any { parseJSON(raw) ?? [:] }
 
-    // MARK: - 今日概览
-
-    /// 今日各轮（每轮取最新一次运行）
-    public func todayRounds(_ date: String) -> [JSONValue] {
-        let rows = query(
-            "SELECT id, slot, slot_label, run_time, tier1_count, tier2_count, param_version, market_env_json "
-            + "FROM scan_rounds WHERE date=? ORDER BY run_time ASC", [date])
-        var bySlot: [Int: JSONValue] = [:]
-        for r in rows {
-            bySlot[r["slot"] as? Int ?? 0] = JSONValue([
-                "round_id": r["id"] ?? 0, "slot": r["slot"] ?? 0,
-                "slot_label": r["slot_label"] ?? "", "run_time": r["run_time"] ?? "",
-                "tier1_count": r["tier1_count"] ?? 0, "tier2_count": r["tier2_count"] ?? 0,
-                "param_version": r["param_version"] ?? "",
-                "market_env": jdict(r["market_env_json"]),
-            ])
-        }
-        return RoundPlan.slots.compactMap { bySlot[$0] }
-
-    }
-
-    public func signals(date: String) -> [JSONValue] {
-        query("SELECT code, name, signal_type, trend, scores_json FROM signal_classes WHERE date=?", [date])
-            .map { JSONValue([
-                "code": $0["code"] ?? "", "name": $0["name"] ?? "",
-                "signal_type": $0["signal_type"] ?? "", "trend": $0["trend"] ?? "",
-                "scores": jdict($0["scores_json"]),
-            ]) }
-    }
-
-    // MARK: - 轮次明细
-
-    /// 该**选股日**全部轮次的分数快照：`code → [slot: score]`。
-    ///
-    /// 用途：结果页每行显示"这只票在第 1/2/3 轮各是多少分"。
-    /// ⚠ **一次查完**，不是每行查一次 —— 该日 picks 只有几十行，按行查会把
-    ///   30 行变成 30 次查询（主视图里同步 I/O 是本项目的大忌）。
-    /// ⚠ 走建表时就有的 `idx_picks_date(date, code)` 索引。
-    /// ⚠ 缺席的轮次**不填 0**：字典里没有这个 key 就是"那轮没这只票" ——
-    ///   与"那轮 0 分"是两件事（`0` 在本项目是**有意义的值**，既有纪律）。
-    public func roundScores(date: String) -> [String: [Int: Double]] {
-        let rows = query("SELECT code, slot, score FROM picks WHERE date=?", [date])
-        var out: [String: [Int: Double]] = [:]
-        for r in rows {
-            guard let code = r["code"] as? String, !code.isEmpty else { continue }
-            guard let slot = Num.intOrNil(r["slot"]), slot > 0 else { continue }
-            out[code, default: [:]][slot] = Num.doubleOrZero(r["score"])
-        }
-        return out
-    }
-
-    public func roundDetail(date: String, slot: Int) -> JSONValue? {
-        guard let round = query(
-            "SELECT * FROM scan_rounds WHERE date=? AND slot=? ORDER BY run_time DESC LIMIT 1",
-            [date, slot]).first else { return nil }
-        let roundId = round["id"] as? Int ?? 0
-
-        // 注意：这里**不能**写成 ORDER BY COALESCE(score_raw, score) —— 老库未迁移时
-        // 该列不存在会让整条查询直接报错、页面全空。排序放到内存里做（见下方 ordered）
-        let picks = query("SELECT * FROM picks WHERE round_id=? ORDER BY score DESC", [roundId])
-        let pickDicts: [[String: Any]] = picks.map { p in
-            [
-                "code": p["code"] ?? "", "name": p["name"] ?? "",
-                "tier": p["tier"] ?? 3, "score": p["score"] ?? 0,
-                // 均线锁档的原始分与资格标记。
-                // 列不存在/值为 NULL 时给 NSNull —— 消费端是 JSONValue，能正确识别为 null
-                // 并落回 score（这里与"行解析层不塞 NSNull"的规则不冲突：那是为了避免
-                // `?? 0` 失效，此处是显式构造给 JSONValue 用的字面量）
-                "score_raw": p["score_raw"] ?? NSNull(),
-                "ma_qualified": p["ma_qualified"] ?? NSNull(),
-                "tier_lock_applied": p["tier_lock_applied"] ?? NSNull(),
-                "price": p["price"] ?? 0, "change_pct": p["change_pct"] ?? 0,
-                "volume_ratio": p["volume_ratio"] ?? 0, "turnover": p["turnover"] ?? 0,
-                "amplitude": p["amplitude"] ?? 0, "amount": p["amount"] ?? 0,
-                "avg_price": p["avg_price"] ?? 0,
-                "deep_info": jdict(p["deep_info_json"]),
-                "score_details": jarray(p["score_details_json"]),
-                "penalty_details": jarray(p["penalty_details_json"]),
-                "market_weak": p["market_weak"] ?? 0,
-            ]
-        }
-
-        // 展示排序：一/二档 score == score_raw（未被压制），与 SQL 排序一致；
-        // 三档里被均线锁档的票按**原始分**排序，不再出现"78 分与 33 分同为 49、顺序随机"。
-        // 只影响展示顺序 —— 档位归属由引擎判定，不受此处影响。
-        func shown(_ d: [String: Any]) -> Double {
-            let locked = (d["tier_lock_applied"] as? Int ?? 0) == 1
-            if locked { return d["score_raw"] as? Double ?? d["score"] as? Double ?? 0 }
-            return d["score"] as? Double ?? 0
-        }
-        let orderedPicks = pickDicts.sorted { shown($0) > shown($1) }
-
-        // 注意：存 [[String: Any]]（勿先包 JSONValue——外层 JSONValue(result) 会二次包装，
-        // 数组内 JSONValue 元素无法 as? [String:Any] 而丢失，此前深度排除空数据的根因）
-        let excluded: [[String: Any]] = query("SELECT code, name, reason FROM excluded_stocks WHERE round_id=?", [roundId])
-            .map { ["code": $0["code"] ?? "", "name": $0["name"] ?? "", "reason": $0["reason"] ?? ""] }
-
-        let etfs: [[String: Any]] = query("SELECT * FROM etf_picks WHERE round_id=? ORDER BY change_pct DESC", [roundId])
-            .map { [
-                "code": $0["code"] ?? "", "name": $0["name"] ?? "",
-                "price": $0["price"] ?? 0, "change_pct": $0["change_pct"] ?? 0,
-                "volume_ratio": $0["volume_ratio"] ?? 0, "turnover": $0["turnover"] ?? 0,
-                "amount": $0["amount"] ?? 0,
-            ] }
-
-        var result: [String: Any] = [
-            "status": "ok", "date": date, "slot": slot,
-            "slot_label": round["slot_label"] ?? "", "run_time": round["run_time"] ?? "",
-            "param_version": round["param_version"] ?? "",
-            "market_env": jdict(round["market_env_json"]),
-            "stats": [
-                "total_scanned": round["total_scanned"] ?? 0,
-                "after_hard_filter": round["after_hard_filter"] ?? 0,
-                "after_profile_filter": round["after_profile_filter"] ?? 0,
-                "after_form_filter": round["after_form_filter"] ?? 0,
-                "excluded_count": round["excluded_count"] ?? 0,
-                "final_count": round["final_count"] ?? 0,
-                "tier1_count": round["tier1_count"] ?? 0,
-                "tier2_count": round["tier2_count"] ?? 0,
-            ],
-            "excluded_deep_trend": excluded,
-            "etf_recommendations": etfs,
-        ]
-        for t in 1...3 {
-            result["tier\(t)"] = orderedPicks.filter { ($0["tier"] as? Int) == t }
-        }
-        return JSONValue(result)
-    }
-
-    // MARK: - 报告类
-
-    public func compareReport(date: String) -> JSONValue? {
-        guard let r = query("SELECT json FROM compare_reports WHERE date=?", [date]).first,
-              let obj = parseJSON(r["json"]) else { return nil }
-        return JSONValue(obj)
-    }
-
-    public func latestCompareReport() -> JSONValue? {
-        guard let r = query("SELECT json FROM compare_reports ORDER BY date DESC LIMIT 1").first,
-              let obj = parseJSON(r["json"]) else { return nil }
-        return JSONValue(obj)
-    }
-
-    public func predict(date: String) -> JSONValue? { predictRow(cond: "date=?", params: [date]) }
-    public func latestPredict() -> JSONValue? { predictRow(cond: "date=(SELECT MAX(date) FROM predicts)", params: []) }
-    /// 按选股日查预判（历史模式口径：T 日选股 → T+1 日 09:30 生成）
-    ///
-    /// ⚠ 必须 `ORDER BY date DESC`（2026-10-16 审查 B5-1）：`sel_date` **不是唯一键**
-    ///   （`date` 才是 PK），同一选股日可能有多份预判（补跑、重算、导入都会留新行）。
-    ///   原先只写 `LIMIT 1` ⇒ 返回的是主键序里**第一条**（实测开发库 `sel_date=2026-09-10`
-    ///   有 2 行，本函数返回旧行），而 `PhaseStore.predictRow(selDate:)` 同语义读的是
-    ///   `ORDER BY date DESC` 的新行 —— 于是**预判页显示旧的、验证/复盘用新的**，
-    ///   两侧都在"正常出结果"，没有任何报错。现在两处口径统一。
-    public func predictBySelDate(_ date: String) -> JSONValue? {
-        predictRow(cond: "sel_date=?", params: [date], orderBy: "ORDER BY date DESC")
-    }
-
-    private func predictRow(cond: String, params: [Any], orderBy: String = "") -> JSONValue? {
-        guard let r = query("SELECT date, sel_date, predict_time, market_env_json, stocks_json, is_empty_day, overall_json FROM predicts WHERE \(cond) \(orderBy) LIMIT 1", params).first else { return nil }
-
-        return JSONValue([
-            "status": "ok",
-            "predict_date": r["date"] ?? "", "sel_date": r["sel_date"] ?? "",
-            "predict_time": r["predict_time"] ?? "",
-            "market_env": jdict(r["market_env_json"]),
-            "stocks": jarray(r["stocks_json"]),
-            "is_empty_day": r["is_empty_day"] ?? 0,
-            "overall": jarray(r["overall_json"]),
-        ])
-    }
-
-    public func latestVerify() -> JSONValue? { verifyRow("ORDER BY sel_date DESC", []) }
-    /// 按选股日查盘中验证（T 日选股 → T+1 日 10:00 快照）
-    public func verifyBySelDate(_ date: String) -> JSONValue? { verifyRow("WHERE sel_date=?", [date]) }
-
-    private func verifyRow(_ cond: String, _ params: [Any]) -> JSONValue? {
-        guard let r = query("SELECT sel_date, verify_time, stats_json, detail_json, deviation_json, warnings_json, is_empty_day FROM verifies \(cond) LIMIT 1", params).first else { return nil }
-        // 空仓日兜底：旧记录无 is_empty_day 列/值，但 stats 空 + 明细空 → 判定空仓
-        let emptyFlag = (r["is_empty_day"] as? NSNumber)?.intValue ?? (r["is_empty_day"] as? Int ?? 0)
-        let stats = JSONValue(jdict(r["stats_json"]))
-        let detail = JSONValue(jarray(r["detail_json"]))
-        let isEmpty = emptyFlag == 1 || (stats.dict.isEmpty && detail.array.isEmpty)
-        return JSONValue([
-            "status": "ok",
-            "sel_date": r["sel_date"] ?? "", "verify_time": r["verify_time"] ?? "",
-            "stats": stats.raw, "detail": detail.raw,
-            "deviations": jarray(r["deviation_json"]), "warnings": jarray(r["warnings_json"]),
-            "is_empty_day": isEmpty,
-        ])
-    }
-
-    public func latestReview() -> JSONValue? { reviewRow("ORDER BY sel_date DESC", []) }
-    /// 按选股日查收盘复盘（T 日 15:05 生成，复盘 T 日选股标的）
-    public func reviewBySelDate(_ date: String) -> JSONValue? { reviewRow("WHERE sel_date=?", [date]) }
-
-    private func reviewRow(_ cond: String, _ params: [Any]) -> JSONValue? {
-        guard let r = query("SELECT sel_date, review_time, four_layer_json, accuracy_json, stocks_json, is_empty_day, insights_json, reference_json FROM reviews \(cond) LIMIT 1", params).first else { return nil }
-        return JSONValue([
-            "status": "ok",
-            "sel_date": r["sel_date"] ?? "", "review_time": r["review_time"] ?? "",
-            "four_layer_winrate": jdict(r["four_layer_json"]),
-            "accuracy": jdict(r["accuracy_json"]),
-            "stocks": jarray(r["stocks_json"]),
-            "is_empty_day": r["is_empty_day"] ?? 0,
-            "insights": jarray(r["insights_json"]),
-            "reference": jdict(r["reference_json"]),
-        ])
-    }
-
-    public func latestIterate() -> JSONValue? { iterateRow("ORDER BY trigger_date DESC", []) }
-    /// 按触发日查迭代报告（T 日 15:30 生成）
-    public func iterateByDate(_ date: String) -> JSONValue? { iterateRow("WHERE trigger_date=?", [date]) }
-
-    private func iterateRow(_ cond: String, _ params: [Any]) -> JSONValue? {
-        guard let r = query("SELECT trigger_date, is_empty_day_report, counter, insights_json, empty_trend_json, four_layer_avg_json FROM iterate_reports \(cond) LIMIT 1", params).first else { return nil }
-        return JSONValue([
-            "trigger_date": r["trigger_date"] ?? "",
-            "is_empty_day_report": r["is_empty_day_report"] ?? 0,
-            "counter": r["counter"] ?? 0,
-            "insights": jarray(r["insights_json"]),
-            "empty_trend": jdict(r["empty_trend_json"]),
-            "four_layer_avg": jdict(r["four_layer_avg_json"]),
-        ])
-    }
-
     // MARK: - 有数据的日期（供级联选择器）
 
-    /// 空仓选股日：三轮齐全且入档（一/二档）为 0。
-    /// 复盘/验证对此类日期无标的可算——空态应直接说明空仓，而非显示「未生成」
-    public func isPicklessDay(_ date: String) -> Bool {
-        let slotsRow = query("SELECT COUNT(DISTINCT slot) AS n FROM scan_rounds WHERE date=? AND status='ok'", [date]).first
-        let slots = (slotsRow?["n"] as? NSNumber)?.intValue ?? 0
-        guard slots >= 3 else { return false }
-        let picksRow = query("SELECT COUNT(*) AS n FROM picks WHERE date=? AND tier<=2", [date]).first
-        return ((picksRow?["n"] as? NSNumber)?.intValue ?? 0) == 0
-    }
-
-    /// 返回 日期 → 环节位掩码：
-    /// bit0 轮次 · bit1 对比 · bit2 预判 · bit3 验证 · bit4 复盘 · bit5 迭代
+    /// 有数据的日期 → 标记（供级联日期选择器使用）。
+    /// 合并剩余功能各自的数据日期：板块热度 / 涨停统计 / 情绪 / 指标快照 / ETF 轮动。
     public func availableDays() -> [String: Int] {
-        var mask: [String: Int] = [:]
-        func mark(_ sql: String, _ bit: Int) {
+        var days: [String: Int] = [:]
+        func mark(_ sql: String) {
             for r in query(sql) {
-                if let d = r["d"] as? String, d.count == 10 {
-                    mask[d, default: 0] |= bit
-                }
+                if let d = r["d"] as? String, d.count == 10 { days[d] = 1 }
             }
         }
-        // 轮次位只认 status='ok'：失败/数据不足的轮次未落库，点亮会导致
-        // 管道条/日期点阵/看板"已扫描 x/3"失真（与 isPicklessDay 的有效口径一致）
-        mark("SELECT DISTINCT date AS d FROM scan_rounds WHERE status='ok'", 1)
-        mark("SELECT DISTINCT date AS d FROM compare_reports", 2)
-        mark("SELECT DISTINCT sel_date AS d FROM predicts", 4)
-        mark("SELECT DISTINCT sel_date AS d FROM verifies", 8)
-        mark("SELECT DISTINCT sel_date AS d FROM reviews", 16)
-        mark("SELECT DISTINCT trigger_date AS d FROM iterate_reports", 32)
-        return mask
-    }
-
-    // MARK: - 历史
-
-    /// 全链路查询（口径：选股日 T）
-    /// rounds/compare：T 日发生；predicts：T 日选股 → T+1 执行（按 sel_date=T 查）；
-    /// verify/review：验证 T 日选股标的的次日表现（按 sel_date=T 查）
-    public func history(date: String) -> JSONValue? {
-        // 注意：存 [[String: Any]]（勿先包 JSONValue，外层包装会丢数组内元素——同 excluded 双重包装 bug）
-        let rounds: [[String: Any]] = query("SELECT slot, slot_label, run_time, tier1_count, tier2_count FROM scan_rounds WHERE date=? ORDER BY slot", [date])
-            .map { [
-                "slot": $0["slot"] ?? 0, "slot_label": $0["slot_label"] ?? "",
-                "run_time": $0["run_time"] ?? "",
-                "tier1_count": $0["tier1_count"] ?? 0, "tier2_count": $0["tier2_count"] ?? 0,
-            ] }
-        // 同 `predictBySelDate`：`sel_date` 非唯一，必须显式取最新一份（审查 B5-1）
-        let predict = predictRow(cond: "sel_date=?", params: [date], orderBy: "ORDER BY date DESC")
-        let verify = query("SELECT sel_date, verify_time FROM verifies WHERE sel_date=?", [date]).first
-        let review = query("SELECT sel_date, review_time, four_layer_json FROM reviews WHERE sel_date=?", [date]).first
-        let iterate = query("SELECT trigger_date, counter, insights_json FROM iterate_reports WHERE trigger_date=?", [date]).first
-        let compare = compareReport(date: date)
-
-        if rounds.isEmpty && predict == nil && verify == nil && review == nil && iterate == nil && compare == nil {
-            return nil
-        }
-        var obj: [String: Any] = ["date": date, "rounds": rounds]
-        obj["predict"] = predict?.raw ?? NSNull()
-        obj["compare"] = compare?.raw ?? NSNull()
-        if let v = verify {
-            obj["verify"] = ["sel_date": v["sel_date"] ?? "", "verify_time": v["verify_time"] ?? ""]
-        } else { obj["verify"] = NSNull() }
-        if let r = review {
-            obj["review"] = ["sel_date": r["sel_date"] ?? "", "review_time": r["review_time"] ?? "",
-                             "four_layer": jdict(r["four_layer_json"])]
-        } else { obj["review"] = NSNull() }
-        if let it = iterate {
-            obj["iterate"] = ["trigger_date": it["trigger_date"] ?? "", "counter": it["counter"] ?? 0,
-                              "insights": jarray(it["insights_json"])]
-        } else { obj["iterate"] = NSNull() }
-        return JSONValue(obj)
+        mark("SELECT DISTINCT trade_date AS d FROM board_heat")
+        mark("SELECT DISTINCT trade_date AS d FROM limit_up_pool")
+        mark("SELECT DISTINCT trade_date AS d FROM zt_sentiment")
+        mark("SELECT DISTINCT trade_date AS d FROM indicator_snapshots")
+        mark("SELECT DISTINCT date AS d FROM rot_signals")
+        return days
     }
 
     // MARK: - 自选股（watch 模块）
+
+    /// 自选列表（含分组与手动持仓信息）
+    public func watchlist() -> [JSONValue] {
+        let rows = query(
+            "SELECT code, name, added_at, group_id, is_holding, cost_price, shares "
+            + "FROM watchlist ORDER BY added_at")
+        return rows.map { JSONValue([
+            "code": $0["code"] ?? "", "name": $0["name"] ?? "",
+            "added_at": $0["added_at"] ?? "",
+            "group_id": $0["group_id"] ?? 1,
+            "is_holding": $0["is_holding"] ?? 0,
+            "cost_price": $0["cost_price"] ?? 0, "shares": $0["shares"] ?? 0,
+        ]) }
+    }
 
     /// 自选分组列表（含每组股票数/持仓数；默认组排最前）
     ///
@@ -670,137 +404,6 @@ final public class SQLiteReader: DataConnection {
             "holding_count": $0["holding_count"] ?? 0,
         ]) }
     }
-
-    /// 自选列表（含分组与手动持仓信息 + 最近一次判定动作/得分）
-    public func watchlist() -> [JSONValue] {
-        let rows = query(
-            "SELECT w.code, w.name, w.added_at, w.group_id, w.is_holding, w.cost_price, w.shares, "
-            + "j.action, j.score, j.target_price, j.stop_loss_price "
-            + "FROM watchlist w LEFT JOIN watch_judgments j "
-            + "ON j.code = w.code AND j.date = (SELECT MAX(date) FROM watch_judgments) "
-            + "ORDER BY w.added_at")
-        return rows.map { JSONValue([
-            "code": $0["code"] ?? "", "name": $0["name"] ?? "",
-            "added_at": $0["added_at"] ?? "",
-            "group_id": $0["group_id"] ?? 1,
-            "is_holding": $0["is_holding"] ?? 0,
-            "cost_price": $0["cost_price"] ?? 0, "shares": $0["shares"] ?? 0,
-            "action": $0["action"] ?? "", "score": $0["score"] ?? 0,
-            "target_price": $0["target_price"] ?? 0, "stop_loss_price": $0["stop_loss_price"] ?? 0,
-        ]) }
-    }
-
-    /// 某日全量判定（右侧判定卡 + 触碰提醒的数据源）
-    public func watchJudgments(date: String) -> [JSONValue] {
-        query(
-            "SELECT code, name, action, score, details_json, target_price, stop_loss_price, "
-            + "baseline_price, sell_window, position_advice, risk_level, market_light "
-            + "FROM watch_judgments WHERE date=? ORDER BY code", [date])
-            .map { JSONValue([
-                "code": $0["code"] ?? "", "name": $0["name"] ?? "",
-                "action": $0["action"] ?? "", "score": $0["score"] ?? 0,
-                "details": jdict($0["details_json"]) ?? [:],
-                "target_price": $0["target_price"] ?? 0, "stop_loss_price": $0["stop_loss_price"] ?? 0,
-                "baseline_price": $0["baseline_price"] ?? 0,
-                "sell_window": $0["sell_window"] ?? "",
-                "position_advice": $0["position_advice"] ?? "",
-                "risk_level": $0["risk_level"] ?? "",
-                "market_light": $0["market_light"] ?? "",
-            ]) }
-    }
-
-    /// 个股判定历史（近 N 日，轨迹条用）
-    public func watchHistory(code: String, days: Int = 14) -> [JSONValue] {
-        // ⚠ `days` 必须夹住并改成**绑定参数**（2026-10-16 审查 B2）：
-        //   `LIMIT -1` 在 SQLite 里的语义是**不限**，`LIMIT 0` 是空 —— 而 `days` 是
-        //   公开 API 的 Int 入参（调用方常从数据算出来，如 `count - offset`）。
-        //   一旦传进 0/负值，"只要 14 条"就变成"整张 `watch_judgments` 全捞进内存"，
-        //   在主线程读路径上直接放大成卡顿。同文件 `recentReviewWinrates` 是夹住的，
-        //   这里是漏的那一个。
-        let n = max(1, min(days, 400))
-        return query(
-            "SELECT date, action, score, target_price, stop_loss_price FROM watch_judgments "
-            + "WHERE code=? ORDER BY date DESC LIMIT ?", [code, n])
-            .map { JSONValue([
-                "date": $0["date"] ?? "", "action": $0["action"] ?? "",
-                "score": $0["score"] ?? 0,
-                "target_price": $0["target_price"] ?? 0, "stop_loss_price": $0["stop_loss_price"] ?? 0,
-            ]) }
-            .reversed()
-    }
-
-    /// 自选判定最近日期（判断今日是否已判定）
-    public func latestWatchDate() -> String? {
-        (query("SELECT MAX(date) AS d FROM watch_judgments", []).first?["d"] as? String)
-    }
-
-    // MARK: - 四层胜率跨日走势（与复盘页同口径）
-
-    /// 近 N 个**有样本**复盘的选股日四层胜率（升序返回，供走势折线图）。
-    ///
-    /// 过滤规则：空仓日 / 红灯全 skipped 日的四层是全 0 结构（winrate=0,total=0），
-    /// 画进走势图会形成"胜率跳水"的假信号 —— 只保留 window.total>0 的日子。
-    /// 老记录 four_layer_json 缺层（如 disciplined/gap）时按 0 处理，不影响四层主图。
-    public func recentReviewWinrates(limit: Int = 20) -> [JSONValue] {
-        // ⚠ limit 加上界：调用方"全部"档可能传很大的值（本函数再乘 2 去过滤无样本日）
-        //   ⇒ 无上界等于"把整张表连同 four_layer_json 全捞出来逐行 JSON 解析"，
-        //   代价在 Swift 侧逐行 `jdict()`，随行数线性放大。
-        //   2 万条 ≈ 80 年日复盘，到这个量级说明用法变了（该改按日期范围查），
-        //   而不是继续放大 limit。
-        let n = min(max(limit, 1), 20_000)
-        let rows = query(
-            "SELECT sel_date, four_layer_json FROM reviews "
-            + "WHERE is_empty_day=0 ORDER BY sel_date DESC LIMIT ?", [n * 2])
-        var out: [JSONValue] = []
-        for r in rows {
-            guard let date = r["sel_date"] as? String,
-                  let fl = jdict(r["four_layer_json"]) as? [String: Any] else { continue }
-            let win = (fl["window"] as? [String: Any]) ?? [:]
-            let total = (win["total"] as? Int) ?? 0
-            guard total > 0 else { continue }   // 全 0 结构 = 无样本日
-            func wr(_ layer: String) -> Double {
-                let d = (fl[layer] as? [String: Any]) ?? [:]
-                if let v = d["winrate"] as? Double { return v }
-                if let v = d["winrate"] as? Int { return Double(v) }
-                return 0
-            }
-            out.append(JSONValue([
-                "date": date,
-                "snapshot": wr("snapshot"), "close": wr("close"),
-                "window": wr("window"), "ceiling": wr("ceiling"),
-            ]))
-            if out.count >= limit { break }
-        }
-        return out.reversed()   // DESC 查询 → 反转成升序（图从左到右为时间序）
-    }
-
-    /// 近 N 个有样本选股日的「多观察窗」**原始行**。
-    ///
-    /// ⚠ 返回**原始行**而不是 SQL 聚合结果：浮点求和必须走 `PyMath.sum`
-    ///   （SQLite 的 `SUM`/`AVG` 是朴素加法，`[1e16, 1, -1e16]` 会丢掉那个 1）。
-    ///   聚合由 `MultiWindowSummary.make(rows:)` 做。
-    /// ⚠ `skipped = 0`：红灯日空仓的标的不参与统计（与 `PhaseTune.actualMapFor` 同口径）。
-    /// ⚠ 取「最近 N 个**有样本**的选股日」而不是「最近 N 天」：没跑过复盘的日期
-    ///   `stock_outcomes` 里没有行，按天取会让样本白白变少（与 `recentReviewWinrates` 同款）。
-    /// ⚠ `t3_close_pct` / `t5_close_pct` 在**库升级后**才存在；列不存在时 SQL 直接失败返回 `[]`
-    ///   → 界面走空态，不崩。
-    public func recentOutcomeWindowRows(limit: Int = 20) -> [[String: Any]] {
-        let days = query(
-            "SELECT DISTINCT sel_date FROM stock_outcomes WHERE skipped = 0"
-            + " ORDER BY sel_date DESC LIMIT ?", [limit]).compactMap { $0["sel_date"] as? String }
-        guard !days.isEmpty else { return [] }
-        let marks = Array(repeating: "?", count: days.count).joined(separator: ",")
-        return query(
-            "SELECT sel_date, disc_profit, close_profit, t3_close_pct, t5_close_pct"
-            + " FROM stock_outcomes WHERE skipped = 0 AND sel_date IN (\(marks))"
-            + " ORDER BY sel_date ASC, code ASC", days)
-    }
-
-    // MARK: - 参数版本
-    //
-    // ⚠ 参数版本列表**不在这里**：唯一权威实现是 `ParamStore.listVersions()`
-    //   （带 `deletable` 裁决）。本类不得再有一份只读副本 ——
-    //   副本会与权威实现漂移（规则改了、界面仍按旧口径显示）。
 
     /// 证券列表（securities 表缓存，个股搜索用）。
     ///

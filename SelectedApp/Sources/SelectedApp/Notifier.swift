@@ -3,17 +3,6 @@ import UserNotifications
 import AppKit
 import SelectedCore   // `NotifyPolicy`（通知三态裁决）
 
-/// 通知深链在**页面之内**的定位标记（`userInfo["section"]` 的取值域）。
-///
-/// 为什么需要：三轮对比并入选股结果之后「跳到哪一页」不再等于「看到哪一格」——
-/// 结果页是一条时间线（三轮 + 三轮对比），只跳页会把人停在某一轮那格，而正文说的是对比结论。
-/// ⚠ 两端都走这个枚举（`Scheduler.notifyTarget` 写、`didReceive` 读），
-///   字符串只在系统归档的边界上出现一次；新增段落加 case，编译器负责找出没接上的地方。
-enum NotifySection: String {
-    /// 选股结果页时间线的第四格「三轮对比」（`ResultsView.Leg.compare`）
-    case compare
-}
-
 /// macOS 通知中心（F10）
 @MainActor
 final public class Notifier: NSObject, UNUserNotificationCenterDelegate {
@@ -99,8 +88,6 @@ final public class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let raw = response.notification.request.content.userInfo["page"]
         // `userInfo` 经系统归档后字符串可能是 NSString，两种都要认
         let page = (raw as? String) ?? ((raw as? NSString) as String?)
-        let rawSection = response.notification.request.content.userInfo["section"]
-        let section = (rawSection as? String) ?? ((rawSection as? NSString) as String?)
         let rawDate = response.notification.request.content.userInfo["date"]
         let date = (rawDate as? String) ?? ((rawDate as? NSString) as String?)
         Task { @MainActor in
@@ -108,12 +95,6 @@ final public class Notifier: NSObject, UNUserNotificationCenterDelegate {
             // 报告所属选股日：预判/验证/复盘挂在**选股日**下（T+1 产出），
             // 不带日期落地会停在「今天」的空态上（通知说就绪、页面说没生成）。
             if let date { Store.shared.jump(toDate: date) }
-            // 页内那一格：必须在**选页之后**发请求 —— 跨页进来时结果页是新建的，
-            // 它的 `leg` 初值就读这个标志（同页时由 `onChange` 接），早一步置位也只是没人看。
-            switch NotifySection(rawValue: section ?? "") {
-            case .compare: Store.shared.requestCompareLeg()
-            case nil:      break
-            }
             // 主窗口在的常态下就是"揭开并置前"；不在（用户从没开过）时退化成激活 App，
             // 由用户自己从菜单栏开 —— 通知不该擅自开新窗口（单窗口策略）
             if !focusExistingMainWindow() { NSApp.activate(ignoringOtherApps: true) }

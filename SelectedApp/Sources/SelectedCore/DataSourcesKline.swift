@@ -48,12 +48,6 @@ extension DataSources {
         // ⚠ `datalen` 同样进 URL：夹到 [1, 500]，防越界值拼出无意义请求
         let span = max(1, min(datalen, 500))
 
-        // 回放模式：缓存里**截止回放日的最近 datalen 根**，天然**不含未来 bar**（无前视偏差）。
-        // ⚠ 缓存没有该票 → 返回空，**绝不回落网络**：回落等于"拿今天的 K 线冒充历史"，
-        //   而且不报错。空会让下游按"这只票没数据"处理。
-        if let day = HistoryReplayMode.activeDay {
-            return HistoryBarStore.bars(code: code, upTo: day, limit: span).map(\.klineBar)
-        }
         if let barsFx = fixture("daily_kline/\(code).json") as? [[String: Any]] {
             return pyTail(barsFx, span).map(klineBar)
         }
@@ -79,15 +73,6 @@ extension DataSources {
     /// 上证指数日K（大盘连跌检测）。
     /// ⚠ fixture 模式**原样返回快照全部 bar（忽略 datalen）**。
     public static func fetchIndexDailyKline(symbol: String = "sh000001", datalen: Int = 5) -> [KLineBar] {
-        // 回放模式：与 fixture 模式**同规则** —— 忽略 datalen，返回截止回放日的全部。
-        //
-        // ⚠ `TradingCalendar` 靠它拿长历史：只给短截历史时，历史日的 `nextTradingDay`
-        //   会走"静默回落下一个工作日"那条分支（`TradingCalendar.swift:53-62`）
-        //   → 把**错误日**的收益写进 `stock_outcomes` → 污染调优标签。
-        //   同时**必须含回放日之后的交易日**：复盘要推 T+1、多观察窗要推 T+3/T+5。
-        if let day = HistoryReplayMode.activeDay {
-            return HistoryBarStore.indexBars(symbol: symbol, upTo: day).map(\.klineBar)
-        }
         if let barsFx = fixture("index_daily_kline.json") as? [[String: Any]] {
             return barsFx.map(klineBar)
         }
@@ -117,12 +102,6 @@ extension DataSources {
             return []
         }
 
-        // 回放模式：分时**不可回溯**（新浪 5 分钟线只覆盖最近约 5 个交易日）→ 恒空。
-        // 这不是"降级"，是**唯一正确的答案**：返回任何数据都会让尾盘分时结构
-        // 用上"别的一天"的分时，而界面上看不出来。
-        // 空 → `IntradayFeaturesCalc.compute` 返回 nil → `Screener` 的整个分时块
-        // （含 `stale_high_penalty` 扣分）被跳过，这是**既有机制**，无需新代码。
-        if HistoryReplayMode.isActive { return [] }
         if let barsFx = fixture("m5/\(code).json") as? [[String: Any]] {
             return barsFx.map { MinuteBar(json: $0) }
         }
