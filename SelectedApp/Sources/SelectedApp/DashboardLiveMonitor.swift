@@ -1,7 +1,7 @@
 import Foundation
 import SelectedCore
 
-/// 看板盘中轮询器：四指数 / 昨涨停情绪 / 领涨板块 TopN。
+/// 看板盘中轮询器：四指数 / 昨涨停情绪 / 领涨板块 TopN / 市场宽度。
 ///
 /// ## 为什么单独一个轮询器
 /// `AlertMonitor` 管自选行情与提醒，`BoardMonitor` 管 5 分钟全量板块；
@@ -14,9 +14,11 @@ import SelectedCore
 /// | 四指数 | 09:15–15:05 | 60s |
 /// | 昨涨停盘中 | 09:30–15:05 | 60s |
 /// | 领涨板块 TopN | 09:00–15:00 | 60s |
+/// | 市场宽度 | 09:15–15:05 | 60s |
 ///
-/// ⚠ 只在"查看日 == 今天"时跑情绪/板块/指数；历史日不拿实时值冒充。
-/// ⚠ 回放/预览/周末全部短路；写库只发生在"补昨日涨停池"且调度器空闲时。
+/// ⚠ 只在"查看日 == 今天"时跑情绪/板块/指数/宽度；历史日不拿实时值冒充。
+/// ⚠ 回放/预览/周末全部短路；写库只发生在"补昨日涨停池"且调度器空闲时；
+///   市场宽度例外：**每轮成功都覆盖当日这一行**（时点数据，不记就永久取不回；见 `MarketBreadthStore`）。
 @MainActor
 final class DashboardLiveMonitor {
     static let shared = DashboardLiveMonitor()
@@ -28,9 +30,12 @@ final class DashboardLiveMonitor {
     private var lastIndexAt: Date?
     private var lastZtAt: Date?
     private var lastBoardAt: Date?
+    private var lastBreadthAt: Date?
+    private var lastTurnoverAt: Date?
 
     private var ztFetching = false
     private var boardFetching = false
+    private var breadthFetching = false
     /// 昨日涨停池缺失时的退避（源只覆盖约 10 个交易日，缺了就不是每分钟重试能解决的）
     private var poolMissDay: String?
     private var poolRetryAt: Date?
@@ -39,6 +44,8 @@ final class DashboardLiveMonitor {
     private static let indexInterval: TimeInterval = 60
     private static let ztInterval: TimeInterval = 60
     private static let boardInterval: TimeInterval = 60
+    private static let breadthInterval: TimeInterval = 60
+    private static let turnoverInterval: TimeInterval = 60
 
     /// 09:15–11:30 / 13:00–15:05（含集合竞价与收盘后几分钟的定稿值；午休不空转）
     private static let indexMinutes: [ClosedRange<Int>] = [555...690, 780...905]
@@ -46,6 +53,8 @@ final class DashboardLiveMonitor {
     private static let ztMinutes: [ClosedRange<Int>] = [570...690, 780...905]
     /// 09:00–11:30 / 13:00–15:00（板块聚合在集合竞价阶段已有值）
     private static let boardMinutes: [ClosedRange<Int>] = [540...690, 780...900]
+    /// 09:15–11:30 / 13:00–15:05（与四指数同窗口：快照取自同一套指数行情）
+    private static let breadthMinutes: [ClosedRange<Int>] = [555...690, 780...905]
 
     func start() {
         guard loop == nil else { return }
@@ -71,6 +80,8 @@ final class DashboardLiveMonitor {
         lastIndexAt = nil
         lastZtAt = nil
         lastBoardAt = nil
+        lastBreadthAt = nil
+        lastTurnoverAt = nil
         Task { await tick() }
     }
 
@@ -101,6 +112,18 @@ final class DashboardLiveMonitor {
            Self.isDue(lastBoardAt, interval: Self.boardInterval, now: now) {
             lastBoardAt = now
             await refreshTopBoards()
+        }
+        if Self.isIn(Self.breadthMinutes, minute),
+           Self.isDue(lastBreadthAt, interval: Self.breadthInterval, now: now) {
+            lastBreadthAt = now
+            await refreshMarketBreadth()
+        }
+        if Self.isIn(Self.breadthMinutes, minute),
+           Self.isDue(lastTurnoverAt, interval: Self.turnoverInterval, now: now) {
+            lastTurnoverAt = now
+            // 成交额分时：Store 内部有抓取互斥，这里不 await。
+            // 必须 force：当日首次拉取已写入 attemptKey，非 force 会被每日一次缓存挡掉。
+            store.loadBreadthTurnoverIfNeeded(force: true)
         }
     }
 
@@ -185,5 +208,31 @@ final class DashboardLiveMonitor {
         let store = Store.shared
         store.liveTopBoards = rows
         store.liveTopBoardsUpdatedAt = Date()
+    }
+
+    // MARK: - 市场宽度（涨跌家数 / 成交额 / 涨停·炸板·跌停家数）
+
+    /// 60s 一轮：抓当日市场宽度 → 覆盖落库 `market_breadth` 当日这一行 → 更新内存快照。
+    /// ⚠ 失败**保留旧值**（不把已有快照清空）：抓不到 ≠ 今天没有宽度数据。
+    private func refreshMarketBreadth() async {
+        guard !breadthFetching else { return }
+        breadthFetching = true
+        defer { breadthFetching = false }
+
+        let day = Store.shared.today
+        let snap = await Task.detached(priority: .utility) { () -> MarketBreadthSnapshot? in
+            guard let s = MarketBreadthSource.fetch(date: day) else { return nil }
+            do { try MarketBreadthStore.save(s) }
+            catch { NSLog("[ERROR] 市场宽度落库失败（%@）：%@", day, String(describing: error)) }
+            return s
+        }.value
+        guard let snap else { return }
+        let store = Store.shared
+        store.marketBreadthLive = snap
+        // 正在看今天：把读库那一份也对齐（切走再切回、或 viewDate 变化时不会闪回旧值）
+        if store.viewDate == snap.date {
+            store.marketBreadthStored = snap
+            store.loadPreviousBreadthIfNeeded()
+        }
     }
 }

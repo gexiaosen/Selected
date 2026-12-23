@@ -37,6 +37,19 @@ extension Store {
         //   而分数与 `query` 无关。算好放进 Store，视图只读。
         boardStrength = BoardStrength.compute(rows: boardHeatRows,
                                               limitUpByIndustry: boardLimitUpByIndustry)
+        // 市场宽度（按日落库，一天一行）：历史日直接读库；当日盘中的 live 覆盖在 `Store.marketBreadth`
+        marketBreadthStored = MarketBreadthStore.day(viewDate)
+        loadLimitUpSummary()
+    }
+
+    /// 取不晚于 viewDate 的最近一期涨停池，生成看板「涨停梯队」概览（只读本地库）
+    func loadLimitUpSummary() {
+        guard let date = LimitUpPoolStore.days().first(where: { $0 <= viewDate }) else {
+            limitUpSummary = nil
+            return
+        }
+        let records = LimitUpPoolStore.dayRecords(date)
+        limitUpSummary = records.isEmpty ? nil : LimitUpSummary.compute(date: date, records: records)
     }
 
 

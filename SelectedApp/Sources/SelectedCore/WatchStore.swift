@@ -32,6 +32,29 @@ final public class WatchStore: @unchecked Sendable {
     );
     """
 
+    /// 自选交互扩展（置顶 / 备注）—— 独立 Swift-only 表，不污染 `watchlist` 主表。
+    /// 主键 `code`，与 `watchlist.code` 一一对应；移出自选时同事务清理。
+    public static let extrasTable = "watch_extras"
+    public static let extrasCreateSQL = """
+    CREATE TABLE IF NOT EXISTS watch_extras (
+        code       TEXT PRIMARY KEY,
+        pinned     INTEGER NOT NULL DEFAULT 0,
+        note       TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL DEFAULT ''
+    );
+    """
+
+    /// 一只自选股的扩展状态（置顶 + 备注）。
+    public struct WatchExtra: Equatable, Sendable {
+        public let pinned: Bool
+        public let note: String
+
+        public init(pinned: Bool = false, note: String = "") {
+            self.pinned = pinned
+            self.note = note
+        }
+    }
+
     private init() {}
 
     // MARK: - 只读连接（后台线程可用；写一律走 SQLiteWriter）
@@ -172,6 +195,9 @@ final public class WatchStore: @unchecked Sendable {
                     "SELECT 1 FROM watch_group_members WHERE code=? LIMIT 1", [code])
                 if remaining.isEmpty {
                     try tx.execute("DELETE FROM watchlist WHERE code=?", [code])
+                    if try tableExists(tx, Self.extrasTable) {
+                        try tx.execute("DELETE FROM watch_extras WHERE code=?", [code])
+                    }
                     if hasAlerts {
                         try tx.execute("DELETE FROM watch_alerts WHERE code=?", [code])
                     }
@@ -224,8 +250,11 @@ final public class WatchStore: @unchecked Sendable {
     public func remove(code: String) throws -> String {
         _ = try write { tx in
             try tx.execute("DELETE FROM watchlist WHERE code=?", [code])
-            // ⚠ 归属与提醒同一事务清理：否则重加自选会带回幽灵归属，或孤儿提醒继续轮询。
+            // ⚠ 归属、扩展状态与提醒同一事务清理：否则重加自选会带回幽灵归属/备注，或孤儿提醒继续轮询。
             try tx.execute("DELETE FROM watch_group_members WHERE code=?", [code])
+            if try tableExists(tx, Self.extrasTable) {
+                try tx.execute("DELETE FROM watch_extras WHERE code=?", [code])
+            }
             if try tableExists(tx, AlertStore.alertsTable) {
                 try tx.execute("DELETE FROM watch_alerts WHERE code=?", [code])
             }
@@ -248,6 +277,55 @@ final public class WatchStore: @unchecked Sendable {
             try tx.execute(
                 "INSERT OR IGNORE INTO watch_group_members(code, group_id) VALUES(?,?)",
                 [code, group])
+            return ""
+        }
+    }
+
+    // MARK: - 置顶 / 备注（自选交互扩展）
+
+    /// 全表扩展状态，按 code 归并（自选页一次性读入内存，避免逐行查库）。
+    public func extras() -> [String: WatchExtra] {
+        var out: [String: WatchExtra] = [:]
+        for row in query("SELECT code, pinned, note FROM watch_extras") {
+            guard let c = row["code"] as? String, !c.isEmpty else { continue }
+            let pinnedInt = (row["pinned"] as? Int) ?? (row["pinned"] as? NSNumber)?.intValue ?? 0
+            let pinned = pinnedInt != 0
+            let note = (row["note"] as? String) ?? ""
+            out[c] = WatchExtra(pinned: pinned, note: note)
+        }
+        return out
+    }
+
+    /// 设置/取消置顶。置顶顺序沿用列表默认序（`added_at`），这里只存布尔即可。
+    @discardableResult
+    public func setPinned(code: String, pinned: Bool) throws -> String {
+        let c = Self.trim(code)
+        guard !c.isEmpty else { return "代码为空" }
+        return try write { tx in
+            guard try isWatched(tx, code: c) else { return "股票不在自选中" }
+            try tx.execute(
+                "INSERT INTO watch_extras(code, pinned, note, updated_at) VALUES(?,?, '',?) "
+                + "ON CONFLICT(code) DO UPDATE SET pinned=excluded.pinned, updated_at=excluded.updated_at",
+                [c, pinned ? 1 : 0, Self.timestamp()])
+            return ""
+        }
+    }
+
+    /// 保存备注（空串 = 清除备注）。最长 200 字，超长拒绝而不是静默截断。
+    public static let noteMaxLength = 200
+
+    @discardableResult
+    public func setNote(code: String, note: String) throws -> String {
+        let c = Self.trim(code)
+        guard !c.isEmpty else { return "代码为空" }
+        let n = Self.trim(note)
+        if n.count > Self.noteMaxLength { return "备注最多 \(Self.noteMaxLength) 字" }
+        return try write { tx in
+            guard try isWatched(tx, code: c) else { return "股票不在自选中" }
+            try tx.execute(
+                "INSERT INTO watch_extras(code, pinned, note, updated_at) VALUES(?,0,?,?) "
+                + "ON CONFLICT(code) DO UPDATE SET note=excluded.note, updated_at=excluded.updated_at",
+                [c, n, Self.timestamp()])
             return ""
         }
     }

@@ -177,7 +177,11 @@ public enum StockQuotes {
     }
 
     /// 统一成带市场前缀的完整代码（供 K 线等需要 fullCode 的接口用）
+    ///
+    /// 全球标的（美股 / 美股 ETF / 港股 ETF / 期货）不套 A/HK 前缀推断，
+    /// 直接返回统一标识（`105.AAPL` / `02800` / `103.NQ00Y`），避免拼出 `sh105.AAPL`。
     public static func fullCode(_ code: String) -> String {
+        if let g = GlobalMarketCatalog.instrument(forAnyCode: code) { return g.watchCode }
         let d = digits(code)
         return inferMarket(code: code) + d
     }
@@ -197,6 +201,19 @@ public enum StockQuotes {
     /// 市场标识的**单一实现**（自选列表、搜索结果、详情页共用）：
     /// 徽章判定与行情用的市场前缀必须同源，否则会出现"徽章写科创、行情按深市取"这类矛盾。
     public static func marketInfo(_ code: String) -> MarketInfo {
+        // 全球标的优先：105.AAPL / 103.NQ00Y 不能走 A 股首位推断，否则会拼成 SZ105.AAPL。
+        if let g = GlobalMarketCatalog.instrument(forAnyCode: code) {
+            switch g.tab {
+            case .usStocks, .usETFs:
+                return MarketInfo(tag: "美", prefix: "US", display: "US." + g.code)
+            case .hkETFs:
+                return MarketInfo(tag: "港", prefix: "HK", display: "HK" + g.code)
+            case .futures:
+                return MarketInfo(tag: "期", prefix: "FUT", display: "FUT." + g.code)
+            case .globalIndices:
+                return MarketInfo(tag: "指", prefix: "IDX", display: "IDX." + g.code)
+            }
+        }
         let d = digits(code)
         let prefix = inferMarket(code: code).uppercased()
         // 港股：hk 前缀或 5 位数字（A 股/场内基金都是 6 位）
@@ -231,6 +248,9 @@ public enum StockQuotes {
         case "北": return "北京证券交易所"
         case "基": return "场内基金（ETF/LOF/封闭式）"
         case "港": return "香港交易所"
+        case "美": return "美股 / 美股 ETF"
+        case "期": return "全球期货 / 汇率 / 贵金属"
+        case "指": return "全球指数"
         default: return ""
         }
     }
@@ -363,6 +383,16 @@ public enum StockFmt {
         return String(format: "%.2f万", v)                                   // <1亿，直接万元
     }
 
+    /// 市场级成交额（输入单位：**元**；东财指数快照 `f6` 的口径）：
+    /// ≥ 1 万亿 → `1.43 万亿`，其余 → `6432 亿`。
+    /// 只给「市场宽度」卡用（个股成交额走 `signedFlow` / `turnover` 那几条）。
+    public static func marketAmount(_ v: Double) -> String {
+        guard v.isFinite else { return "—" }
+        let a = abs(v)
+        if a >= 1_0000_0000_0000 { return String(format: "%.2f 万亿", v / 1_0000_0000_0000) }
+        return String(format: "%.0f 亿", v / 1_0000_0000)
+    }
+
     /// 百分比指标（振幅/换手率等）
     public static func percent(_ v: Double?) -> String {
         guard let v else { return "—" }
@@ -393,7 +423,11 @@ public enum StockFmt {
     /// ⚠ 精度**不在这里丢**：解析链路一路保留原始 `Double`（`DataSourcesQuotes` 明写
     ///   "其余保持原始 double"），所以只需要在**出口**按档出数，不需要动任何取数代码。
     public static func priceDigits(code: String) -> Int {
-        StockQuotes.isFundCode(code) ? 3 : 2
+        // 全球标的按目录定档：港股 ETF 3 位、USDCNH 4 位、美股 / 期货 2 位。
+        if let g = GlobalMarketCatalog.instrument(forAnyCode: code) {
+            return g.priceDigits
+        }
+        return StockQuotes.isFundCode(code) ? 3 : 2
     }
 
     /// 价格（现价 / 开高低昨收 / 目标止损 / 收盘价…）：小数位跟着标的走

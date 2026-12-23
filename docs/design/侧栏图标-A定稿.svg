@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="760" viewBox="0 0 1800 760">
+<style>
+text{font-family:"PingFang SC","Hiragino Sans GB",sans-serif}
+.g{fill:none;stroke:#334155;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.gb{fill:none;stroke:#334155;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<rect width="1800" height="760" fill="#EEF2F7"/>
+<text x="48" y="64" font-size="32" font-weight="700" fill="#0F172A">方寸 Selected · 侧栏图标定稿（版本 A 极简线性 · 按中文含义优化）</text>
+<text x="48" y="98" font-size="18" fill="#64748B">切换页面时，选中图标以 0.3s 描线生长；以下为 44px 放大与实际栏位尺寸（17px 框）</text>
+<rect x="66.0" y="140" width="108" height="210" rx="18" fill="#fff" stroke="#E2E8F0"/>
+<g class="g" transform="translate(98.0,168) scale(1.8333)"><rect x="3.2" y="3.6" width="7.6" height="7" rx="1.6"/><rect x="13.2" y="3.6" width="7.6" height="4.4" rx="1.4"/><rect x="13.2" y="10.2" width="7.6" height="10.2" rx="1.7"/><rect x="3.2" y="12.8" width="7.6" height="7.6" rx="1.7"/></g>
+<rect x="89.0" y="286" width="62" height="30" rx="9" fill="#F8FAFC" stroke="#E2E8F0"/>
+<g class="g" transform="translate(112.5,293.5) scale(0.625)"><rect x="3.2" y="3.6" width="7.6" height="7" rx="1.6"/><rect x="13.2" y="3.6" width="7.6" height="4.4" rx="1.4"/><rect x="13.2" y="10.2" width="7.6" height="10.2" rx="1.7"/><rect x="3.2" y="12.8" width="7.6" height="7.6" rx="1.7"/></g>
+<text x="120.0" y="338" text-anchor="middle" font-size="15" fill="#334155">看板</text>
+<rect x="186.0" y="140" width="108" height="210" rx="18" fill="#fff" stroke="#E2E8F0"/>
+<g class="g" transform="translate(218.0,168) scale(1.8333)"><path d="M12 3.2 L14.8 8.5 L20.7 9.4 L16.4 13.6 L17.4 19.5 L12 16.7 L6.6 19.5 L7.6 13.6 L3.3 9.4 L9.2 8.5 Z"/></g>
+<rect x="209.0" y="286" width="62" height="30" rx="9" fill="#F8FAFC" stroke="#E2E8F0"/>
+<g class="g" transform="translate(232.5,293.5) scale(0.625)"><path d="M12 3.2 L14.8 8.5 L20.7 9.4 L16.4 13.6 L17.4 19.5 L12 16.7 L6.6 19.5 L7.6 13.6 L3.3 9.4 L9.2 8.5 Z"/></g>
+<text x="240.0" y="338" text-anchor="middle" font-size="15" fill="#334155">自选</text>
+<rect x="306.0" y="140" width="108" height="210" rx="18" fill="#fff" stroke="#E2E8F0"/>
+<g class="g" transform="translate(338.0,168) scale(1.8333)"><path d="M3.6 4.6 V19.4 H20.4"/><path d="M6.6 15.4 L10.4 11.2 L13.5 13.8 L18.7 8.2"/><path d="M15.5 8.2 H18.7 V11.4"/><circle cx="6.6" cy="15.4" r="0.9"/></g>
+<rect x="329.0" y="286" width="62" height="30" rx="9" fill="#F8FAFC" stroke="#E2E8F0"/>
+<g class="g" transform="translate(352.5,293.5) scale(0.625)"><path d="M3.6 4.6 V19.4 H20.4"/><path d="M6.6 15.4 L10.4 11.2 L13.5 13.8 L18.7 8.2"/><path d="M15.5 8.2 H18.7 V11.4"/><circle cx="6.6" cy="15.4" r="0.9"/></g>
+<text x="360.0" y="338" text-anchor="middle" font-size="15" fill="#334155">指数行情</text>
+<rect x="426.0" y="140" width="108" height="210" rx="18" fill="#fff" stroke="#E2E8F0"/>
+<g class="g" transform="translate(458.0,168) scale(1.8333)"><path d="M2.8 12 H21.2"/><rect x="3.4" y="5.8" width="3.6" height="6.2" rx="1.4"/><rect x="8.1" y="3.0" width="3.6" height="9.0" rx="1.4"/><rect x="12.8" y="12" width="3.6" height="5.4" rx="1.4"/><rect x="17.5" y="12" width="3.6" height="3.6" rx="1.4"/></g>
+<rect x="449.0" y="286" width="62" height="30" rx="9" fill="#F8FAFC" stroke="#E2E8F0"/>
+<g class="g" transform="translate(472.5,293.5) scale(0.625)"><path d="M2.8 12 H21.2"/><rect x="3.4" y="5.8" width="3.6" height="6.2" rx="1.4"/><rect x="8.1" y="3.0" width="3.6" height="9.0" rx="1.4"/><rect x="12.8" y="12" width="3.6" height="5.4" rx="1.4"/><rect x="17.5" y="12" width="3.6" height="3.6" rx="1.4"/></g>
+<text x="480.0" y="338" text-anchor="middle" font-size="15" fill="#334155">涨跌分布</text>
+<rect x="546.0" y="140" width="108" height="210" rx="18" fill="#fff" stroke="#E2E8F0"/>
+<g class="g" transform="translate(578.0,168) scale(1.8333)"><path d="M12 3.2 C12 6.8 8.4 8.9 8.4 13.4 C8.4 16.8 10.7 19.3 12 20.6 C13.3 19.3 15.6 16.8 15.6 13.4 C15.6 11.5 14.8 10.2 14 9.4 C14.2 11 13.4 12 12.8 12 C13.2 9.2 13.2 5.8 12 3.2 Z"/><path d="M12 14.7 C11.1 15.8 11.1 17.1 12 18 C12.9 17.1 12.9 15.8 12 14.7 Z"/></g>
+<rect x="569.0" y="286" width="62" height="30" rx="9" fill="#F8FAFC" stroke="#E2E8F0"/>
+<g class="g" transform="translate(592.5,293.5) scale(0.625)"><path d="M12 3.2 C12 6.8 8.4 8.9 8.4 13.4 C8.4 16.8 10.7 19.3 12 20.6 C13.3 19.3 15.6 16.8 15.6 13.4 C15.6 11.5 14.8 10.2 14 9.4 C14.2 11 13.4 12 12.8 12 C13.2 9.2 13.2 5.8 12 3.2 Z"/><path d="M12 14.7 C11.1 15.8 11.1 17.1 12 18 C12.9 17.1 12.9 15.8 12 14.7 Z"/></g>
+<text x="600.0" y="338" text-anchor="middle" font-size="15" fill="#334155">股票热榜</text>
+<rect x="666.0" y="140" width="108" height="210" rx="18" fill="#fff" stroke="#E2E8F0"/>
+<g class="g" transform="translate(698.0,168) scale(1.8333)"><path d="M3.6 3.8 H10.0"/><path d="M6.8 19.4 V7.0"/><path d="M4.2 9.6 L6.8 7.0 L9.4 9.6"/><path d="M14.0 20.2 H20.4"/><path d="M17.2 4.6 V17.0"/><path d="M14.6 14.4 L17.2 17.0 L19.8 14.4"/></g>
+<rect x="689.0" y="286" width="62" height="30" rx="9" fill="#F8FAFC" stroke="#E2E8F0"/>
+<g class="g" transform="translate(712.5,293.5) scale(0.625)"><path d="M3.6 3.8 H10.0"/><path d="M6.8 19.4 V7.0"/><path d="M4.2 9.6 L6.8 7.0 L9.4 9.6"/><path d="M14.0 20.2 H20.4"/><path d="M17.2 4.6 V17.0"/><path d="M14.6 14.4 L17.2 17.0 L19.8 14.4"/></g>
+<text x="720.0" y="338" text-anchor="middle" font-size="15" fill="#334155">涨跌停榜</text>
+<rect x="786.0" y="140" width="108" height="210" rx="18" fill="#fff" stroke="#E2E8F0"/>
+<g class="g" transform="translate(818.0,168) scale(1.8333)"><rect x="4.6" y="3.4" width="14.8" height="17.2" rx="2.2"/><path d="M8.2 7.9 H15.8"/><path d="M8.2 11.4 H15.8"/><path d="M8.2 14.9 H12.0"/><circle cx="16.0" cy="16.2" r="1.2"/></g>
+<rect x="809.0" y="286" width="62" height="30" rx="9" fill="#F8FAFC" stroke="#E2E8F0"/>
+<g class="g" transform="translate(832.5,293.5) scale(0.625)"><rect x="4.6" y="3.4" width="14.8" height="17.2" rx="2.2"/><path d="M8.2 7.9 H15.8"/><path d="M8.2 11.4 H15.8"/><path d="M8.2 14.9 H12.0"/><circle cx="16.0" cy="16.2" r="1.2"/></g>
+<text x="840.0" y="338" text-anchor="middle" font-size="15" fill="#334155">龙虎榜</text>
+<rect x="906.0" y="140" width="108" height="210" rx="18" fill="#fff" stroke="#E2E8F0"/>
+<g class="g" transform="translate(938.0,168) scale(1.8333)"><circle cx="9.2" cy="12" r="6.2"/><path d="M6.7 8.8 L9.2 11.6 L11.7 8.8"/><path d="M9.2 11.6 V15.6"/><path d="M7.1 12.5 H11.3"/><path d="M7.1 14.1 H11.3"/><path d="M16.8 12 H21.4"/><path d="M19.2 9.8 L21.4 12 L19.2 14.2"/></g>
+<rect x="929.0" y="286" width="62" height="30" rx="9" fill="#F8FAFC" stroke="#E2E8F0"/>
+<g class="g" transform="translate(952.5,293.5) scale(0.625)"><circle cx="9.2" cy="12" r="6.2"/><path d="M6.7 8.8 L9.2 11.6 L11.7 8.8"/><path d="M9.2 11.6 V15.6"/><path d="M7.1 12.5 H11.3"/><path d="M7.1 14.1 H11.3"/><path d="M16.8 12 H21.4"/><path d="M19.2 9.8 L21.4 12 L19.2 14.2"/></g>
+<text x="960.0" y="338" text-anchor="middle" font-size="15" fill="#334155">资金流向</text>
+<rect x="1026.0" y="140" width="108" height="210" rx="18" fill="#fff" stroke="#E2E8F0"/>
+<g class="g" transform="translate(1058.0,168) scale(1.8333)"><path d="M8.1 8.5 L10.4 15.1"/><path d="M15.9 8.5 L13.6 15.1"/><path d="M8.4 7.4 H15.6"/><circle cx="6.2" cy="7.4" r="2.1"/><circle cx="17.8" cy="7.4" r="2.1"/><circle cx="12" cy="17.2" r="2.1"/></g>
+<rect x="1049.0" y="286" width="62" height="30" rx="9" fill="#F8FAFC" stroke="#E2E8F0"/>
+<g class="g" transform="translate(1072.5,293.5) scale(0.625)"><path d="M8.1 8.5 L10.4 15.1"/><path d="M15.9 8.5 L13.6 15.1"/><path d="M8.4 7.4 H15.6"/><circle cx="6.2" cy="7.4" r="2.1"/><circle cx="17.8" cy="7.4" r="2.1"/><circle cx="12" cy="17.2" r="2.1"/></g>
+<text x="1080.0" y="338" text-anchor="middle" font-size="15" fill="#334155">行业概念</text>
+<rect x="1146.0" y="140" width="108" height="210" rx="18" fill="#fff" stroke="#E2E8F0"/>
+<g class="g" transform="translate(1178.0,168) scale(1.8333)"><path d="M5.2 9.8 A7.4 7.4 0 0 1 18.4 7.4"/><path d="M18.4 3.9 V7.4 H14.9"/><path d="M18.8 14.2 A7.4 7.4 0 0 1 5.6 16.6"/><path d="M5.6 20.1 V16.6 H9.1"/><path d="M9.4 10.4 H14.6"/><path d="M12 10.4 V15.4"/></g>
+<rect x="1169.0" y="286" width="62" height="30" rx="9" fill="#F8FAFC" stroke="#E2E8F0"/>
+<g class="g" transform="translate(1192.5,293.5) scale(0.625)"><path d="M5.2 9.8 A7.4 7.4 0 0 1 18.4 7.4"/><path d="M18.4 3.9 V7.4 H14.9"/><path d="M18.8 14.2 A7.4 7.4 0 0 1 5.6 16.6"/><path d="M5.6 20.1 V16.6 H9.1"/><path d="M9.4 10.4 H14.6"/><path d="M12 10.4 V15.4"/></g>
+<text x="1200.0" y="338" text-anchor="middle" font-size="15" fill="#334155">T+0 ETF</text>
+<rect x="1266.0" y="140" width="108" height="210" rx="18" fill="#fff" stroke="#E2E8F0"/>
+<g class="g" transform="translate(1298.0,168) scale(1.8333)"><path d="M3.4 7.2 H17"/><path d="M13.6 3.8 L17 7.2 L13.6 10.6"/><path d="M20.6 16.8 H7"/><path d="M10.4 13.4 L7 16.8 L10.4 20.2"/></g>
+<rect x="1289.0" y="286" width="62" height="30" rx="9" fill="#F8FAFC" stroke="#E2E8F0"/>
+<g class="g" transform="translate(1312.5,293.5) scale(0.625)"><path d="M3.4 7.2 H17"/><path d="M13.6 3.8 L17 7.2 L13.6 10.6"/><path d="M20.6 16.8 H7"/><path d="M10.4 13.4 L7 16.8 L10.4 20.2"/></g>
+<text x="1320.0" y="338" text-anchor="middle" font-size="15" fill="#334155">ETF 轮动</text>
+<rect x="1386.0" y="140" width="108" height="210" rx="18" fill="#fff" stroke="#E2E8F0"/>
+<g class="g" transform="translate(1418.0,168) scale(1.8333)"><path d="M2.4 12.5 H6.8 L9.5 4.8 L13.4 19.6 L16.1 10.8 H21.6"/></g>
+<rect x="1409.0" y="286" width="62" height="30" rx="9" fill="#F8FAFC" stroke="#E2E8F0"/>
+<g class="g" transform="translate(1432.5,293.5) scale(0.625)"><path d="M2.4 12.5 H6.8 L9.5 4.8 L13.4 19.6 L16.1 10.8 H21.6"/></g>
+<text x="1440.0" y="338" text-anchor="middle" font-size="15" fill="#334155">ETF 异动</text>
+<rect x="1506.0" y="140" width="108" height="210" rx="18" fill="#fff" stroke="#E2E8F0"/>
+<g class="g" transform="translate(1538.0,168) scale(1.8333)"><path d="M3.6 4.6 H20.4 L14.2 12.2 V18.8 L9.8 20.6 V12.2 Z"/></g>
+<rect x="1529.0" y="286" width="62" height="30" rx="9" fill="#F8FAFC" stroke="#E2E8F0"/>
+<g class="g" transform="translate(1552.5,293.5) scale(0.625)"><path d="M3.6 4.6 H20.4 L14.2 12.2 V18.8 L9.8 20.6 V12.2 Z"/></g>
+<text x="1560.0" y="338" text-anchor="middle" font-size="15" fill="#334155">指标筛选</text>
+<rect x="1626.0" y="140" width="108" height="210" rx="18" fill="#fff" stroke="#E2E8F0"/>
+<g class="g" transform="translate(1658.0,168) scale(1.8333)"><path d="M12 3.2 L19.2 7.4 V16.6 L12 20.8 L4.8 16.6 V7.4 Z"/><path d="M12 8.0 C12 10.0 9.6 11.0 9.6 13.3 C9.6 15.1 10.8 16.3 12 17.0 C13.2 16.3 14.4 15.1 14.4 13.3 C14.4 12.3 14.0 11.7 13.6 11.3 C13.7 12.2 13.3 12.7 12.9 12.7 C13.1 11.4 13.1 9.7 12 8.0 Z"/></g>
+<rect x="1649.0" y="286" width="62" height="30" rx="9" fill="#F8FAFC" stroke="#E2E8F0"/>
+<g class="g" transform="translate(1672.5,293.5) scale(0.625)"><path d="M12 3.2 L19.2 7.4 V16.6 L12 20.8 L4.8 16.6 V7.4 Z"/><path d="M12 8.0 C12 10.0 9.6 11.0 9.6 13.3 C9.6 15.1 10.8 16.3 12 17.0 C13.2 16.3 14.4 15.1 14.4 13.3 C14.4 12.3 14.0 11.7 13.6 11.3 C13.7 12.2 13.3 12.7 12.9 12.7 C13.1 11.4 13.1 9.7 12 8.0 Z"/></g>
+<text x="1680.0" y="338" text-anchor="middle" font-size="15" fill="#334155">板块热度</text>
+<text x="48" y="428" font-size="22" font-weight="700" fill="#0F172A">侧栏实际观感（示意）</text>
+<rect x="48" y="452" width="230" height="86" rx="16" fill="#F8FAFC" stroke="none"/>
+<g class="g" transform="translate(70,479) scale(1.3333)" style="stroke:#334155"><rect x="3.2" y="3.6" width="7.6" height="7" rx="1.6"/><rect x="13.2" y="3.6" width="7.6" height="4.4" rx="1.4"/><rect x="13.2" y="10.2" width="7.6" height="10.2" rx="1.7"/><rect x="3.2" y="12.8" width="7.6" height="7.6" rx="1.7"/></g>
+<text x="114" y="503" font-size="22" font-weight="400" fill="#0F172A">看板</text>
+<rect x="298" y="452" width="230" height="86" rx="16" fill="#F8FAFC" stroke="none"/>
+<g class="g" transform="translate(320,479) scale(1.3333)" style="stroke:#334155"><path d="M12 3.2 L14.8 8.5 L20.7 9.4 L16.4 13.6 L17.4 19.5 L12 16.7 L6.6 19.5 L7.6 13.6 L3.3 9.4 L9.2 8.5 Z"/></g>
+<text x="364" y="503" font-size="22" font-weight="400" fill="#0F172A">自选</text>
+<rect x="548" y="452" width="230" height="86" rx="16" fill="#FFFFFF" stroke="#DDE3EC"/>
+<g class="g" transform="translate(570,479) scale(1.3333)" style="stroke:#2563EB"><path d="M3.6 4.6 V19.4 H20.4"/><path d="M6.6 15.4 L10.4 11.2 L13.5 13.8 L18.7 8.2"/><path d="M15.5 8.2 H18.7 V11.4"/><circle cx="6.6" cy="15.4" r="0.9"/></g>
+<text x="614" y="503" font-size="22" font-weight="600" fill="#0F172A">指数行情</text>
+<rect x="798" y="452" width="230" height="86" rx="16" fill="#F8FAFC" stroke="none"/>
+<g class="g" transform="translate(820,479) scale(1.3333)" style="stroke:#334155"><path d="M2.8 12 H21.2"/><rect x="3.4" y="5.8" width="3.6" height="6.2" rx="1.4"/><rect x="8.1" y="3.0" width="3.6" height="9.0" rx="1.4"/><rect x="12.8" y="12" width="3.6" height="5.4" rx="1.4"/><rect x="17.5" y="12" width="3.6" height="3.6" rx="1.4"/></g>
+<text x="864" y="503" font-size="22" font-weight="400" fill="#0F172A">涨跌分布</text>
+<rect x="1048" y="452" width="230" height="86" rx="16" fill="#F8FAFC" stroke="none"/>
+<g class="g" transform="translate(1070,479) scale(1.3333)" style="stroke:#334155"><path d="M12 3.2 C12 6.8 8.4 8.9 8.4 13.4 C8.4 16.8 10.7 19.3 12 20.6 C13.3 19.3 15.6 16.8 15.6 13.4 C15.6 11.5 14.8 10.2 14 9.4 C14.2 11 13.4 12 12.8 12 C13.2 9.2 13.2 5.8 12 3.2 Z"/><path d="M12 14.7 C11.1 15.8 11.1 17.1 12 18 C12.9 17.1 12.9 15.8 12 14.7 Z"/></g>
+<text x="1114" y="503" font-size="22" font-weight="400" fill="#0F172A">股票热榜</text>
+<rect x="1298" y="452" width="230" height="86" rx="16" fill="#F8FAFC" stroke="none"/>
+<g class="g" transform="translate(1320,479) scale(1.3333)" style="stroke:#334155"><path d="M3.6 3.8 H10.0"/><path d="M6.8 19.4 V7.0"/><path d="M4.2 9.6 L6.8 7.0 L9.4 9.6"/><path d="M14.0 20.2 H20.4"/><path d="M17.2 4.6 V17.0"/><path d="M14.6 14.4 L17.2 17.0 L19.8 14.4"/></g>
+<text x="1364" y="503" font-size="22" font-weight="400" fill="#0F172A">涨跌停榜</text>
+<rect x="1548" y="452" width="230" height="86" rx="16" fill="#F8FAFC" stroke="none"/>
+<g class="g" transform="translate(1570,479) scale(1.3333)" style="stroke:#334155"><rect x="4.6" y="3.4" width="14.8" height="17.2" rx="2.2"/><path d="M8.2 7.9 H15.8"/><path d="M8.2 11.4 H15.8"/><path d="M8.2 14.9 H12.0"/><circle cx="16.0" cy="16.2" r="1.2"/></g>
+<text x="1614" y="503" font-size="22" font-weight="400" fill="#0F172A">龙虎榜</text>
+<rect x="48" y="562" width="230" height="86" rx="16" fill="#F8FAFC" stroke="none"/>
+<g class="g" transform="translate(70,589) scale(1.3333)" style="stroke:#334155"><circle cx="9.2" cy="12" r="6.2"/><path d="M6.7 8.8 L9.2 11.6 L11.7 8.8"/><path d="M9.2 11.6 V15.6"/><path d="M7.1 12.5 H11.3"/><path d="M7.1 14.1 H11.3"/><path d="M16.8 12 H21.4"/><path d="M19.2 9.8 L21.4 12 L19.2 14.2"/></g>
+<text x="114" y="613" font-size="22" font-weight="400" fill="#0F172A">资金流向</text>
+<rect x="298" y="562" width="230" height="86" rx="16" fill="#F8FAFC" stroke="none"/>
+<g class="g" transform="translate(320,589) scale(1.3333)" style="stroke:#334155"><path d="M8.1 8.5 L10.4 15.1"/><path d="M15.9 8.5 L13.6 15.1"/><path d="M8.4 7.4 H15.6"/><circle cx="6.2" cy="7.4" r="2.1"/><circle cx="17.8" cy="7.4" r="2.1"/><circle cx="12" cy="17.2" r="2.1"/></g>
+<text x="364" y="613" font-size="22" font-weight="400" fill="#0F172A">行业概念</text>
+<rect x="548" y="562" width="230" height="86" rx="16" fill="#F8FAFC" stroke="none"/>
+<g class="g" transform="translate(570,589) scale(1.3333)" style="stroke:#334155"><path d="M5.2 9.8 A7.4 7.4 0 0 1 18.4 7.4"/><path d="M18.4 3.9 V7.4 H14.9"/><path d="M18.8 14.2 A7.4 7.4 0 0 1 5.6 16.6"/><path d="M5.6 20.1 V16.6 H9.1"/><path d="M9.4 10.4 H14.6"/><path d="M12 10.4 V15.4"/></g>
+<text x="614" y="613" font-size="22" font-weight="400" fill="#0F172A">T+0 ETF</text>
+<rect x="798" y="562" width="230" height="86" rx="16" fill="#F8FAFC" stroke="none"/>
+<g class="g" transform="translate(820,589) scale(1.3333)" style="stroke:#334155"><path d="M3.4 7.2 H17"/><path d="M13.6 3.8 L17 7.2 L13.6 10.6"/><path d="M20.6 16.8 H7"/><path d="M10.4 13.4 L7 16.8 L10.4 20.2"/></g>
+<text x="864" y="613" font-size="22" font-weight="400" fill="#0F172A">ETF 轮动</text>
+<rect x="1048" y="562" width="230" height="86" rx="16" fill="#F8FAFC" stroke="none"/>
+<g class="g" transform="translate(1070,589) scale(1.3333)" style="stroke:#334155"><path d="M2.4 12.5 H6.8 L9.5 4.8 L13.4 19.6 L16.1 10.8 H21.6"/></g>
+<text x="1114" y="613" font-size="22" font-weight="400" fill="#0F172A">ETF 异动</text>
+<rect x="1298" y="562" width="230" height="86" rx="16" fill="#F8FAFC" stroke="none"/>
+<g class="g" transform="translate(1320,589) scale(1.3333)" style="stroke:#334155"><path d="M3.6 4.6 H20.4 L14.2 12.2 V18.8 L9.8 20.6 V12.2 Z"/></g>
+<text x="1364" y="613" font-size="22" font-weight="400" fill="#0F172A">指标筛选</text>
+<rect x="1548" y="562" width="230" height="86" rx="16" fill="#F8FAFC" stroke="none"/>
+<g class="g" transform="translate(1570,589) scale(1.3333)" style="stroke:#334155"><path d="M12 3.2 L19.2 7.4 V16.6 L12 20.8 L4.8 16.6 V7.4 Z"/><path d="M12 8.0 C12 10.0 9.6 11.0 9.6 13.3 C9.6 15.1 10.8 16.3 12 17.0 C13.2 16.3 14.4 15.1 14.4 13.3 C14.4 12.3 14.0 11.7 13.6 11.3 C13.7 12.2 13.3 12.7 12.9 12.7 C13.1 11.4 13.1 9.7 12 8.0 Z"/></g>
+<text x="1614" y="613" font-size="22" font-weight="400" fill="#0F172A">板块热度</text>
+</svg>

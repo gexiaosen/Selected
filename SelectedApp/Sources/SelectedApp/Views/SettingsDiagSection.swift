@@ -84,7 +84,7 @@ extension SettingsView {
 
     /// 自检 + 诊断合并成一张卡：自检看“现在能不能用”，日志看“过去出了什么事”。
     var combinedDataCard: some View {
-        Card("数据健康", subtitle: "数据源自检 · 取数日志") {
+        Card("数据健康") {
             VStack(alignment: .leading, spacing: 12) {
                 selftestSection
                 Divider()

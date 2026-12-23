@@ -13,13 +13,15 @@ struct DashboardView: View {
     ///   根因在 macOS 26 + ViewThatFits + NSApp.appearance 的解析链，别删这条。
     @Environment(\.colorScheme) var colorScheme
 
+    /// 指数历史分时弹窗目标（点大盘 Hero 的指数格打开）
+    @State var indexIntradayTarget: MarketIndex?
+
     var body: some View {
         VStack(spacing: 0) {
             PageActionBar {
+                // 龙虎榜 / 热榜已收为左侧独立页面，顶栏不再放入口按钮。
                 DateChip()
-                ActionBarButton(title: "刷新") {
-                    refreshDashboard()
-                }
+                RefreshButton { refreshDashboard() }
             }
             // ⚠ 用共享组件 `FitScrollView`：`ScrollView{VStack}` 内容不足一屏时底部露白，
             //   且滚动容器内的 `.frame(maxHeight:.infinity)` 无法让卡片拉伸。
@@ -37,6 +39,13 @@ struct DashboardView: View {
             store.prepareDashboard()
             store.forceRefreshLiveIndex()
             store.loadLive3dTrendIfNeeded()
+            store.loadMarginTradingIfNeeded()
+            store.loadBreadthDistributionIfNeeded()
+            store.loadMarketBreadthIfNeeded()
+            store.loadBreadthTurnoverIfNeeded()
+        }
+        .task(id: store.marketBreadth?.date ?? "") {
+            store.loadPreviousBreadthIfNeeded()
         }
         // 设置里改了指数的选择/顺序 → 今天补拉实时，历史日作废缓存并按新列表回填
         .onChange(of: DashboardPrefs.shared.displayedSymbols) { _, _ in
@@ -55,6 +64,15 @@ struct DashboardView: View {
             } else {
                 store.loadHistoricalIndicesIfNeeded()
             }
+            store.loadBreadthTurnoverIfNeeded()
+        }
+        // 涨跌停榜 / 龙虎榜 / 股票热榜 已收为左侧独立页面，看板顶栏与卡片入口直接切页。
+        // 大盘指数历史分时与回放（最近 5 个交易日；只展示、不落库）
+        .sheet(item: $indexIntradayTarget) { item in
+            IndexIntradaySheet(index: item,
+                               initialDate: store.isDashboardToday ? nil : store.viewDate)
+                .id(item.symbol + "|" + (store.isDashboardToday ? "today" : store.viewDate))
+                .toastOverlay()
         }
     }
 
@@ -66,6 +84,12 @@ struct DashboardView: View {
             marketHero
             // 持仓当日盈亏：盘中最高频的"我怎么样"，紧跟大盘 Hero
             holdingsCard
+            // 市场宽度：左右等宽等高两张卡 —— 左：涨跌分布 / 摘要 / 涨跌停；右：两市成交额分时
+            // 用自定义 EqualHeightRow 无条件等高（ScrollView 内高度提案无界时 frame(maxHeight:.infinity) 不会拉齐）
+            EqualHeightRow(spacing: 14) {
+                breadthLeftCard
+                BreadthTurnoverCard()
+            }
             if isEmptyDashboard {
                 // 所有来源都无数据（无扫描、无持仓、无实时情绪/板块）→ 合并成一张可操作引导卡
                 dashboardEmptyCard
@@ -81,6 +105,11 @@ struct DashboardView: View {
                     topBoardsCard
                         .frame(maxHeight: hasSentimentContent ? .infinity : nil, alignment: .top)
                 }
+                // 下方指标行：ETF 轮动目标 + 涨停梯队（标题都不带副标题，左右对齐）
+                HStack(alignment: .top, spacing: 14) {
+                    etfRotationCard
+                    limitUpBreadthCard
+                }
             }
         }
     }
@@ -95,6 +124,11 @@ struct DashboardView: View {
         AlertMonitor.shared.kick()
         // 历史日手动刷新：重试四指数日K回填
         store.loadHistoricalIndicesIfNeeded(force: true)
+        // 两融余额（展示型脚注）：手动刷新强制重试
+        store.loadMarginTradingIfNeeded(force: true)
+        store.loadBreadthDistributionIfNeeded(force: true)
+        store.loadMarketBreadthIfNeeded(force: true)
+        store.loadBreadthTurnoverIfNeeded(force: true)
     }
 
     /// 昨涨停/领涨板块行是否有内容（决定是否让两卡等高拉伸）。
@@ -114,21 +148,23 @@ struct DashboardView: View {
         let hasZt = (store.ztSentimentLive?.result.sample ?? 0) > 0
             || (store.ztSentimentToday?.sample ?? 0) > 0
         let hasBoards = !store.liveTopBoards.isEmpty || !store.boardHeatRows.isEmpty
-        return !hasHoldings && !hasZt && !hasBoards
+        let hasRotation = store.rotationLatest != nil || store.rotationObservation != nil
+        let hasLimitUp = store.limitUpSummary != nil
+        let hasBreadth = store.marketBreadth != nil
+        return !hasHoldings && !hasZt && !hasBoards && !hasRotation && !hasLimitUp && !hasBreadth
     }
 
     private var dashboardEmptyCard: some View {
         let viewingPast = store.viewDate != store.today
-        return Card(viewingPast ? "该日暂无数据" : "暂无市场数据",
-                    subtitle: viewingPast ? "可切换日期或回到当日" : "盘中会自动刷新") {
+        return Card(viewingPast ? "该日暂无数据" : "暂无市场数据") {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: viewingPast ? "calendar.badge.exclamationmark" : "chart.line.uptrend.xyaxis")
                     .font(AppFont.glyph(24))
                     .foregroundStyle(viewingPast ? Sem.warn : Sem.info)
                 VStack(alignment: .leading, spacing: 8) {
                     Text(viewingPast
-                         ? "该日没有持仓盈亏、涨停情绪或板块数据。可切换日期或回到当日。"
-                         : "盘中会显示指数行情、持仓盈亏、昨涨停表现与领涨板块；添加自选持仓后会显示当日盈亏。")
+                         ? "该日没有持仓盈亏、涨停情绪或板块数据，可切换日期或回到当日。"
+                         : "盘中会显示指数行情、持仓盈亏、昨涨停表现与领涨板块。")
                         .font(.callout).foregroundStyle(.secondary)
                     HStack(spacing: 8) {
                         if viewingPast {
@@ -156,17 +192,38 @@ struct DashboardView: View {
     /// 盘中卡片统一用 `HH:mm:ss`（北京时间）—— 与顶栏更新时间同格式。
     private static let clockFmt = ChinaTime.formatter("HH:mm:ss")
     static func clockText(_ date: Date) -> String { clockFmt.string(from: date) }
+}
 
-    static func beijingTodayLabel(_ now: Date = Date()) -> String {
-        let parts = ChinaTime.day(now).split(separator: "-")     // yyyy-MM-dd（北京时间）
-        guard parts.count == 3, let month = Int(parts[1]), let day = Int(parts[2]) else {
-            return ChinaTime.day(now)
+// MARK: - 等高双列布局（看板市场宽度双卡）
+
+/// 左右等宽 + 等高：按两列中较高的内容高度定行高，并把同一个高度提案传给两列，
+/// 子卡内部用 `.frame(maxHeight: .infinity, alignment: .top)` 铺满卡面。
+/// 为什么不用 `HStack + frame(maxHeight: .infinity)`：看板列在 ScrollView 内先做无界高度测量，
+/// maxHeight 拿不到确定提案就不生效（2026-12-23 快照实测两卡底边差约 46pt）。
+private struct EqualHeightRow: Layout {
+    var spacing: CGFloat = 14
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let totalW = proposal.width ?? 0
+        let n = max(subviews.count, 1)
+        let colW = max(0, (totalW - spacing * CGFloat(n - 1)) / CGFloat(n))
+        var maxH: CGFloat = 0
+        for sv in subviews {
+            let size = sv.sizeThatFits(ProposedViewSize(width: colW, height: nil))
+            maxH = max(maxH, size.height)
         }
-        // 与 `.weekday(.wide)` 的原显示保持一致（星期日 … 星期六）
-        let names = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"]
-        // `ChinaTime.weekday` 与 `Calendar.weekday` 同口径：1=周日 … 7=周六
-        let w = names[max(0, min(6, ChinaTime.weekday(now) - 1))]
-        return "\(month)月\(day)日 \(w)"
+        return CGSize(width: totalW, height: maxH)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize,
+                       subviews: Subviews, cache: inout ()) {
+        let n = subviews.count
+        guard n > 0 else { return }
+        let colW = max(0, (bounds.width - spacing * CGFloat(n - 1)) / CGFloat(n))
+        for (i, sv) in subviews.enumerated() {
+            sv.place(at: CGPoint(x: bounds.minX + CGFloat(i) * (colW + spacing), y: bounds.minY),
+                     proposal: ProposedViewSize(width: colW, height: bounds.height))
+        }
     }
 }
 

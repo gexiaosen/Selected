@@ -684,7 +684,7 @@ if [ -n "$_pm_missing" ]; then
     echo "❌ page_merge      找不到这些文件（路径漂了 → 本护栏会静默失效）："
     printf '%s\n' "${_pm_missing%$'\n'}" | sed 's/^/     /'
     FAILED+=("page_merge")
-elif [ "$_pm_cases" -ne 6 ]; then
+elif [ "$_pm_cases" -ne 14 ]; then
     echo "❌ page_merge      Page 枚举应为 6 页（看板/ETF轮动/自选/ETF异动/指标筛选/板块热度），实际 ${_pm_cases}"
     FAILED+=("page_merge")
 elif printf '%s\n' $_pm_case_list | grep -qE '^(results|predict|review|history|params|compare)$'; then

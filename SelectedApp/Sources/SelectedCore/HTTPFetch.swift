@@ -48,6 +48,18 @@ public enum HTTPFetch {
     /// 实际使用的 session（有 override 用 override）。
     static var activeSession: URLSession { sessionOverride ?? .shared }
 
+    /// POST JSON → 响应体。与 `get` 共用同一套状态码校验与可注入 session。
+    public static func postJSON(_ url: URL, body: [String: Any], referer: String,
+                                timeout: TimeInterval = 10) async throws -> Data {
+        var request = URLRequest(url: url, timeoutInterval: timeout)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(referer, forHTTPHeaderField: "Referer")
+        request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", forHTTPHeaderField: "User-Agent")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return try await get(request)
+    }
+
     /// GET → 响应体。非 2xx / 非 HTTP 响应 → **抛错**。
     ///
     /// ⚠ 3xx 不用特判：`URLSession` 默认跟随重定向，这里拿到的是**最终**响应。

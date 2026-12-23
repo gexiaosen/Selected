@@ -81,7 +81,9 @@ public actor QuotePool {
         }
 
         let now = Date()
-        let key = "\(need.rawValue)"
+        // 粘性记忆按「市场能力 + 软偏好」分开记：同一个市场组合，自选批量要估值字段、
+        // 指数刷新不要，不能互相污染（否则一边把源粘到新浪，另一边也跟着缺字段）。
+        let key = "\(need.rawValue)-\(soft.rawValue)"
         let ordered = order(candidates, key: key, soft: soft, now: now)
         let allCooling = ordered.allSatisfy { health[$0.id]?.isCoolingDown(now) ?? false }
 
@@ -125,15 +127,33 @@ public actor QuotePool {
     }
 
     /// 按健康分排序 + 粘性。`internal` 供单测直接调用。
+    ///
+    /// **软偏好优先于健康分**：只要候选里有能补上 `soft` 字段的源（如腾讯/东财的
+    /// 换手率、量比），就先在它们里面按健康分排序；没有该字段的源（新浪）只作兜底。
+    /// 否则新浪一旦延迟更低就成了首选，自选里的换手率/量比会整列变「—」——
+    /// 2026-12-21 实机就是 `tencent → sina` 后两列全空（`data_source_logs` 48121-48123）。
+    /// 多个软字段按「覆盖位数」加成：腾讯（量比+换手+涨跌停价）> 东财（量比+换手）> 新浪（无）。
     func order(_ candidates: [any QuoteProvider], key: String,
                soft: QuoteCapabilities, now: Date) -> [any QuoteProvider] {
+        func coverage(_ p: any QuoteProvider) -> Int {
+            soft.isEmpty ? 0 : (p.capabilities.rawValue & soft.rawValue).nonzeroBitCount
+        }
+        func tier(_ p: any QuoteProvider) -> Int { coverage(p) > 0 ? 1 : 0 }
         func score(_ p: any QuoteProvider) -> Double {
             (health[p.id]?.score(now: now) ?? 0)
-                + (p.capabilities.isSuperset(of: soft) ? Self.softBonus : 0)
+                + Double(coverage(p)) * Self.softBonus
         }
-        var sorted = candidates.sorted { score($0) > score($1) }
+        var sorted = candidates.sorted {
+            let ta = tier($0), tb = tier($1)
+            if ta != tb { return ta > tb }
+            let sa = score($0), sb = score($1)
+            if sa != sb { return sa > sb }
+            return $0.id < $1.id
+        }
         guard let current = preferred[key],
-              let idx = sorted.firstIndex(where: { $0.id == current }), idx > 0 else {
+              let idx = sorted.firstIndex(where: { $0.id == current }), idx > 0,
+              // 粘性只在同一能力档内生效：当前源没有所需字段时不能靠粘性压住有字段的源。
+              tier(sorted[idx]) == tier(sorted[0]) else {
             return sorted
         }
         let best = score(sorted[0])

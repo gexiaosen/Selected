@@ -3,8 +3,8 @@ import Foundation
 /// 周频 ETF 动量轮动的日更任务（调度器入口，15:12）。
 ///
 /// ## 流程
-/// 1. 拉 40 只 ETF 的腾讯前复权日线（首次/定期全量翻页补齐历史，平时只拉最近 640 根增量合并）；
-/// 2. 落库 `rot_bars`；
+/// 1. 全市场发现新 ETF（每个交易日一次）→ 动态池 `rot_universe`；
+/// 2. 拉动态池全部 ETF 的腾讯前复权日线（首次/定期全量翻页补齐历史，平时只拉最近 640 根增量合并）并落库 `rot_bars`；
 /// 3. 从库里读回全部日线 → 算最新一期信号 → 落 `rot_signals`；
 /// 4. 返回摘要给调度通知。
 ///
@@ -49,6 +49,16 @@ public enum EtfRotationJob {
             }
         }
 
+        // 动态池种子（首次运行幂等写入）
+        EtfRotationStore.seedUniverseIfNeeded()
+
+        // 每天第一次运行做一轮全市场发现（新 ETF 自动入池 / 消失标的剔除）
+        var syncSummary = EtfRotationUniverseDiscovery.SyncSummary()
+        if EtfRotationStore.meta("universe_last_sync") != today {
+            syncSummary = await EtfRotationUniverseDiscovery.sync(today: today, shouldStop: shouldStop)
+            if shouldStop() { return ["status": "cancelled", "date": today] }
+        }
+
         // 首次（库内无数据）或距上次全量刷新超过 30 天 → 全量翻页
         let existing = Dictionary(uniqueKeysWithValues:
             EtfRotationStore.coverage().map { ($0.symbol, $0) })
@@ -56,11 +66,25 @@ public enum EtfRotationJob {
         let needFull = fullRefresh || existing[EtfRotationPool.benchmark.symbol] == nil
             || lastFull.isEmpty || daysBetween(lastFull, today) >= 30
 
+        // 动态池（补齐防守与基准，防种子表被异常改空）
+        var universe = EtfRotationStore.activeUniverse()
+        if !universe.contains(where: { $0.symbol == EtfRotationPool.defense.symbol }) {
+            universe.append(EtfRotationUniverseItem(
+                symbol: EtfRotationPool.defense.symbol, name: EtfRotationPool.defense.name,
+                indexName: "", listedDate: "", addedDate: EtfRotationUniverseSeed.date, source: "defense"))
+        }
+        if !universe.contains(where: { $0.symbol == EtfRotationPool.benchmark.symbol }) {
+            universe.append(EtfRotationUniverseItem(
+                symbol: EtfRotationPool.benchmark.symbol, name: EtfRotationPool.benchmark.name,
+                indexName: "沪深300指数", listedDate: "", addedDate: EtfRotationUniverseSeed.date, source: "seed"))
+        }
+
         var failed: [String] = []
         var fetchedCount = 0
-        for item in EtfRotationPool.all {
+        for item in universe {
             if shouldStop() { return ["status": "cancelled", "date": today] }
-            let got = await fetchBars(symbol: item.symbol, full: needFull, shouldStop: shouldStop)
+            let fullForItem = needFull || existing[item.symbol] == nil
+            let got = await fetchBars(symbol: item.symbol, full: fullForItem, shouldStop: shouldStop)
             if got.failed {
                 failed.append(item.symbol)
                 continue
@@ -76,16 +100,21 @@ public enum EtfRotationJob {
         }
         if shouldStop() { return ["status": "cancelled", "date": today] }
 
-        // 从库里读回全部日线再算信号（保证与回测读的是同一份数据）
-        let symbols = EtfRotationPool.all.map(\.symbol)
-        let bars = EtfRotationStore.allBars(symbols: symbols)
+        // 从库里读回全部日线再算信号（保证与回测读的是同一份数据）。
+        // 手动「更新」可能在盘中触发：未到收盘定稿（15:05）前剔除当日未完成 bar，
+        // 避免周五盘中一根半截 K 线被算成「周收盘调仓单」。
+        var symbols = Set(universe.map(\.symbol))
+        symbols.insert(EtfRotationPool.benchmark.symbol)
+        symbols.insert(EtfRotationPool.defense.symbol)
+        let rawBars = EtfRotationStore.allBars(symbols: Array(symbols))
+        let bars = completedBars(rawBars, today: today, minutesOfDay: ChinaTime.minutesOfDay())
         let benchCount = bars[EtfRotationPool.benchmark.symbol]?.count ?? 0
         let defenseCount = bars[EtfRotationPool.defense.symbol]?.count ?? 0
         guard benchCount > 0, defenseCount > 0 else {
             let why = failed.isEmpty ? "沪深300ETF / 国债ETF 日线为空" : "失败标的：\(failed.joined(separator: "、"))"
             throw Failure.fetchFailed(why)
         }
-        guard let signal = EtfRotation.computeSignal(bars: bars) else {
+        guard let signal = EtfRotation.computeSignal(bars: bars, universe: universe) else {
             throw Failure.insufficientHistory("有效日线不足，无法计算信号")
         }
         if needFull && failed.isEmpty {
@@ -123,9 +152,24 @@ public enum EtfRotationJob {
             "fetched_bars": fetchedCount,
             "failed": failed,
             "elapsed_s": elapsed,
+            "universe_total": universe.count,
+            "universe_added": syncSummary.added,
+            "universe_removed": syncSummary.removed,
         ]
         if let s = signal.sigmaPct { json["sigma_pct"] = s }
         return json
+    }
+
+    /// 只保留已收盘定稿的日线：交易日 15:05 前剔除 `today` 当天的未完成 bar。
+    /// 周末/节假日 `today` 本来就没有 bar，原样返回（纯函数，供单测）。
+    static func completedBars(_ bars: [String: [EtfRotationBar]],
+                              today: String, minutesOfDay: Int) -> [String: [EtfRotationBar]] {
+        guard minutesOfDay < 15 * 60 + 5 else { return bars }
+        var out = bars
+        for (symbol, rows) in bars where rows.contains(where: { $0.day >= today }) {
+            out[symbol] = rows.filter { $0.day < today }
+        }
+        return out
     }
 
     // MARK: - 取数

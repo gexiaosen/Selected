@@ -7,23 +7,49 @@ extension AppShellView {
 
     var sidebar: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(Page.allCases) { p in
-                    SidebarTab(title: p.title, icon: p.icon,
-                               isSelected: p == currentPage) {
-                        pageRaw = p.rawValue
+            // 14 页：30pt 紧凑行高 + 2pt 行距 + 分组标题；列表套滚动兜底，窗口再矮也不挤掉底部区。
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(Page.sidebarSections.enumerated()), id: \.offset) { idx, section in
+                        if idx > 0 {
+                            Text(section.title)
+                                .font(AppFont.micro)
+                                .fontWeight(.medium)
+                                .foregroundStyle(Tok.labelSecondary)
+                                .padding(.leading, 12)
+                                .padding(.top, 8)
+                                .padding(.bottom, 3)
+                        } else {
+                            Text(section.title)
+                                .font(AppFont.micro)
+                                .fontWeight(.medium)
+                                .foregroundStyle(Tok.labelSecondary)
+                                .padding(.leading, 12)
+                                .padding(.bottom, 3)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(section.pages) { p in
+                                SidebarTab(title: p.title, icon: p.icon,
+                                           isSelected: p == currentPage,
+                                           glyph: SidebarGlyph(rawValue: p.rawValue),
+                                           rowHeight: 30) {
+                                    pageRaw = p.rawValue
+                                }
+                            }
+                        }
                     }
                 }
+                // 首行绝对顶 = 40：safe area（标题栏带 ~30）+ 10，让开红绿灯；
+                // 图标左缘落在 18pt 对齐线上（列左 10 + pill 内缩 8）。
+                .padding(.top, 10)
+                .padding(.leading, 6)
+                .padding(.trailing, 2)
+                .padding(.bottom, 6)
             }
-            // 首行 pill 绝对顶 = 40：safe area（标题栏带 ~30）+ 10。让开红绿灯，
-            // 且图标左缘落在 18pt 对齐线上（列左 10 + pill 内缩 8）。
-            .padding(.top, 10)
-            .padding(.leading, 6)
-            .padding(.trailing, 2)
-            Spacer(minLength: 12)
+            .scrollBounceBehavior(.basedOnSize)
             sidebarFooter
                 .padding(.horizontal, 18)
-                .padding(.top, 10)
+                .padding(.top, 4)
                 .padding(.bottom, 18)
         }
     }

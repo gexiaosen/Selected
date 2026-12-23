@@ -14,12 +14,15 @@ extension Store {
     struct StockDetailTarget: Identifiable {
         let code: String
         let name: String
-        var id: String { code }
+        /// 跨页联动：从龙虎榜 / 涨停榜 / 资金流向 / 热榜 / 行业概念点击进来时直接定位页签
+        let initialTab: StockDetailSheet.DetailTab?
+        var id: String { code + "|" + (initialTab?.rawValue ?? "") }
     }
 
     /// 弹出个股详情（实时行情 + K 线）
-    func showStockDetail(code: String, name: String) {
-        stockDetail = StockDetailTarget(code: code, name: name)
+    func showStockDetail(code: String, name: String,
+                         tab: StockDetailSheet.DetailTab? = nil) {
+        stockDetail = StockDetailTarget(code: code, name: name, initialTab: tab)
     }
 
     func closeStockDetail() { stockDetail = nil }
@@ -34,6 +37,7 @@ extension Store {
         watchItems = reader.watchlist().map(WatchItemRow.init)
         // ⚠ 归属索引：自选列表按它过滤，而不是按 `WatchItemRow.groupId`（那只存**主分组**）。
         watchMemberships = WatchStore.shared.membershipIndex()
+        watchExtras = WatchStore.shared.extras()
         loadAlerts()
         // ⚠ 自选列表一就位就**立刻补一轮行情**。
         //   `liveQuotes` 的唯一来源是 `AlertMonitor` 的常驻轮询，而它在 App 启动那一刻跑第一轮时
@@ -57,6 +61,21 @@ extension Store {
     func loadAlerts() {
         alertRulesByCode = AlertStore.rulesByCode()
         alertWindowsByCode = AlertStore.windowsByCode()
+    }
+
+    // MARK: - 自选交互扩展（置顶 / 备注）
+
+    func setWatchPinned(code: String, pinned: Bool) {
+        runWatchWrite(native: {
+            try WatchStore.shared.setPinned(code: code, pinned: pinned)
+        }, successMessage: pinned ? "已钉住置顶" : "已取消置顶")
+    }
+
+    func setWatchNote(code: String, note: String) {
+        let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        runWatchWrite(native: {
+            try WatchStore.shared.setNote(code: code, note: trimmed)
+        }, successMessage: trimmed.isEmpty ? "已清除备注" : "备注已保存")
     }
 
     /// 自选页每次进入时刷新
@@ -103,17 +122,22 @@ extension Store {
     /// 名称解析：UI 通常从证券列表带过来；为空时先查本地证券列表（毫秒级）。
     /// 仍解析不到就**直接拒绝** —— 原生写入不会去拉行情，不能往库里塞空名字。
     func addWatch(code: String, name: String, group: Int = 1) {
+        // 全球标的统一成目录里的自选标识（如 AAPL → 105.AAPL；02800 保持 5 位港股代码），
+        // 后续行情轮询 / 提醒评估都按这个标识识别市场。
+        let canonical = GlobalMarketCatalog.instrument(forAnyCode: code)?.watchCode ?? code
         // ⚠ 已在自选的票再加一次，`WatchStore.add` 的 UPSERT 会**静默成功**
         //   ⇒ 提示"已加入自选"，用户以为新增了一条（实际什么都没变）。
         //   这里先查在册状态，给出诚实文案并跳过写库（拖放路径在 `addWatchByCode` 里已提前拦）。
-        if isInWatchlist(code) {
+        if isInWatchlist(canonical) {
             ToastCenter.shared.show("已在自选里，未重复添加", style: .info)
             return
         }
         var resolved = name
         if resolved.isEmpty {
             loadStockList()
-            resolved = stockList.first { $0["code"].string == code }?["name"].string ?? ""
+            resolved = stockList.first { $0["code"].string == canonical }?["name"].string
+                ?? GlobalMarketCatalog.instrument(forAnyCode: canonical)?.name
+                ?? ""
         }
         // ⚠ 没有任何网络写路径：拿不到名字就直接拒绝（不静默塞空名字，也不假装成功）
         guard !resolved.isEmpty else {
@@ -122,7 +146,7 @@ extension Store {
             ToastCenter.shared.show("加入自选失败：名称未知", style: .error)
             return
         }
-        runWatchWrite(native: { try WatchStore.shared.add(code: code, name: resolved, group: group) },
+        runWatchWrite(native: { try WatchStore.shared.add(code: canonical, name: resolved, group: group) },
                       successMessage: "已加入自选")
     }
 
@@ -133,6 +157,11 @@ extension Store {
     /// ⚠ **为什么必须先取行情**（不能只靠 `addWatch` 的本地兜底）：本地 `securities` 只有
     ///   A 股 / 场内基金，**港股（hk 前缀）等不在里面** ⇒ 只用本地兜底会把这些代码误拒。
     func addWatchByCode(_ code: String, group: Int) async {
+        // 全球目录里的标的不走 A/HK 单只行情接口：名称直接取目录，统一标识入库。
+        if let inst = GlobalMarketCatalog.instrument(forAnyCode: code) {
+            addWatch(code: inst.watchCode, name: inst.name, group: group)
+            return
+        }
         // ⚠ 提前拦一次（在**联网取名称之前**）：省一次行情请求（源限流时尤其值钱），
         //   且拖放/搜索两条路径文案一致（`addWatch` 里还有一道兜底）。
         if isInWatchlist(code) {

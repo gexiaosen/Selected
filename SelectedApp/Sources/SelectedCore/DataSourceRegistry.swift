@@ -17,7 +17,11 @@ import Foundation
 public enum DataSetID: String, CaseIterable, Sendable {
     case quotes, kline, minute, boardHeat, boardMembers, fundamental
     case limitUpPool, fundFlow, eastmoneyFundFlow, lhb, indexMembers, stockList, fundList
-    case depth, ticks, tradeCalendar
+    case depth, ticks, tradeCalendar, marketBreadth, stockBoards
+    case minuteHistory, hotRank, t0Etf, limitUpReason, marginTrading
+    case stockFundFlow, stockMargin, announcement, stockFinancial
+    case indexIntraday, breadthDistribution, fundProfile, fundHoldings, fundEstimate
+    case globalQuote, marketFundFlowRank, breadthTurnover
 }
 
 public enum DataSetFailurePolicy: String, Sendable {
@@ -59,6 +63,12 @@ public enum DataSourceRegistry {
               providers: ["腾讯（前复权）", "同花顺（前复权，仅日K）", "新浪（不复权兜底）"], policy: .pool),
         Entry(id: .minute, title: "分时",
               providers: ["腾讯", "东财"], policy: .pool),
+        Entry(id: .minuteHistory, title: "历史分时（任意交易日 1 分钟走势）",
+              providers: ["腾讯 history/minute（MD5 签名）"], policy: .singleSource),
+        Entry(id: .hotRank, title: "热榜（股票 / ETF 人气榜）",
+              providers: ["同花顺热榜 1 小时 / 12 小时"], policy: .singleSource),
+        Entry(id: .t0Etf, title: "T+0 ETF（涨跌幅 / 溢价率 / 规模）",
+              providers: ["东财 ETF 筛选器"], policy: .singleSource),
         Entry(id: .depth, title: "五档盘口",
               providers: ["腾讯 qt 回包 f9…f28（与行情同一条回包）"], policy: .singleSource),
         Entry(id: .ticks, title: "分笔成交",
@@ -71,8 +81,41 @@ public enum DataSourceRegistry {
               providers: ["东财 push2"], policy: .hostFallback),
         Entry(id: .fundamental, title: "基本面快照",
               providers: ["东财 push2"], policy: .hostFallback),
-        Entry(id: .limitUpPool, title: "涨停池",
+        Entry(id: .limitUpPool, title: "涨停池（含炸板 / 跌停复盘）",
               providers: ["东财 push2ex"], policy: .singleSource),
+        Entry(id: .limitUpReason, title: "涨停原因（涨停池补齐）",
+              providers: ["同花顺 limit_up_pool"], policy: .singleSource),
+        Entry(id: .marginTrading, title: "两融余额（沪深两市）",
+              providers: ["东财 data-center RPTA_RZRQ_LSHJ"], policy: .singleSource),
+        Entry(id: .stockFundFlow, title: "个股资金分析（主力 / 散户 / 近 20 日）",
+              providers: ["腾讯 hsfundtab"], policy: .singleSource),
+        Entry(id: .stockMargin, title: "个股两融（融资余额 / 融资净买入）",
+              providers: ["腾讯 hspublic rzrq"], policy: .singleSource),
+        Entry(id: .announcement, title: "个股公告",
+              providers: ["东财 np-anotice"], policy: .singleSource),
+        Entry(id: .indexIntraday, title: "大盘指数历史分时（近 5 个交易日 1 分钟）",
+              providers: ["东财 trends2 ndays=5"], policy: .singleSource),
+        Entry(id: .breadthDistribution, title: "全市场涨跌分布（11 档区间）",
+              providers: ["同花顺 up_down_distribution"], policy: .singleSource),
+        Entry(id: .breadthTurnover, title: "两市成交额分时（今日 vs 昨日累计曲线）",
+              providers: ["东财 trends2 ndays=5（上证 + 深证成指累计额相加）"], policy: .singleSource),
+        Entry(id: .fundProfile, title: "基金概况（类型 / 规模 / 经理 / 阶段收益）",
+              providers: ["天天基金 FundBaseTypeInformation"], policy: .singleSource),
+        Entry(id: .fundHoldings, title: "基金季报持仓（前十大重仓）",
+              providers: ["天天基金 FundMNInverstPosition", "东财 fundf10 FundArchivesDatas"], policy: .hostFallback),
+        Entry(id: .fundEstimate, title: "基金净值 / 场外估值",
+              providers: ["天天基金 FundMNFInfo"], policy: .singleSource),
+        Entry(id: .globalQuote, title: "全球行情（美股 / ETF / 期货 / 全球指数）",
+              providers: ["东财 push2delay2 ulist / stock"], policy: .singleSource),
+        Entry(id: .marketFundFlowRank, title: "资金流向排行（个股 / 行业 / 概念）",
+              providers: ["东财 push2delay2 clist 主力净流入排行"], policy: .singleSource),
+        Entry(id: .stockFinancial, title: "财务趋势（单季度 / 业绩脉搏）",
+              providers: ["腾讯 finance basic + main"], policy: .singleSource),
+        Entry(id: .marketBreadth, title: "市场宽度（涨跌家数 / 成交额 / 涨停跌停家数）",
+              providers: ["东财 push2delay2 ulist 指数快照", "东财 push2ex 三池 tc"], policy: .singleSource),
+        Entry(id: .stockBoards, title: "个股所属板块（行业 / 概念 / 地域 + 板块行情）",
+              providers: ["腾讯自选股 jiankuang 公司概况", "东财 F10 CoreConception", "东财 push2 ulist 板块行情"],
+              policy: .singleSource),
         Entry(id: .fundFlow, title: "资金流",
               providers: ["新浪 MoneyFlow"], policy: .singleSource),
         // ⚠ **不与 `.fundFlow` 合并成"双源"**：2026-11-02 同日同票逐字段核对，
@@ -83,8 +126,8 @@ public enum DataSourceRegistry {
         //   所以东财这条**单独立册**，只作为东财口径的独立序列。
         Entry(id: .eastmoneyFundFlow, title: "资金流（东财口径）",
               providers: ["东财 push2his fflow/daykline"], policy: .singleSource),
-        Entry(id: .lhb, title: "龙虎榜",
-              providers: ["东财 data-center"], policy: .singleSource),
+        Entry(id: .lhb, title: "龙虎榜（榜单 / 席位 / 游资标签）",
+              providers: ["同花顺 dataapi"], policy: .singleSource),
         Entry(id: .indexMembers, title: "指数成分",
               providers: ["新浪"], policy: .singleSource),
         Entry(id: .stockList, title: "证券主列表",

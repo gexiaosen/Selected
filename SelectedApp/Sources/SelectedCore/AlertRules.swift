@@ -21,6 +21,9 @@ public enum AlertKind: String, CaseIterable, Sendable {
     case downAmount = "down_amount"
     case upPct = "up_pct"
     case downPct = "down_pct"
+    /// 涨停 / 跌停：阈值固定 0（无输入框，界面用开关）；判据用行情源给的板块感知涨跌停价。
+    case limitUp = "limit_up"
+    case limitDown = "limit_down"
 
     /// 族别。**唯一**的"这个类型是什么量"的判据 ——
     /// 三个族别在**输入校验范围 / 默认重复方式 / 输入提示 / 通知文案 / 一览格式**上全都不同，
@@ -33,6 +36,7 @@ public enum AlertKind: String, CaseIterable, Sendable {
         case .upPrice, .downPrice: return .price
         case .upAmount, .downAmount: return .amount
         case .upPct, .downPct: return .percent
+        case .limitUp, .limitDown: return .limit
         }
     }
 
@@ -45,6 +49,8 @@ public enum AlertKind: String, CaseIterable, Sendable {
         case .downAmount: return "当日跌额达"
         case .upPct: return "当日涨幅达"
         case .downPct: return "当日跌幅达"
+        case .limitUp: return "涨停提醒"
+        case .limitDown: return "跌停提醒"
         }
     }
 
@@ -56,6 +62,7 @@ public enum AlertKind: String, CaseIterable, Sendable {
         case .upPrice, .downPrice: return ""
         case .upAmount, .downAmount: return " 元"
         case .upPct, .downPct: return "%"
+        case .limitUp, .limitDown: return ""
         }
     }
 
@@ -65,6 +72,7 @@ public enum AlertKind: String, CaseIterable, Sendable {
         case .upPrice, .downPrice: return "如 5.20"
         case .upAmount, .downAmount: return "如 0.50,1.00"
         case .upPct, .downPct: return "如 1.00,3.00,5.00"
+        case .limitUp, .limitDown: return "按板块涨跌停价判定"
         }
     }
 
@@ -78,7 +86,7 @@ public enum AlertKind: String, CaseIterable, Sendable {
     public var defaultRepeat: AlertRepeat {
         switch self {
         case .upPrice, .downPrice: return .once
-        case .upAmount, .downAmount, .upPct, .downPct: return .daily
+        case .upAmount, .downAmount, .upPct, .downPct, .limitUp, .limitDown: return .daily
         }
     }
 
@@ -92,6 +100,8 @@ public enum AlertKind: String, CaseIterable, Sendable {
         case .downAmount: return "跌额提醒"
         case .upPct: return "涨幅提醒"
         case .downPct: return "跌幅提醒"
+        case .limitUp: return "涨停提醒"
+        case .limitDown: return "跌停提醒"
         }
     }
 
@@ -104,6 +114,8 @@ public enum AlertKind: String, CaseIterable, Sendable {
         case .downAmount: return "跌额达"
         case .upPct: return "涨幅达"
         case .downPct: return "跌幅达"
+        case .limitUp: return "已涨停"
+        case .limitDown: return "已跌停"
         }
     }
 
@@ -113,6 +125,7 @@ public enum AlertKind: String, CaseIterable, Sendable {
         case .upPrice, .downPrice: return "现价"
         case .upAmount, .downAmount, .upPct, .downPct:
             return self == .upAmount || self == .upPct ? "现涨" : "现跌"
+        case .limitUp, .limitDown: return "现价"
         }
     }
 }
@@ -129,6 +142,8 @@ public enum AlertFamily: String, CaseIterable, Sendable {
     case amount
     /// 当日涨跌幅（%）
     case percent
+    /// 涨停 / 跌停（阈值固定 0；价格比较用行情源的板块感知涨跌停价）
+    case limit
 }
 
 /// 重复方式。题面要求「单次提醒 / 交易日重复」。
@@ -278,6 +293,13 @@ public enum AlertInput {
     ///   · ⚠ **必须排除 `inf` / `nan`**：`Double("inf")` 解析成功，而 NaN 参与比较
     ///     恒为 false → 落库后是一条**永不触发**的规则，界面上却显示得好好的
     public static func parse(_ text: String, kind: AlertKind) -> AlertParseResult {
+        // 涨跌停提醒是开关型规则：界面用 Toggle 映射为 "1"（开）/ ""（关），阈值固定 0。
+        if kind.family == .limit {
+            let t = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if t.isEmpty { return .empty }
+            if t == "1" || t == "on" || t == "true" || t == "开" { return .ok([0]) }
+            return .invalid("涨跌停提醒是开关项，只接受 开 / 关")
+        }
         let normalized = text
             .replacingOccurrences(of: "，", with: ",")
             .replacingOccurrences(of: "、", with: ",")
@@ -303,6 +325,8 @@ public enum AlertInput {
                 guard v > 0 else { return .invalid("「\(t)」超出范围（价格需大于 0）") }
             case .amount:
                 guard v > 0 else { return .invalid("「\(t)」超出范围（涨跌额需大于 0）") }
+            case .limit:
+                return .invalid("涨跌停提醒是开关项，无需阈值")
             }
             if !values.contains(v) { values.append(v) }
         }

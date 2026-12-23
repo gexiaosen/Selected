@@ -43,6 +43,10 @@ public enum IndexCatalog {
         MarketIndex(symbol: "sh000852", name: "中证1000", shortName: "中证1000"),
         MarketIndex(symbol: "sz399006", name: "创业板指", shortName: "创业板"),
         MarketIndex(symbol: "sh000680", name: "科创综指", shortName: "科创综"),
+        MarketIndex(symbol: "sh000016", name: "上证50", shortName: "上证50"),
+        MarketIndex(symbol: "sz399850", name: "深证50", shortName: "深证50"),
+        MarketIndex(symbol: "sz399673", name: "创业板50", shortName: "创业板50"),
+        MarketIndex(symbol: "bj899050", name: "北证50", shortName: "北证50"),
     ]
 
     public static let defaultSelected: [String] = Array(all.prefix(visibleCount)).map(\.symbol)

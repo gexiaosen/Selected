@@ -20,11 +20,18 @@ public struct AlertSubject: Equatable, Sendable {
     public let changeAmount: Double
     /// 当日涨跌幅（百分比数值，`-3.12` = 跌 3.12%）
     public let changePercent: Double
+    /// 行情源给的板块感知涨停价 / 跌停价（nil = 该标的无涨跌停或源缺值；不触发）。
+    public let limitUp: Double?
+    public let limitDown: Double?
     public let rules: [AlertRule]
     public let window: AlertWindow
+    /// 该标的所属市场（决定时间窗按哪地交易时段判定）；默认 A 股。
+    public let market: AlertMarket
 
     public init(code: String, name: String, price: Double, changeAmount: Double,
-                changePercent: Double, rules: [AlertRule], window: AlertWindow) {
+                changePercent: Double, rules: [AlertRule], window: AlertWindow,
+                limitUp: Double? = nil, limitDown: Double? = nil,
+                market: AlertMarket = .cn) {
         self.code = code
         self.name = name
         self.price = price
@@ -32,6 +39,9 @@ public struct AlertSubject: Equatable, Sendable {
         self.changePercent = changePercent
         self.rules = rules
         self.window = window
+        self.limitUp = limitUp
+        self.limitDown = limitDown
+        self.market = market
     }
 }
 
@@ -126,6 +136,10 @@ public struct AlertFiring: Equatable, Sendable {
         case .percent:
             t = String(format: "%.2f%%", threshold)
             now = String(format: "%.2f%%", abs(changePercent))
+        case .limit:
+            // 涨跌停是状态而不是阈值：正文直接报现价 + 当日涨跌幅，不拼"达到 0.00"。
+            let pct = String(format: "%+.2f%%", changePercent)
+            return "\(n) \(kind.directionWord)（现价 \(StockFmt.price(price, code: code))，\(pct)）"
         }
         let tail = kind.family == .price ? "现价 \(now)" : "\(kind.nowPrefix) \(now)"
         return "\(n) \(kind.directionWord) \(t)（\(tail)）"
@@ -149,13 +163,15 @@ public enum AlertEval {
             //   一次行情抖动就会把所有"跌破"规则全部触发。
             guard s.price > 0, s.price.isFinite else { continue }
             guard s.changeAmount.isFinite, s.changePercent.isFinite else { continue }
-            guard s.window.contains(minuteOfDay: clock.minuteOfDay) else { continue }
+            guard s.window.contains(minuteOfDay: clock.minuteOfDay, market: s.market) else { continue }
             for r in s.rules {
                 guard r.isArmed(day: clock.day) else { continue }
                 guard triggered(r.kind, threshold: r.threshold,
                                 price: s.price,
                                 changeAmount: s.changeAmount,
-                                changePct: s.changePercent) else { continue }
+                                changePct: s.changePercent,
+                                limitUp: s.limitUp,
+                                limitDown: s.limitDown) else { continue }
                 out.append(AlertFiring(code: s.code, name: s.name, kind: r.kind,
                                        threshold: r.threshold, price: s.price,
                                        changeAmount: s.changeAmount,
@@ -174,7 +190,9 @@ public enum AlertEval {
     public static func triggered(_ kind: AlertKind, threshold: Double,
                                  price: Double,
                                  changeAmount: Double,
-                                 changePct: Double) -> Bool {
+                                 changePct: Double,
+                                 limitUp: Double? = nil,
+                                 limitDown: Double? = nil) -> Bool {
         switch kind {
         case .upPrice:    return price >= threshold
         case .downPrice:  return price <= threshold
@@ -182,6 +200,13 @@ public enum AlertEval {
         case .downAmount: return changeAmount <= -threshold
         case .upPct:      return changePct >= threshold
         case .downPct:    return changePct <= -threshold
+        case .limitUp:
+            // 必须用行情源给的板块感知涨停价；缺失/哨兵（<=0）时不触发，绝不硬编码 10%。
+            guard let lu = limitUp, lu > 0, lu.isFinite else { return false }
+            return price >= lu
+        case .limitDown:
+            guard let ld = limitDown, ld > 0, ld.isFinite else { return false }
+            return price <= ld
         }
     }
 }

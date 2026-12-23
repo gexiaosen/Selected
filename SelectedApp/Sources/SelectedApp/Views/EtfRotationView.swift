@@ -38,13 +38,8 @@ struct EtfRotationView: View {
     var body: some View {
         VStack(spacing: 0) {
             PageActionBar {
-                if let sig = store.rotationLatest {
-                    Text("信号日 \(sig.date)")
-                        .font(AppFont.detail)
-                        .foregroundStyle(.secondary)
-                }
-                ActionBarButton(title: "更新", isBusy: store.busy.contains("etfrot"),
-                                helpText: "拉取最新 ETF 日线并重算信号（每交易日 \(ScheduleTimes.shared.clock("etfrot")) 自动执行）") {
+                RefreshButton(isBusy: store.busy.contains("etfrot"),
+                              helpText: "拉取最新 ETF 日线并重算轮动信号") {
                     store.refreshEtfRotation()
                 }
             }
@@ -61,6 +56,10 @@ struct EtfRotationView: View {
             }
         }
         .onChange(of: store.rotationBacktestKey) { _, _ in
+            store.loadEtfRotationBacktestIfNeeded()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .tradingFeeSettingsDidChange)) { _ in
+            store.loadEtfRotation()
             store.loadEtfRotationBacktestIfNeeded()
         }
         .confirmationDialog("同步到自选持仓", isPresented: syncConfirmBinding, titleVisibility: .visible) {
@@ -102,11 +101,17 @@ struct EtfRotationView: View {
         let busy = store.busy.contains("etfrot")
         let have = store.rotationCoverage.count
         let clock = ScheduleTimes.shared.clock("etfrot")
-        return Card("ETF 轮动", subtitle: "每交易日 \(clock) 自动更新") {
+        let hint: String = {
+            if let obs = store.rotationObservation {
+                return "最新观察 \(obs.date)：\(targetSummary(obs))（不调仓）；每周最后一个交易日收盘后生成正式调仓单"
+            }
+            return have == 0 ? "首次拉取约 1–2 分钟" : "每周最后一个交易日收盘后生成正式调仓单"
+        }()
+        return Card("ETF 轮动", subtitle: "周频调仓 · 每交易日 \(clock) 更新数据") {
             if busy {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text(have == 0 ? "正在拉取 ETF 日线…" : "正在更新信号…")
+                    Text(have == 0 ? "正在拉取 ETF 日线…" : "正在更新观察数据…")
                         .font(AppFont.body)
                         .foregroundStyle(.secondary)
                 }
@@ -114,8 +119,8 @@ struct EtfRotationView: View {
                 .padding(.vertical, 6)
             } else {
                 EmptyStateView(icon: "arrow.triangle.2.circlepath",
-                               title: "暂无信号",
-                               hint: have == 0 ? "首次拉取约 30 秒" : "点「立即更新」重试",
+                               title: "暂无周收盘调仓单",
+                               hint: hint,
                                compact: true,
                                actionTitle: "立即更新",
                                actionDisabled: busy) {
@@ -180,8 +185,11 @@ struct EtfRotationView: View {
         }
         // 池内已持仓但不在本期目标里 → 列出供清仓
         let extras = held.values.compactMap { h -> (WatchItemRow, EtfRotationPoolItem)? in
-            guard !targetCodes.contains(h.code),
-                  let item = EtfRotationPool.item(code: h.code) else { return nil }
+            guard !targetCodes.contains(h.code) else { return nil }
+            if let u = store.rotationUniverse.first(where: { $0.code == h.code }) {
+                return (h, EtfRotationPoolItem(symbol: u.symbol, name: u.name))
+            }
+            guard let item = EtfRotationPool.item(code: h.code) else { return nil }
             return (h, item)
         }.sorted { $0.0.code < $1.0.code }
         for (h, item) in extras {
@@ -196,7 +204,8 @@ struct EtfRotationView: View {
 
     private func targetShares(weight: Double, price: Double, capital: Double) -> Int {
         guard capital > 0, price > 0, weight > 0 else { return 0 }
-        return Int(floor(capital * weight / (price * 100))) * 100
+        // 预算内扣掉按设置计算的佣金（含最低佣金）后再取整手
+        return TradingFeeSettings.load().affordableShares(budget: capital * weight, price: price)
     }
 
     private func buildSyncPlan(rows: [RotationRow], capital: Double) -> SyncPlan {
@@ -233,6 +242,11 @@ struct EtfRotationView: View {
     }
 
     private func apply(_ plan: SyncPlan) {
+        // 少动兜底：只有周收盘调仓单才允许写入持仓；每日观察信号不执行。
+        guard let sig = store.rotationLatest, sig.isWeeklyClose else {
+            ToastCenter.shared.show("非周收盘调仓单，不执行调仓", style: .info)
+            return
+        }
         var parts: [String] = []
         if plan.added > 0 { parts.append("建仓 \(plan.added) 只") }
         if plan.updated > 0 { parts.append("调整 \(plan.updated) 只") }
@@ -240,7 +254,7 @@ struct EtfRotationView: View {
         let detail = parts.isEmpty ? "无变化" : parts.joined(separator: "，")
         store.applyRotationHoldings(upserts: plan.upserts, clears: plan.clears,
                                     successMessage: "已同步持仓：\(detail)")
-        syncedSignalDay = store.rotationLatest?.date ?? ""
+        syncedSignalDay = sig.date
     }
 
     private func heroCard(_ s: EtfRotationSignal) -> some View {
@@ -253,13 +267,14 @@ struct EtfRotationView: View {
         let pending = store.busy.contains("etfrot-holdings")
         let status = syncStatus(rows: rows, capital: cap)
         let syncedDay = syncedSignalDay == s.date
-        return Card("本期操作", subtitle: "持仓与自选持仓同步 · 下一交易日开盘执行") {
+        let actionable = s.isWeeklyClose
+        let observation = store.rotationObservation
+        return Card("本期操作", subtitle: "周收盘调仓单 · 下一交易日开盘执行") {
             VStack(alignment: .leading, spacing: 10) {
                 // 顶行：状态 + 可用资金 + 同步
                 HStack(spacing: 8) {
                     pill(s.gateOn ? "闸门开" : "闸门关", color: s.gateOn ? Sem.up : Sem.warn)
-                    pill(s.isWeeklyClose ? "周收盘调仓单" : "盘中信号",
-                         color: s.isWeeklyClose ? Sem.brand : Sem.info)
+                    pill("周收盘调仓单", color: Sem.brand)
                     pill(status.text, color: status.ok ? Sem.up : Sem.warn)
                     Spacer(minLength: 8)
                     capitalField
@@ -272,10 +287,27 @@ struct EtfRotationView: View {
                     }
                     .btnPrimary()
                     .controlSize(.small)
-                    .disabled(plan.isEmpty || pending)
-                    .help(cap <= 0 ? "先输入可用资金" : "按本期目标股数写入自选持仓，并清仓非目标持仓")
+                    .disabled(plan.isEmpty || pending || !actionable)
+                    .help(cap <= 0 ? "先输入可用资金" : "按本期周收盘调仓单写入自选持仓，并清仓非目标持仓")
                 }
                 .frame(minHeight: 26)
+
+                // 周频「少动」口径 + 最新每日观察（只读，不改变调仓单）
+                HStack(spacing: 8) {
+                    Text("仅周收盘调仓单可执行 · 其他日期只更新观察，不调仓")
+                        .font(AppFont.detailSmall)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                    Spacer(minLength: 8)
+                    if let obs = observation, obs.date != s.date {
+                        Text("最新观察 \(obs.date)：\(targetSummary(obs))（不调仓）")
+                            .font(AppFont.detailSmall)
+                            .foregroundStyle(Sem.info)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                }
 
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(headline)
@@ -284,7 +316,7 @@ struct EtfRotationView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                     Spacer(minLength: 8)
-                    Text(syncedDay ? "已同步信号日 \(s.date)" : "信号日 \(s.date) 未同步")
+                    Text(syncedDay ? "已同步调仓单 \(s.date)" : "调仓单 \(s.date) 未同步")
                         .font(AppFont.detailSmall)
                         .foregroundStyle(syncedDay ? Sem.up : .secondary)
                 }
@@ -307,7 +339,7 @@ struct EtfRotationView: View {
                     TableRule()
 
                     ForEach(Array(targetRows.enumerated()), id: \.offset) { idx, r in
-                        rowView(r, capital: cap, pending: pending)
+                        rowView(r, capital: cap, pending: pending, enabled: actionable)
                         if idx < targetRows.count - 1 || !extraRows.isEmpty { TableRule() }
                     }
                     if !extraRows.isEmpty {
@@ -320,7 +352,7 @@ struct EtfRotationView: View {
                         .frame(height: 24)
                         TableRule()
                         ForEach(Array(extraRows.enumerated()), id: \.offset) { idx, r in
-                            rowView(r, capital: cap, pending: pending)
+                            rowView(r, capital: cap, pending: pending, enabled: actionable)
                             if idx < extraRows.count - 1 { TableRule() }
                         }
                     }
@@ -378,7 +410,7 @@ struct EtfRotationView: View {
     }
 
     @ViewBuilder
-    private func rowView(_ r: RotationRow, capital: Double, pending: Bool) -> some View {
+    private func rowView(_ r: RotationRow, capital: Double, pending: Bool, enabled: Bool) -> some View {
         let shares = r.isTarget ? targetShares(weight: r.weight, price: r.refClose, capital: capital) : 0
         let cost = Double(shares) * r.refClose
         let price = store.liveQuotes[r.code]?.currentPrice ?? r.refClose
@@ -439,7 +471,7 @@ struct EtfRotationView: View {
                 .frame(width: Col.heldValue, alignment: .trailing)
                 .help(r.holding != nil ? "成本 ¥\(StockFmt.money(r.heldCost * r.heldShares))" : "")
 
-            rowAction(r, shares: shares, price: r.refClose, pending: pending)
+            rowAction(r, shares: shares, price: r.refClose, pending: pending, enabled: enabled)
                 .frame(width: Col.action, alignment: .center)
         }
         .frame(height: TableMetrics.rowHeight)
@@ -451,19 +483,22 @@ struct EtfRotationView: View {
     }
 
     @ViewBuilder
-    private func rowAction(_ r: RotationRow, shares: Int, price: Double, pending: Bool) -> some View {
+    private func rowAction(_ r: RotationRow, shares: Int, price: Double,
+                           pending: Bool, enabled: Bool) -> some View {
         if r.holding != nil {
             Button("清仓") {
+                guard enabled, let sig = store.rotationLatest, sig.isWeeklyClose else { return }
                 store.applyRotationHoldings(upserts: [], clears: [r.code],
                                             successMessage: "已清仓 \(r.name)")
             }
             .btnDanger()
             .controlSize(.mini)
-            .disabled(pending)
-            .help("清仓并同步到自选持仓")
+            .disabled(pending || !enabled)
+            .help(enabled ? "清仓并同步到自选持仓" : "仅周收盘调仓单可执行")
         } else {
             Button("建仓") {
-                guard shares > 0, price > 0 else { return }
+                guard enabled, shares > 0, price > 0,
+                      let sig = store.rotationLatest, sig.isWeeklyClose else { return }
                 let u = WatchStore.HoldingUpsert(code: r.code, name: r.name,
                                                  cost: price, shares: Double(shares))
                 store.applyRotationHoldings(upserts: [u], clears: [],
@@ -471,8 +506,9 @@ struct EtfRotationView: View {
             }
             .btnSecondary()
             .controlSize(.mini)
-            .disabled(shares <= 0 || price <= 0 || pending)
-            .help(shares > 0 ? "按目标份数 \(shares) 写入自选持仓" : "输入可用资金后按目标份数建仓")
+            .disabled(shares <= 0 || price <= 0 || pending || !enabled)
+            .help(!enabled ? "仅周收盘调仓单可执行"
+                  : (shares > 0 ? "按目标份数 \(shares) 写入自选持仓" : "输入可用资金后按目标份数建仓"))
         }
     }
 
@@ -518,7 +554,9 @@ struct EtfRotationView: View {
     // MARK: - ③ 历史回测
 
     private var backtestCard: some View {
-        Card("历史回测", subtitle: "2018-01-02 起 · 单边费率 万0.8（免5）") {
+        let feeText = store.rotationFeeSummary.isEmpty
+            ? TradingFeeSettings.load().summaryText : store.rotationFeeSummary
+        return Card("历史回测", subtitle: "2018-01-02 起 · 动态池 · \(feeText)") {
             if let bt = store.rotationBacktest {
                 let m = bt.metrics
                 VStack(alignment: .leading, spacing: 12) {
@@ -585,7 +623,7 @@ struct EtfRotationView: View {
     // MARK: - ④ 最近信号
 
     private var recentCard: some View {
-        Card("最近信号") {
+        Card("最近周收盘信号") {
             if store.rotationRecent.isEmpty {
                 Text("暂无")
                     .font(AppFont.body)

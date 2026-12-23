@@ -48,14 +48,31 @@ struct SelectedApp: App {
                     .keyboardShortcut("1", modifiers: .command)
                 Button(Page.watch.title) { Page.select(.watch) }
                     .keyboardShortcut("2", modifiers: .command)
-                Button(Page.rotation.title) { Page.select(.rotation) }
+                Button(Page.indices.title) { Page.select(.indices) }
                     .keyboardShortcut("3", modifiers: .command)
-                Button(Page.etf.title) { Page.select(.etf) }
+                Button(Page.breadth.title) { Page.select(.breadth) }
                     .keyboardShortcut("4", modifiers: .command)
-                Button(Page.indicators.title) { Page.select(.indicators) }
+                Button(Page.hot.title) { Page.select(.hot) }
                     .keyboardShortcut("5", modifiers: .command)
-                Button(Page.board.title) { Page.select(.board) }
+                Button(Page.limit.title) { Page.select(.limit) }
                     .keyboardShortcut("6", modifiers: .command)
+                Button(Page.longhu.title) { Page.select(.longhu) }
+                    .keyboardShortcut("7", modifiers: .command)
+                Button(Page.fund.title) { Page.select(.fund) }
+                    .keyboardShortcut("8", modifiers: .command)
+                Button(Page.industry.title) { Page.select(.industry) }
+                    .keyboardShortcut("9", modifiers: .command)
+                Button(Page.tzero.title) { Page.select(.tzero) }
+                    .keyboardShortcut("0", modifiers: .command)
+                Divider()
+                Button(Page.rotation.title) { Page.select(.rotation) }
+                    .keyboardShortcut("1", modifiers: [.command, .option])
+                Button(Page.etf.title) { Page.select(.etf) }
+                    .keyboardShortcut("2", modifiers: [.command, .option])
+                Button(Page.indicators.title) { Page.select(.indicators) }
+                    .keyboardShortcut("3", modifiers: [.command, .option])
+                Button(Page.board.title) { Page.select(.board) }
+                    .keyboardShortcut("4", modifiers: [.command, .option])
                 Divider()
                 Button("刷新今日数据") { Store.shared.refreshToday() }
                     .keyboardShortcut("r", modifiers: .command)
@@ -97,55 +114,6 @@ struct SelectedApp: App {
         // ⚠ 工具栏样式由探针直接设 `window.toolbarStyle = .unified`（见 `WindowTitleHider.installEmptyToolbar`），
         //   不走 scene 配置。
 
-        // 菜单栏快捷菜单（轻量 menu：打开主窗口 / 调度控制 / 退出）
-        // ⚠ 显示名只留 `Selected`，与 Info.plist 的 CFBundleDisplayName 同一口径
-        //   （这里的标题是菜单栏项的无障碍名，不显示在界面上，但改名时两处必须一起改）。
-        MenuBarExtra("Selected", systemImage: "chart.line.uptrend.xyaxis") {
-            MenuBarMenu()
-        }
-        .menuBarExtraStyle(.menu)
-    }
-}
-
-// MARK: - 菜单栏菜单
-
-struct MenuBarMenu: View {
-    @Environment(\.openWindow) private var openWindow
-    private let scheduler = Scheduler.shared
-    private let store = Store.shared
-
-    var body: some View {
-        Button("打开主窗口") {
-            focusOrCreateMainWindow()
-        }
-
-        Divider()
-
-        if let running = scheduler.runningTaskId,
-           let task = Scheduler.shared.tasks.first(where: { $0.id == running }) {
-            Text("执行中：\(task.label)…")
-        } else if let next = scheduler.nextPending {
-            Text("下一任务 \(String(format: "%02d", next.hour)):\(String(format: "%02d", next.minute))")
-        } else {
-            Text("今日任务已完成")
-        }
-
-        Toggle("自动调度", isOn: Binding(
-            get: { scheduler.schedulerEnabled },
-            set: { scheduler.schedulerEnabled = $0 }))
-
-        Divider()
-
-        Button("退出") {
-            NSApp.terminate(nil)
-        }
-    }
-
-    /// 单窗口策略：有主窗口则激活置前，无才开新（判据集中在 `focusExistingMainWindow()`）
-    private func focusOrCreateMainWindow() {
-        if focusExistingMainWindow() { return }
-        openWindow(id: "main")
-        NSApp.activate(ignoringOtherApps: true)
     }
 }
 
@@ -167,8 +135,10 @@ enum PageProbe {
 ///   由系统提供「设置…」（`Cmd+,`）菜单项与「窗口 → 设置」。
 ///   **不要**为了「侧栏也能进设置」而把它加回来 —— 那样就是两套入口。
 enum Page: String, CaseIterable, Identifiable, Hashable {
-    /// 声明顺序 = 侧栏顺序：看板 → 自选 → ETF 轮动 → ETF 异动 → 指标筛选 → 板块热度。
-    case dashboard, watch, rotation, etf, indicators, board
+    /// 声明顺序 = 侧栏顺序：总览 2 → 市场 8 → 策略 / ETF 4，共 14 页。
+    case dashboard, watch
+    case indices, breadth, hot, limit, longhu, fund, industry, tzero
+    case rotation, etf, indicators, board
 
     var id: String { rawValue }
 
@@ -182,8 +152,16 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
     var title: String {
         switch self {
         case .dashboard: return "看板"
-        case .rotation: return "ETF 轮动"
         case .watch: return "自选"
+        case .indices: return "指数行情"
+        case .breadth: return "涨跌分布"
+        case .hot: return "股票热榜"
+        case .limit: return "涨跌停榜"
+        case .longhu: return "龙虎榜"
+        case .fund: return "资金流向"
+        case .industry: return "行业概念"
+        case .tzero: return "T+0 ETF"
+        case .rotation: return "ETF 轮动"
         case .etf: return "ETF 异动"
         case .indicators: return "指标筛选"
         case .board: return "板块热度"
@@ -193,13 +171,34 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
     var icon: String {
         switch self {
         case .dashboard: return "square.grid.2x2"
-        case .rotation: return "arrow.triangle.2.circlepath"
         case .watch: return "star.circle"
+        case .indices: return "chart.line.uptrend.xyaxis"
+        case .breadth: return "chart.bar.xaxis"
+        case .hot: return "flame"
+        case .limit: return "arrow.up.arrow.down"
+        case .longhu: return "list.bullet.rectangle"
+        case .fund: return "banknote"
+        case .industry: return "square.stack.3d.up"
+        case .tzero: return "arrow.2.squarepath"
+        case .rotation: return "arrow.triangle.2.circlepath"
         case .etf: return "waveform.path.ecg"
         case .indicators: return "chart.xyaxis.line"
         case .board: return "square.3.layers.3d"
         }
     }
+
+    struct SidebarSection: Identifiable {
+        let title: String
+        let pages: [Page]
+        var id: String { title }
+    }
+
+    /// 侧栏分组：总览 2 → 市场 8 → 策略 / ETF 4
+    static let sidebarSections: [SidebarSection] = [
+        SidebarSection(title: "总览", pages: [.dashboard, .watch]),
+        SidebarSection(title: "市场", pages: [.indices, .breadth, .hot, .limit, .longhu, .fund, .industry, .tzero]),
+        SidebarSection(title: "策略", pages: [.rotation, .etf, .indicators, .board]),
+    ]
 }
 
 /// 标准窗口内的侧边栏 + 详情区（`FixedTwoColumnShell` 固定两列骨架）
@@ -230,6 +229,7 @@ struct AppShellView: View {
     /// 侧栏底部「调度任务」popover 开关
     @State var showScheduleList = false
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     /// 窗口的撤销管理器：注入给 `Store`（「移出自选 / 清仓」的 Cmd+Z 入口）
     @Environment(\.undoManager) private var undoManager
     let scheduler = Scheduler.shared
@@ -287,10 +287,15 @@ struct AppShellView: View {
             //   ⚠ 也别改成「`.onDisappear` 置 nil」：那会让 Dock 重开时句柄为 nil、什么都不做
             //     （关窗后点 Dock 不再出窗口，比原问题更严重的回归）。
             AppDelegate.reopenMainWindow = {
-                // 已有主窗口则激活，否则开新的（与菜单栏「打开主窗口」**同一个实现**：`focusExistingMainWindow()`）
+                // 已有主窗口则激活，否则开新的（与菜单栏「打开主面板」**同一个实现**：`focusExistingMainWindow()`）
                 if focusExistingMainWindow() { return }
                 openWindow(id: "main")
                 NSApp.activate(ignoringOtherApps: true)
+            }
+            AppDelegate.openSettingsWindow = {
+                UserDefaults.standard.set(SettingsCategory.dashboard.rawValue, forKey: "settings.category")
+                NSApp.activate(ignoringOtherApps: true)
+                openSettings()
             }
         }
         // 全局正向反馈 toast（顶部居中，最多 3 条；**自动消失、无关闭按钮**）——
@@ -313,8 +318,16 @@ struct AppShellView: View {
             //   ⚠ 判据：**凡是 `.sheet(item:)` / `.fullScreenCover(item:)` 里承载了带 `@State`
             //     的视图，且 item 的 id 会变，就必须显式 `.id(item.id)`** ——
             //     SwiftUI 的"复用还是重建"取决于它是否认为"同一呈现位置"，不能靠默认行为。
-            StockDetailSheet(code: target.code, stockName: target.name)
-                .id(target.code)
+            Group {
+                if let inst = GlobalMarketCatalog.instrument(forWatchCode: target.code) {
+                    // 全球标的走独立详情（快照 + 日/周/月 K 线 + 资料），不套 A 股分时 / 指标链路。
+                    GlobalStockDetailSheet(instrument: inst, displayName: target.name)
+                } else {
+                    StockDetailSheet(code: target.code, stockName: target.name,
+                                     initialTab: target.initialTab)
+                }
+            }
+                .id(target.id)
                 // ⚠ sheet 内容根必须自己挂 toast 层（2026-10-16 审查 B6）：
                 //   `toastOverlay()` 原先只挂在主窗口与设置窗口两处 scene 根上，
                 //   而 sheet 是**盖在窗口之上的独立层级** —— 详情页里点「重算指标快照」
@@ -352,8 +365,16 @@ struct AppShellView: View {
         // （各 case 本就是不同视图类型，切页天然重建，不需要 `.id`/`.transition`。）
         switch page {
         case .dashboard: DashboardView()
-        case .rotation: EtfRotationView()
         case .watch: WatchlistView()
+        case .indices: IndicesView()
+        case .breadth: BreadthView()
+        case .hot: HotRankView()
+        case .limit: LimitRankView()
+        case .longhu: LongHuView()
+        case .fund: FundFlowView()
+        case .industry: IndustryConceptView()
+        case .tzero: TZeroEtfView()
+        case .rotation: EtfRotationView()
         case .etf: EtfView()
         case .indicators: IndicatorScreenerView()
         case .board: BoardView()

@@ -5,9 +5,10 @@ import SelectedCore
 /// 自选页「搜索添加」
 ///
 /// 位于内容区顶部、水平居中：输入代码或名称做**模糊匹配**，直接在结果里加自选。
-///   · 覆盖**A 股 + 场内基金 + 港股**：基金按名称中文模糊匹配（如"恒生"→恒生ETF）；
-///     港股按 5 位代码直接添加（如 00700 → 腾讯控股，实时行情取名称）
-///   · 结果行带市场徽章 + 交易所前缀（创 SZ300221 / 基 SH510300 / 港 HK00700），
+///   · 覆盖**A 股 + 场内基金 + 港股 + 全球行情**（美股 / 美股 ETF / 港股 ETF / 期货）：
+///     基金按名称中文模糊匹配（如"恒生"→恒生ETF）；港股按 5 位代码直接添加；
+///     全球标的来自 `GlobalMarketCatalog`，按代码 / 名称 / 类型（美股 / 期货等）都能搜索添加
+///   · 结果行带市场徽章 + 交易所前缀（创 SZ300221 / 基 SH510300 / 港 HK00700 / 美 US.AAPL / 期 FUT.NQ00Y），
 ///     与自选列表同源（`StockQuotes.marketInfo`）
 ///   · 点结果行主体 = 加到**当前选中分组**（沿用旧习惯，不打断浏览）
 ///   · 鼠标在行尾「+」上**停留 0.3 秒（或直接点它）**→ 就地弹出分组菜单，指定加到哪个分组
@@ -33,8 +34,21 @@ struct WatchSearchField: View {
 
     private let store = Store.shared
 
-    @State private var query = ""
-    @State private var showResults = false
+    @State private var query: String = {
+        #if DEBUG
+        // 视觉验证钩子：仅显式设置环境变量时预填搜索词，正常启动恒为空。
+        return ProcessInfo.processInfo.environment["SELECTED_DEBUG_SEARCH"] ?? ""
+        #else
+        return ""
+        #endif
+    }()
+    @State private var showResults: Bool = {
+        #if DEBUG
+        return !(ProcessInfo.processInfo.environment["SELECTED_DEBUG_SEARCH"] ?? "").isEmpty
+        #else
+        return false
+        #endif
+    }()
     /// 指针是否停留在结果面板上（用于"失去焦点但不收起面板"的判定）
     @State private var panelHovered = false
     /// 行高亮（结果行悬浮底色）
@@ -64,9 +78,12 @@ struct WatchSearchField: View {
     private struct Hit: Identifiable {
         let code: String
         let name: String
-        /// 基金类型（etf/lof/close）或 "hk"（港股）；空串 = A 股
+        /// 基金类型（etf/lof/close）或 "hk"（港股）/ "global"（全球）；空串 = A 股
         let kind: String
+        /// 全球标的的类型标题（美股 / 美股 ETF / 港股 ETF / 期货）；非全球为空串
+        var globalTab: String = ""
         var isFund: Bool { ["etf", "lof", "close"].contains(kind) }
+        var isGlobal: Bool { !globalTab.isEmpty }
         var id: String { code }
     }
 
@@ -74,7 +91,7 @@ struct WatchSearchField: View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
                 .font(.caption).foregroundStyle(.secondary)
-            TextField("搜索代码或名称（A股 / 场内基金 / 港股）", text: $query)
+            TextField("搜索代码或名称（A股 / 基金 / 港股 / 全球）", text: $query)
                 .textFieldStyle(.plain)
                 .font(.callout)
                 .frame(width: fieldWidth)
@@ -116,8 +133,8 @@ struct WatchSearchField: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .background(RoundedRectangle(cornerRadius: 7).fill(Tok.chip))
-        .help("搜索添加自选：支持 A 股、场内基金与港股（按代码/名称模糊匹配）；点结果加到当前分组，"
-              + "「+」上停留可选择分组")
+        .help("搜索添加自选：支持 A 股、场内基金、港股与全球行情（美股 / 美股 ETF / 港股 ETF / 期货，"
+              + "按代码 / 名称 / 类型模糊匹配）；点结果加到当前分组，「+」上停留可选择分组")
         // 结果浮层：锚在输入框右下角、向下展开（同窗口，不用 popover —— 见类型注释）
         .overlay(alignment: .bottomTrailing) {
             if showResults {
@@ -272,7 +289,7 @@ struct WatchSearchField: View {
                 .disabled(directAdding)
             }
             if !fundPoolMissing && !hkPoolMissing && !isCodeLike(q) {
-                Text("没有匹配的股票 / 基金 / 港股").font(.caption).foregroundStyle(.secondary)
+                Text("没有匹配的股票 / 基金 / 港股 / 全球标的").font(.caption).foregroundStyle(.secondary)
                     .padding(12)
             }
         }
@@ -307,8 +324,15 @@ struct WatchSearchField: View {
                     // 优先级高于名称，空间不足时先截断名称而不是代码
                     MarketCodeLabel(code: hit.code, font: .callout)
                         .layoutPriority(1)
-                        .help(hit.isFund ? "\(hit.name)（\(kindLabel(hit.kind))）" : hit.name)
+                        .help(hit.isGlobal ? "\(hit.name)（\(hit.globalTab)）"
+                              : (hit.isFund ? "\(hit.name)（\(kindLabel(hit.kind))）" : hit.name))
                     Text(hit.name).font(.callout).lineLimit(1)
+                    if hit.isGlobal {
+                        Text(hit.globalTab)
+                            .font(.caption2)
+                            .foregroundStyle(Tok.labelSecondary)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 4)
             }
@@ -384,12 +408,13 @@ struct WatchSearchField: View {
             for it in items {
                 let code = it["code"].string ?? ""
                 let name = it["name"].string ?? ""
-                guard !code.isEmpty, !seen.contains(code) else { continue }
+                let key = code.lowercased()
+                guard !code.isEmpty, !seen.contains(key) else { continue }
                 // 名称匹配用 `range(of:options:)` 而不是 `name.lowercased().contains(...)`：
                 // 后者对**每一项**都分配一个小写副本，三个池 ~7400 项 × 每次按键 = 数千次纯浪费的字符串分配。
                 let nameHit = name.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil
                 guard code.contains(q) || nameHit else { continue }
-                seen.insert(code)
+                seen.insert(key)
                 let rank: Int
                 if code == q { rank = 0 }
                 else if code.hasPrefix(q) { rank = 1 }
@@ -403,6 +428,18 @@ struct WatchSearchField: View {
         collect(store.stockList, overrideKind: nil)      // A 股（无 kind）
         collect(store.fundList, overrideKind: nil)       // 场内基金（自带 etf/lof/close）
         collect(store.hkList, overrideKind: "hk")        // 港股（徽章由 5 位码派生为"港"）
+
+        // 全球行情目录（美股 / 美股 ETF / 港股 ETF / 期货）：静态目录，不含在本地证券列表里，
+        // 必须单独并入搜索；匹配与排序口径统一收敛在 `GlobalMarketCatalog.search`（可离线单测）。
+        for match in GlobalMarketCatalog.search(q) {
+            let inst = match.instrument
+            let code = inst.watchCode
+            let key = code.lowercased()
+            guard !seen.contains(key) else { continue }
+            seen.insert(key)
+            out.append((match.rank, Hit(code: code, name: inst.name, kind: "global",
+                                         globalTab: inst.tab.title)))
+        }
 
         return out.sorted { $0.rank != $1.rank ? $0.rank < $1.rank : $0.hit.code < $1.hit.code }
             .prefix(30).map { $0.hit }

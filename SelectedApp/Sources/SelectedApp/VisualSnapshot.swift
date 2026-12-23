@@ -28,7 +28,9 @@ enum VisualSnapshot {
         guard let dir = ProcessInfo.processInfo.environment["SELECTED_SNAPSHOT_DIR"],
               !dir.isEmpty else { return }
         UserDefaults.standard.set(true, forKey: "onboardingCompleted")
-        Store.shared.previewMode = true
+        // 默认预览模式（禁写入/禁实时）；调试时设 SELECTED_SNAPSHOT_LIVE=1 可实测网络取数与摘要布局。
+        let live = (ProcessInfo.processInfo.environment["SELECTED_SNAPSHOT_LIVE"] ?? "") == "1"
+        Store.shared.previewMode = !live
         // 兜底（正常路径下 `AppDelegate` 已经因为 `isRequested` 根本没启动它们）
         Scheduler.shared.stop()
         AlertMonitor.shared.stop()
@@ -64,9 +66,19 @@ enum VisualSnapshot {
             }
             try? await Task.sleep(for: .seconds(0.8))
 
-            for page in [Page.dashboard, .rotation, .indicators, .board, .watch, .etf] {
+            let pages: [Page] = [.dashboard, .watch, .indices, .breadth, .hot, .limit,
+                                 .longhu, .fund, .industry, .tzero,
+                                 .rotation, .etf, .indicators, .board]
+            var networkPages: Set<Page> = [.indices, .hot, .limit, .longhu, .fund, .industry, .tzero]
+            // 实网快照时看板的市场宽度 / 成交额分时也走网络取数，多等一会儿避免拍到加载态
+            if live { networkPages.insert(.dashboard) }
+            for page in pages {
                 try? await Task.sleep(for: .seconds(0.6))
                 if await selectPage(page, label: page.rawValue) {
+                    // 新页面（指数 / 资金流 / 行业概念 / 热榜等）走网络取数：选中后多等一会儿再拍，避免只拍到加载态。
+                    if networkPages.contains(page) {
+                        try? await Task.sleep(for: .seconds(4.0))
+                    }
                     await snap(window: window, to: out, name: page.rawValue)
                 } else {
                     await snap(window: window, to: out, name: "BADPAGE-\(page.rawValue)")
@@ -83,8 +95,10 @@ enum VisualSnapshot {
 
             // 可选：个股详情 sheet（验证高度可调 + 价格轴标签不叠）
             if let code = ProcessInfo.processInfo.environment["SELECTED_SNAPSHOT_CODE"], !code.isEmpty {
-                Store.shared.showStockDetail(code: code, name: code)
-                try? await Task.sleep(for: .seconds(2.5))
+                let tabRaw = ProcessInfo.processInfo.environment["SELECTED_SNAPSHOT_TAB"] ?? ""
+                let tab = StockDetailSheet.DetailTab(rawValue: tabRaw)
+                Store.shared.showStockDetail(code: code, name: code, tab: tab)
+                try? await Task.sleep(for: .seconds(tab == nil ? 2.5 : 4.5))
                 if let sheet = NSApp.windows.first(where: { $0.sheetParent != nil }) {
                     log("detail sheet resizable=\(sheet.isResizable) min=\(sheet.contentMinSize) max=\(sheet.contentMaxSize)")
                     await snap(window: sheet, to: out, name: "stock-detail-720")

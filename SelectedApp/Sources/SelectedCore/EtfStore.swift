@@ -288,7 +288,7 @@ public enum EtfStore {
 
     // MARK: - 事件
 
-    public struct Event: Sendable, Identifiable {
+    public struct Event: Sendable, Identifiable, Equatable {
         public let id: Int
         public let ts: Date
         public let day: String

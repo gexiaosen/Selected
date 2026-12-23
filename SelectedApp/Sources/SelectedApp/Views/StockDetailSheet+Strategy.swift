@@ -75,7 +75,9 @@ private struct ChartFirstFrameMask<Content: View>: View {
 
     /// 图表右上角的降级标注（数据源/口径差异必须让人看得见）
     private var chartSourceNote: String {
+        if period == .fiveDay { return "五日分时 · 东方财富" }
         if period == .minute {
+            if historyDate != nil { return "历史分时 · 腾讯" }
             return chartMinuteFallback ? "东财分时兜底" : ""
         }
         // 文案跟着**实际走的那条链路**：同花顺是前复权（只是根数少）、新浪是不复权（有除权跳空），
@@ -83,7 +85,7 @@ private struct ChartFirstFrameMask<Content: View>: View {
         switch chartKLineSource {
         case .ths: return "同花顺兜底·前复权"
         case .sina: return chartKLineAdjusted ? "" : "新浪兜底·不复权"
-        case .tencent, nil: return ""
+        case .tencent, .eastmoney, nil: return ""
         }
     }
 
@@ -91,37 +93,140 @@ private struct ChartFirstFrameMask<Content: View>: View {
         // 用主页面同款 Card 承载（tab 承担标题职责，故不再重复标题）
         Card {
         VStack(spacing: 10) {
-            HStack(spacing: 4) {
-                ForEach(KLinePeriod.allCases, id: \.self) { p in
+            // 周期切换：分时/五日/日K/周K/月K/年K/120/60/30/15/5/1 分全量（横向滚动，640 宽可全选）
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(KLinePeriod.allCases, id: \.rawValue) { p in
+                        Button {
+                            period = p
+                            // ⚠ 切周期会重建图表（`.id(period)`），库随即在首帧报一次「偏移≈0」
+                            //   → 必须**同步上锁**（`rearmLoadEarlier` 把 `allowLoadEarlier` 置 false）。
+                            //   ⚠ 别只靠 `.onChange(of: period)`：那个 handler 在重建那一帧之后才跑，
+                            //     库的回调可能抢在前面 ⇒ 白拉一页。
+                            rearmLoadEarlier()
+                        } label: {
+                            // ⚠ padding / background 必须挂在 **label 里面**：挂到 Button 外面时
+                            //   胶囊的色块只是"画在按钮外面"，命中区仍只有文字 ⇒ 要点正中才生效
+                            //   （2026-11-02 他实测反馈"可点击范围只有文字"）。
+                            //   收口写法与 `ParamsCenterView` 的域导航一致：内容 → padding → 底色 → contentShape。
+                            Text(p.displayName)
+                                .font(AppFont.detail.weight(.medium))
+                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .background(
+                                    period == p ? AnyShapeStyle(Sem.brand) : AnyShapeStyle(Tok.chip),
+                                    in: RoundedRectangle(cornerRadius: 6)
+                                )
+                                .foregroundStyle(period == p ? Tok.onAccent : .secondary)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            HStack(spacing: 8) {
+                if !period.isTrend {
+                    Picker("复权", selection: $klineAdjust) {
+                        ForEach(KLineAdjust.allCases) { a in
+                            Text(a.displayName).tag(a)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .frame(width: 92)
+                    .help("复权口径：不复权 / 前复权 / 后复权")
+
                     Button {
-                        period = p
-                        // ⚠ 切周期会重建图表（`.id(period)`），库随即在首帧报一次「偏移≈0」
-                        //   → 必须**同步上锁**（`rearmLoadEarlier` 把 `allowLoadEarlier` 置 false）。
-                        //   ⚠ 别只靠 `.onChange(of: period)`：那个 handler 在重建那一帧之后才跑，
-                        //     库的回调可能抢在前面 ⇒ 白拉一页。
-                        rearmLoadEarlier()
+                        showBoll.toggle()
                     } label: {
-                        // ⚠ padding / background 必须挂在 **label 里面**：挂到 Button 外面时
-                        //   胶囊的色块只是"画在按钮外面"，命中区仍只有文字 ⇒ 要点正中才生效
-                        //   （2026-11-02 他实测反馈"可点击范围只有文字"）。
-                        //   收口写法与 `ParamsCenterView` 的域导航一致：内容 → padding → 底色 → contentShape。
-                        Text(p.displayName)
+                        Text("BOLL")
                             .font(AppFont.detail.weight(.medium))
-                            .padding(.horizontal, 12).padding(.vertical, 5)
-                            .background(
-                                period == p ? AnyShapeStyle(Sem.brand) : AnyShapeStyle(Tok.chip),
-                                in: RoundedRectangle(cornerRadius: 6)
-                            )
-                            .foregroundStyle(period == p ? Tok.onAccent : .secondary)
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .background(showBoll ? AnyShapeStyle(Sem.brand) : AnyShapeStyle(Tok.chip),
+                                        in: RoundedRectangle(cornerRadius: 6))
+                            .foregroundStyle(showBoll ? Tok.onAccent : .secondary)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .help(showBoll ? "关闭 BOLL(20,2) 布林带" : "叠加 BOLL(20,2) 布林带")
                 }
-                Spacer()
+                Spacer(minLength: 0)
+                // 分时历史切换：‹ › 逐交易日翻（跳过周末 / 非交易日），可回今日；历史日可逐点回放。
+                // 只在分时周期出现（K 线周期有自己的分页历史）。
+                if period == .minute {
+                    Divider().frame(height: 14)
+                        .padding(.horizontal, 4)
+                    Button {
+                        beginHistoryStep(-1)
+                    } label: {
+                        Image(systemName: "chevron.left")
+                    }
+                    .btnIcon()
+                    .disabled(chartLoading)
+                    .help("上一交易日分时")
+
+                    Text(historyDate ?? "今日实时")
+                        .font(AppFont.detail.monospacedDigit())
+                        .foregroundStyle(historyDate == nil ? Tok.labelSecondary : Tok.label)
+                        .frame(minWidth: 72, alignment: .center)
+
+                    Button {
+                        beginHistoryStep(1)
+                    } label: {
+                        Image(systemName: "chevron.right")
+                    }
+                    .btnIcon()
+                    .disabled(chartLoading || historyDate == nil)
+                    .help("下一交易日（到今日则回到实时）")
+
+                    if historyDate != nil {
+                        Button("回今日") { backToTodayMinute() }
+                            .btnSecondary()
+                            .controlSize(.mini)
+                            .disabled(chartLoading)
+                            .help("回到当日实时分时")
+                        Button(historyReplayPlaying ? "停止" : "回放") {
+                            toggleHistoryReplay()
+                        }
+                        .btnSecondary()
+                        .controlSize(.mini)
+                        .disabled(chartLoading)
+                        .help(historyReplayPlaying ? "停止回放并显示全天" : "从 09:30 起逐分钟回放该日分时")
+                    }
+                }
                 // 数据源降级如实标注（口径差异必须让人看得见）：
-                // · 分时 → 东财兜底；· K 线 → 新浪不复权兜底
-                Text(chartLoading ? "加载中…" : chartSourceNote)
-                    .font(.caption2).foregroundStyle(.secondary)
+                // · 分时 → 东财兜底 / 历史分时；· K 线 → 新浪不复权兜底
+                if !chartSourceNote.isEmpty || chartLoading {
+                    Text(chartLoading ? "加载中…" : chartSourceNote)
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+
+            // 均线选择：市面常用 MA5 / MA10 / MA20 / MA60 / MA120 / MA250，勾选显示、取消隐藏。
+            // 只影响 K 线周期（分时/五日不画均线）；偏好持久化到 `chart.maPeriods`。
+            if !period.isTrend {
+                HStack(spacing: 6) {
+                    Text("均线")
+                        .font(AppFont.detail)
+                        .foregroundStyle(.secondary)
+                    ForEach(KLineMA.allCases) { ma in
+                        let on = selectedMAs.contains(ma)
+                        Button {
+                            toggleMA(ma)
+                        } label: {
+                            Text(ma.title)
+                                .font(AppFont.detail.weight(.medium))
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(on ? AnyShapeStyle(Sem.brand) : AnyShapeStyle(Tok.chip),
+                                            in: RoundedRectangle(cornerRadius: 6))
+                                .foregroundStyle(on ? Tok.onAccent : .secondary)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(on ? "点击隐藏 \(ma.title) 均线" : "点击显示 \(ma.title) 均线")
+                    }
+                    Spacer(minLength: 0)
+                }
             }
 
             // 图表 + 右侧盘口列。⚠ `chartWidth` 量的是**图表那一侧**：
@@ -137,6 +242,16 @@ private struct ChartFirstFrameMask<Content: View>: View {
             }
         }
         }
+    }
+
+    /// 切换一根均线的显示状态并持久化（取消全部也允许：只显示蜡烛）。
+    func toggleMA(_ ma: KLineMA) {
+        if let idx = selectedMAs.firstIndex(of: ma) {
+            selectedMAs.remove(at: idx)
+        } else {
+            selectedMAs = KLineMA.normalize(selectedMAs.map(\.rawValue) + [ma.rawValue])
+        }
+        UserDefaults.standard.set(selectedMAs.map(\.rawValue), forKey: KLineMA.defaultsKey)
     }
 
     /// 图表本体（骨架 / 错误 / 图表三态，高度一律 340，互切不位移）
@@ -166,10 +281,12 @@ private struct ChartFirstFrameMask<Content: View>: View {
         } else {
             ChartFirstFrameMask {
                 StockKLineChart(items: kline, minute: minute, period: period, code: code,
-                            previousClose: quote?.previousClose,
+                            previousClose: chartPreviousClose,
                             hasMoreEarlier: hasMoreHistory,
                             // 分时的 240 槽要按实测图表宽铺满（右侧盘口列会把它挤窄）
                             chartWidth: chartWidth,
+                            showBoll: !period.isTrend && showBoll,
+                            selectedMAs: selectedMAs,
                             // ⚠ 必须挡住首帧的误触发（首帧 `scrollOffset` 必然是 0，
                             //   完整原因见 `allowLoadEarlier` 的注释）
                             onLoadEarlier: {
@@ -180,11 +297,14 @@ private struct ChartFirstFrameMask<Content: View>: View {
                     .frame(height: 340)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
             }
-            // 切换周期时重建图表：缩放级别回到首屏口径、画面停在最新一段
+            // 切换周期 / 复权口径时重建图表：缩放级别回到首屏口径、画面停在最新一段
             // （否则库内滚动偏移会沿用上一周期的位置，可能出现"停在历史中段"）
-            // ⚠ `.id(period)` 必须放在 `ChartFirstFrameMask` **外面** ——
+            // ⚠ `.id` 只含「数据口径」(`period|adjust`)，**绝不含 showBoll / selectedMAs**：
+            //   叠加层开关只改 primaryContent，应该原地重绘；若把 showBoll 放进 id，
+            //   点 BOLL 会重建整张图，ScrollViewReader 首帧贴右可能落空 → 画面跳回最左（2024 年）。
+            // ⚠ `.id` 必须放在 `ChartFirstFrameMask` **外面** ——
             //   遮罩状态在子视图里，靠这次重建归位（见该类型注释）。
-            .id(period)
+            .id("\(period.rawValue)|\(klineAdjust.rawValue)")
         }
     }
 }

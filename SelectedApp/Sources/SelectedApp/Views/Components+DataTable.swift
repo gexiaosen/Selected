@@ -45,13 +45,18 @@ enum ColumnLayout {
     /// 间隙下限（= 原 `ResultsTableMetrics.columnSpacing`）
     static let minGap: CGFloat = 6
     /// 间隙上限：再宽就把一张表拉成"字之间隔着一段马路"
-    static let maxGap: CGFloat = 32
+    static let maxGap: CGFloat = 40
+    /// 列宽最大扩张系数 / 上限：避免宽页面把「名称」这类短内容列拉出大片空白
+    static let maxColumnGrowthFactor: CGFloat = 0.30
+    static let maxColumnGrowth: CGFloat = 56
+    /// 列宽封顶后，若仍有富余，间隙最多再放宽到这里（剩余留白在表尾）
+    static let maxSpreadGap: CGFloat = 72
     /// 内容宽 → 列宽的系数与左右呼吸（数字两侧留一点，但不至于列内出空洞）
     static let factor: CGFloat = 1.35
     static let pad: CGFloat = 4
     /// 弹性列的**起算宽**：`SharedDataTable` 的单元格是 View，量不到文字宽度，
     /// 只能按声明起算（真正定宽由 `distribute` 的间隙/回摊决定）。
-    static let flexBase: CGFloat = 160
+    static let flexBase: CGFloat = 144
 
     /// 表头 / 单元格的实测字体（与 `TableMetrics` 同一档字号，别另起一套）
     static let headerNS = NSFont.systemFont(ofSize: 11, weight: .medium)
@@ -94,11 +99,34 @@ enum ColumnLayout {
         }
         // ① 富余先变成相等的间隙
         let gapRoom = Swift.min(slack, (maxGap - minGap) * gaps)
-        let gap = minGap + gapRoom / gaps
+        var gap = minGap + gapRoom / gaps
         slack -= gapRoom
-        // ② 间隙封顶后还有富余：按内容比例摊（宽列多拿、窄列少拿，比例恒定）
-        let widths = slack > 0 ? bases.map { $0 + slack * $0 / baseSum } : bases
-        return (widths, gap)
+        guard slack > 0 else { return (bases, gap) }
+        // ② 间隙封顶后按内容比例回摊，但每列最多长成 base 的 1.3 倍 / +56pt：
+        //    防止宽窗口把「名称」这类短列拉成一大片空白（老板 2026-12-23 反馈）。
+        let caps = bases.map { Swift.min($0 * maxColumnGrowthFactor, maxColumnGrowth) }
+        var extra = [CGFloat](repeating: 0, count: bases.count)
+        var remaining = slack
+        for _ in 0..<4 {
+            let eligible = bases.indices.filter { extra[$0] < caps[$0] - 0.5 && bases[$0] > 0 }
+            guard !eligible.isEmpty else { break }
+            let weight = eligible.reduce(CGFloat(0)) { $0 + bases[$1] }
+            guard weight > 0 else { break }
+            var used: CGFloat = 0
+            for i in eligible {
+                let add = Swift.min(caps[i] - extra[i], remaining * bases[i] / weight)
+                extra[i] += add
+                used += add
+            }
+            remaining -= used
+            if used < 0.5 { break }
+        }
+        // ③ 列宽封顶后还有余量：间隙再放宽（上限 maxSpreadGap），其余留在表尾
+        if remaining > 0.5 {
+            let extraGap = Swift.min(remaining / gaps, Swift.max(0, maxSpreadGap - gap))
+            gap += extraGap
+        }
+        return (zip(bases, extra).map(+), gap)
     }
 }
 
@@ -150,7 +178,7 @@ struct SharedDataTable<Row, Cell: View>: View {
     var body: some View {
         let L = layout(for: max(tableWidth, 600))
         let widths = L.widths
-        return VStack(spacing: 0) {
+        return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: L.gap) {
                 ForEach(columns.indices, id: \.self) { i in
                     let c = columns[i]
@@ -167,7 +195,7 @@ struct SharedDataTable<Row, Cell: View>: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tableWidth = $0 }
             TableRule()
 
-            LazyVStack(spacing: 0) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(rows.indices, id: \.self) { i in
                     let row = rows[i]
                     VStack(spacing: 0) {
@@ -177,10 +205,15 @@ struct SharedDataTable<Row, Cell: View>: View {
                                 framed(c, width: widths[j]) {
                                     cell(row, c)
                                         .font(c.isNumeric ? TableMetrics.rowNumericFont : TableMetrics.rowFont)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
                                 }
                             }
                         }
                         .frame(minHeight: TableMetrics.rowHeight)
+                        // ⚠ 行必须与表头一样铺满表宽并靠左摆列：否则列宽总和 < 表宽时，
+                        //   外层 VStack 会把行居中 ⇒ 数据整体相对表头右移（2026-12-23 截图确认）。
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .background(hoveredRow == i ? Tok.row : Color.clear)
                         .onHover { inside in
                             if inside { hoveredRow = i }
@@ -192,12 +225,20 @@ struct SharedDataTable<Row, Cell: View>: View {
                     }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
     @ViewBuilder
     private func framed<Content: View>(_ c: DataTableColumn, width: CGFloat,
                                        @ViewBuilder content: () -> Content) -> some View {
-        content().frame(width: width, alignment: c.alignment)
+        // ⚠ 用 ZStack 兜住内容：调用方对「占位空列」传 `EmptyView()` 时，SwiftUI 会把
+        //   带 .frame 的 EmptyView 整格丢掉（连同 HStack spacing 一起消失），该列之后的
+        //   所有单元格整体左移（2026-12-23 行业概念「查看」列相对表头左偏实测）。
+        //   ZStack 是真实容器，空内容也能稳住列宽。
+        ZStack(alignment: c.alignment) {
+            content()
+        }
+        .frame(width: width, alignment: c.alignment)
     }
 }

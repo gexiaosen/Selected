@@ -37,7 +37,7 @@ struct EtfSettingsPage: View {
     // MARK: - 开关
 
     private var switchCard: some View {
-        Card("开关", subtitle: "关闭盘中监测后停止采样，历史仍可查") {
+        Card("开关") {
             LazyVGrid(columns: columns, alignment: .leading, spacing: 10) {
                 Toggle("盘中监测", isOn: $draft.enabled)
                     .toggleStyle(.switch)

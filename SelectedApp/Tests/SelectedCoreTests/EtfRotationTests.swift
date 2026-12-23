@@ -121,6 +121,190 @@ final class EtfRotationTests: XCTestCase {
         XCTAssertNil(EtfRotation.computeSignal(bars: [:]))
     }
 
+    // MARK: - 少动：只认周收盘调仓单
+
+    private func fakeSignal(date: String, weekly: Bool) -> EtfRotationSignal {
+        EtfRotationSignal(date: date, gateOn: false, shClose: 4, shMA: 4.2,
+                          shGapPct: -4.7, sigmaPct: nil, equityWeight: 0,
+                          defenseWeight: 1, defenseClose: 142, picks: [],
+                          isWeeklyClose: weekly)
+    }
+
+    func testLatestWeeklySignalIgnoresDailyObservation() {
+        let dailyMon = fakeSignal(date: "2026-12-21", weekly: false)
+        let weeklyFri = fakeSignal(date: "2026-12-18", weekly: true)
+        let weeklyPrev = fakeSignal(date: "2026-12-11", weekly: true)
+        let newestFirst = [dailyMon, weeklyFri, weeklyPrev]
+        XCTAssertEqual(EtfRotationStore.latestWeekly(fromNewestFirst: newestFirst)?.date, "2026-12-18",
+                       "周中/每日观察信号不能取代上周五的周收盘调仓单")
+        XCTAssertNil(EtfRotationStore.latestWeekly(fromNewestFirst: [dailyMon]),
+                     "没有任何周收盘信号时不能把每日观察当调仓单")
+    }
+
+    func testIntradayBarsAreExcludedBeforeClose() {
+        let rows = [
+            EtfRotationBar(day: "2026-12-18", open: 4, high: 4, low: 4, close: 4, volume: 1, amount: 1),
+            EtfRotationBar(day: "2026-12-21", open: 4, high: 4, low: 4, close: 4, volume: 1, amount: 1),
+        ]
+        let beforeClose = EtfRotationJob.completedBars(
+            ["sh510300": rows], today: "2026-12-21", minutesOfDay: 14 * 60)
+        XCTAssertEqual(beforeClose["sh510300"]?.map(\.day), ["2026-12-18"],
+                       "15:05 前手动更新：剔除当日未收盘 bar，避免周五盘中提前生成周收盘信号")
+        let afterClose = EtfRotationJob.completedBars(
+            ["sh510300": rows], today: "2026-12-21", minutesOfDay: 15 * 60 + 10)
+        XCTAssertEqual(afterClose["sh510300"]?.map(\.day), ["2026-12-18", "2026-12-21"])
+        let weekend = EtfRotationJob.completedBars(
+            ["sh510300": Array(rows.prefix(1))], today: "2026-12-20", minutesOfDay: 10 * 60)
+        XCTAssertEqual(weekend["sh510300"]?.count, 1, "周末没有当日 bar，历史数据原样保留")
+    }
+
+    // MARK: - 动态标的池规则
+
+    private func customBars(days: [String], base: Double, slope: Double, amount: Double,
+                            startIndex: Int = 0) -> [EtfRotationBar] {
+        var out: [EtfRotationBar] = []
+        for i in startIndex..<days.count {
+            let c = base * pow(1 + slope, Double(i - startIndex))
+            let o = i == startIndex ? c : base * pow(1 + slope, Double(i - startIndex - 1))
+            out.append(EtfRotationBar(day: days[i], open: o, high: max(o, c), low: min(o, c),
+                                      close: c, volume: 1_000_000, amount: amount))
+        }
+        return out
+    }
+
+    /// 合成动态市：基准开闸；同一指数两只（高动量低流动性 vs 低动量高流动性）；
+    /// 一只高动量但 20 日均额 < 5000 万被剔除；其余三组指数各一只合格。
+    private func makeDynamicMarket(days: [String]) -> (bars: [String: [EtfRotationBar]], universe: [EtfRotationUniverseItem]) {
+        let n = days.count
+        var m: [String: [EtfRotationBar]] = [:]
+        let bench = (0..<n).map { 100.0 * pow(1.0005, Double($0)) }
+        m["sh510300"] = bars(days: days, closes: bench)
+        m["sh511010"] = bars(days: days, closes: Array(repeating: 100.0, count: n))
+
+        let defs: [(String, String, String, Double, Double, Double)] = [
+            // symbol, name, index, base, slope, amount
+            ("sh510310", "沪深300ETF易方达", "沪深300指数", 10, 0.010, 60_000_000),   // 高动量但同指数流动性较低
+            ("sh510330", "沪深300ETF华夏", "沪深300指数", 10, 0.006, 120_000_000),  // 同指数流动性最高 → 保留
+            ("sh512480", "半导体ETF", "中证全指半导体产品与设备指数", 10, 0.020, 10_000_000), // 动量最高但流动性不足
+            ("sh512880", "证券ETF", "中证全指证券公司指数", 10, 0.005, 100_000_000),
+            ("sh512800", "银行ETF", "中证银行指数", 10, 0.004, 100_000_000),
+        ]
+        var universe: [EtfRotationUniverseItem] = []
+        for (sym, name, idx, base, slope, amt) in defs {
+            m[sym] = customBars(days: days, base: base, slope: slope, amount: amt)
+            universe.append(EtfRotationUniverseItem(
+                symbol: sym, name: name, indexName: idx, listedDate: "2010-01-01",
+                addedDate: "2026-12-21", source: "seed"))
+        }
+        return (m, universe)
+    }
+
+    func testDynamicUniverseLiquidityAndIndexDedup() {
+        let days = weekdays(from: "2026-01-01", count: 160)
+        let (m, u) = makeDynamicMarket(days: days)
+        let sig = EtfRotation.computeSignal(bars: m, universe: u)
+        XCTAssertNotNil(sig)
+        XCTAssertTrue(sig!.gateOn)
+        let symbols = sig!.picks.map(\.symbol)
+        XCTAssertEqual(sig!.picks.count, 3)
+        XCTAssertFalse(symbols.contains("sh512480"), "20 日均额 < 5000 万的半导体 ETF 应被剔除")
+        XCTAssertTrue(symbols.contains("sh510330"), "同指数只留 20 日均额最高的沪深300ETF华夏")
+        XCTAssertFalse(symbols.contains("sh510310"), "同指数流动性较低的 ETF 不能入选")
+        XCTAssertTrue(symbols.contains("sh512880"))
+        XCTAssertTrue(symbols.contains("sh512800"))
+        XCTAssertEqual(symbols, ["sh510330", "sh512880", "sh512800"], "按 60 日动量降序")
+    }
+
+    func testDynamicUniverseRequiresSixtyDayHistory() {
+        let days = weekdays(from: "2026-01-01", count: 160)
+        var (m, u) = makeDynamicMarket(days: days)
+        // 新上市 30 个交易日、动量极高的 ETF：历史不足 60 日不得入选
+        m["sh588999"] = customBars(days: days, base: 10, slope: 0.03, amount: 200_000_000,
+                                   startIndex: days.count - 30)
+        u.append(EtfRotationUniverseItem(
+            symbol: "sh588999", name: "科创999ETF", indexName: "上证科创板999指数",
+            listedDate: "2026-11-20", addedDate: "2026-12-21", source: "auto"))
+        let sig = EtfRotation.computeSignal(bars: m, universe: u)!
+        XCTAssertFalse(sig.picks.contains { $0.symbol == "sh588999" },
+                       "上市不足 60 个交易日的新 ETF 不能直接入选")
+    }
+
+    func testUniverseSeedAndClassification() {
+        XCTAssertGreaterThan(EtfRotationUniverseSeed.items.count, 200, "动态池初始快照应覆盖全市场代表 ETF")
+        let syms = Set(EtfRotationUniverseSeed.items.map(\.symbol))
+        XCTAssertTrue(syms.contains("sh511010"))
+        XCTAssertTrue(syms.contains("sh510300"))
+        XCTAssertTrue(EtfRotationUniverseRules.isEligibleEquityName("沪深300ETF华泰柏瑞"))
+        XCTAssertTrue(EtfRotationUniverseRules.isEligibleEquityName("半导体ETF国联安"))
+        XCTAssertFalse(EtfRotationUniverseRules.isEligibleEquityName("国债ETF"))
+        XCTAssertFalse(EtfRotationUniverseRules.isEligibleEquityName("恒生科技ETF"))
+        XCTAssertFalse(EtfRotationUniverseRules.isEligibleEquityName("沪深300增强ETF"))
+        XCTAssertFalse(EtfRotationUniverseRules.isEligibleEquityName("价值主动ETF"))
+        XCTAssertFalse(EtfRotationUniverseRules.isEligibleTrackingIndex("恒生沪深港创新药精选50指数"))
+        XCTAssertEqual(EtfRotationUniverseRules.normalizeIndex("创业板指数(价格)"), "创业板指数")
+    }
+
+    // MARK: - 交易费率
+
+    func testTradingFeeRuleRateAndMinimum() {
+        let free = TradingFeeRule(rateWan: 0.8, minFee: 0)
+        XCTAssertEqual(free.fee(forAmount: 30_000), 2.4, accuracy: 1e-9, "万0.8 买 3 万 = 2.4 元")
+        XCTAssertEqual(free.fee(forAmount: 0), 0)
+        let min2 = TradingFeeRule(rateWan: 0.8, minFee: 2)
+        XCTAssertEqual(min2.fee(forAmount: 30_000), 2.4, accuracy: 1e-9, "超过 2 元下限按实际收")
+        XCTAssertEqual(min2.fee(forAmount: 10_000), 2.0, accuracy: 1e-9, "低于 2 元按下限收")
+        let min5 = TradingFeeRule(rateWan: 0.8, minFee: 5)
+        XCTAssertEqual(min5.fee(forAmount: 10_000), 5.0, accuracy: 1e-9)
+        XCTAssertEqual(min5.fee(forAmount: 100_000), 8.0, accuracy: 1e-9)
+        XCTAssertEqual(min5.minFeeLabel, "最低5元")
+        XCTAssertEqual(free.minFeeLabel, "免5")
+    }
+
+    func testTradingFeeSummaryText() {
+        var s = TradingFeeSettings()
+        XCTAssertEqual(s.summaryText, "基金 万0.8（免5）")
+        s.fund.minFee = 2
+        s.backtestCapital = 100_000
+        XCTAssertEqual(s.summaryText, "基金 万0.8（最低2元） · 本金10万")
+        s.fundHoldingAnnualPct = 0.6
+        XCTAssertEqual(s.summaryText, "基金 万0.8（最低2元） · 本金10万 · 持有费0.6%/年")
+    }
+
+    func testAffordableSharesDeductsCommissionAndMinimum() {
+        let free = TradingFeeSettings(stock: TradingFeeRule(rateWan: 2.5, minFee: 5),
+                                      fund: TradingFeeRule(rateWan: 0.8, minFee: 0))
+        let min5 = TradingFeeSettings(stock: TradingFeeRule(rateWan: 2.5, minFee: 5),
+                                      fund: TradingFeeRule(rateWan: 0.8, minFee: 5))
+        // 预算 30004 元、价格 1 元：30000 份佣金 2.4 元（免5）→ 可买 30000 份；
+        // 最低 5 元时 30000 份需 30005 元，只能退到 29900 份。
+        XCTAssertEqual(free.affordableShares(budget: 30_004, price: 1.0), 30_000)
+        XCTAssertEqual(min5.affordableShares(budget: 30_004, price: 1.0), 29_900)
+        XCTAssertEqual(min5.affordableShares(budget: 100, price: 1.0), 0)
+    }
+
+    func testBacktestAppliesMinimumFeeAndHoldingCost() {
+        let days = weekdays(from: "2017-10-02", count: 180)
+        let m = makeMarket(days: days, benchSlope: 0.001)
+        let free = TradingFeeSettings(stock: TradingFeeRule(rateWan: 2.5, minFee: 5),
+                                      fund: TradingFeeRule(rateWan: 0.8, minFee: 0),
+                                      fundHoldingAnnualPct: 0, backtestCapital: 10_000)
+        let min5 = TradingFeeSettings(stock: free.stock,
+                                      fund: TradingFeeRule(rateWan: 0.8, minFee: 5),
+                                      fundHoldingAnnualPct: 0, backtestCapital: 10_000)
+        let hold = TradingFeeSettings(stock: free.stock,
+                                      fund: TradingFeeRule(rateWan: 0.8, minFee: 0),
+                                      fundHoldingAnnualPct: 10, backtestCapital: 10_000)
+        guard let a = EtfRotation.backtest(bars: m, fees: free),
+              let b = EtfRotation.backtest(bars: m, fees: min5),
+              let c = EtfRotation.backtest(bars: m, fees: hold) else {
+            return XCTFail("合成行情应可回测")
+        }
+        XCTAssertLessThan(b.metrics.totalReturnPct, a.metrics.totalReturnPct,
+                          "最低 5 元佣金应降低小额本金回测收益")
+        XCTAssertLessThan(c.metrics.totalReturnPct, a.metrics.totalReturnPct,
+                          "年化持有费应降低回测收益")
+    }
+
     // MARK: - 与 Python 参考实现对照
 
     private var repoRoot: URL {
@@ -157,6 +341,29 @@ final class EtfRotationTests: XCTestCase {
         return out[EtfRotationPool.benchmark.symbol] == nil ? nil : out
     }
 
+    /// 回归：调仓日已持仓从昨收到今开的隔夜跳空必须计入净值。
+    /// 2026-12-21 修复前 `backtest` 漏乘 `tot`，导致 2018 年以来累计收益从约 +191% 虚高到 +225%。
+    func testBacktestIncludesOvernightGapOnRebalance() {
+        let dates = ["2018-01-02", "2018-01-03", "2018-01-04", "2018-01-05", "2018-01-08",
+                     "2018-01-09", "2018-01-10", "2018-01-11", "2018-01-12", "2018-01-15",
+                     "2018-01-16", "2018-01-17", "2018-01-18", "2018-01-19"]
+        var m: [String: [EtfRotationBar]] = [:]
+        // 基准横盘：闸门按默认关闭处理，目标恒为国债 100%
+        m["sh510300"] = dates.map {
+            EtfRotationBar(day: $0, open: 100, high: 100, low: 100, close: 100, volume: 1000, amount: 1_000_000)
+        }
+        // 国债：1/8 首次建仓价 100；1/15 调仓日开盘跳空到 90（前收 100）
+        m["sh511010"] = dates.map { d in
+            let px = d >= "2018-01-15" ? 90.0 : 100.0
+            return EtfRotationBar(day: d, open: px, high: px, low: px, close: px, volume: 1000, amount: 1_000_000)
+        }
+        guard let bt = EtfRotation.backtest(bars: m) else { return XCTFail("回测返回 nil") }
+        XCTAssertEqual(bt.metrics.end, "2018-01-19")
+        XCTAssertEqual(bt.metrics.totalReturnPct, -10.0, accuracy: 0.15,
+                       "1/15 调仓日持仓从昨收 100→今开 90 的 -10% 隔夜跳空必须计入，不能再丢掉")
+        XCTAssertLessThan(bt.metrics.totalReturnPct, -5.0)
+    }
+
     /// 用同一份日线复算：必须复现 Python 的 `results_v1.json`（误差 = 四舍五入一位小数）
     func testParityWithPythonReference() throws {
         guard let bars = loadDocsBars() else {
@@ -170,10 +377,10 @@ final class EtfRotationTests: XCTestCase {
         XCTAssertEqual(m.end, "2026-12-17")
         XCTAssertEqual(m.totalWeeks, 458)
         XCTAssertEqual(m.gateClosedWeeks, 225)
-        XCTAssertEqual(m.cagrPct, 14.0, accuracy: 0.15, "年化")
-        XCTAssertEqual(m.volPct, 12.8, accuracy: 0.15, "波动")
-        XCTAssertEqual(m.mddPct, -14.2, accuracy: 0.15, "最大回撤")
-        XCTAssertEqual(m.sharpe, 1.10, accuracy: 0.02, "夏普")
+        XCTAssertEqual(m.cagrPct, 12.6, accuracy: 0.15, "年化")
+        XCTAssertEqual(m.volPct, 13.4, accuracy: 0.15, "波动")
+        XCTAssertEqual(m.mddPct, -15.5, accuracy: 0.15, "最大回撤")
+        XCTAssertEqual(m.sharpe, 0.94, accuracy: 0.02, "夏普")
         XCTAssertEqual(m.turnoverPerYear, 8.5, accuracy: 0.3, "换手/年")
 
         let sig = try XCTUnwrap(EtfRotation.computeSignal(bars: bars))

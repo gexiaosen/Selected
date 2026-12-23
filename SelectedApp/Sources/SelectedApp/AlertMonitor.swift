@@ -102,8 +102,33 @@ final class AlertMonitor {
         let inSession = !ChinaTime.isWeekend(now) && !cachedClosed
             && AlertWindow.inSession(minuteOfDay: ChinaTime.minutesOfDay(now))
         // ⚠ 口径来自 `AlertWindow.sessionRanges`（Core 里**唯一一份**交易时段定义），不在这里重写一份。
-        guard inSession else { return .seconds(60) }
+        // 全球标的（美股 / 美股 ETF / 港股 ETF）在自己市场开盘且 App 在前台时同样提速到 5s；
+        // 期货全天可交易，维持 60s（避免 24 小时高频轮询）。
+        let fastGlobal = hasFastGlobalSymbols(now: now)
+        guard inSession || fastGlobal else { return .seconds(60) }
         return NSApp?.isActive == true ? .seconds(5) : .seconds(60)
+    }
+
+    /// 自选 / 提醒里是否含有「美股 / 港股 ETF」且对应市场正在开盘（用于前台提速）。
+    private func hasFastGlobalSymbols(now: Date) -> Bool {
+        let codes = Store.shared.watchItems.map(\.code) + Array(Store.shared.alertRulesByCode.keys)
+        var hasUS = false
+        var hasHK = false
+        for code in codes {
+            guard let inst = GlobalMarketCatalog.instrument(forWatchCode: code) else { continue }
+            switch inst.tab {
+            case .usStocks, .usETFs: hasUS = true
+            case .hkETFs: hasHK = true
+            case .futures: break
+            case .globalIndices:
+                if inst.alertMarket == .us { hasUS = true }
+                else if inst.alertMarket == .hk { hasHK = true }
+            }
+            if hasUS && hasHK { break }
+        }
+        if hasUS, GlobalMarketSession.isOpen(now: now, market: .us) { return true }
+        if hasHK, GlobalMarketSession.isOpen(now: now, market: .hk) { return true }
+        return false
     }
 
     // MARK: - 一轮
@@ -122,7 +147,7 @@ final class AlertMonitor {
         }
 
         let now = Date()
-        pruneSessionFired(day: ChinaTime.day(now))
+        pruneSessionFired(day: ChinaTime.day(now), now: now)
 
         // ⚠ 交易日判定上提到每轮开头（审查 #19）：
         //   ① `pollInterval` 靠这份缓存决定 5s/60s 节奏（原先只看周末，节假日白拉 5 秒）；
@@ -144,7 +169,17 @@ final class AlertMonitor {
             return
         }
 
-        let quotes = await QuoteAPI.batch(codes)
+        // 全球标的拆出来走东财全球快照（QuoteAPI.globalBatch）；其余走原有行情池。
+        let globalCodes = codes.filter { GlobalMarketCatalog.instrument(forWatchCode: $0) != nil }
+        let localCodes = codes.filter { GlobalMarketCatalog.instrument(forWatchCode: $0) == nil }
+        async let localTask = QuoteAPI.batch(localCodes)
+        async let globalTask = QuoteAPI.globalBatch(globalCodes)
+        let localQuotes = await localTask
+        let globalQuotes = await globalTask
+        var quotes = localQuotes
+        for (code, q) in globalQuotes where quotes[code] == nil {
+            quotes[code] = q
+        }
         // ⚠ **「因缺行情被跳过」的条数**要显式计数：`evaluateAndNotify` 会把没行情的代码静默跳过。
         //   整批失败时配了提醒的票**全部**跳过（漏报一整轮），而 `liveQuotes` 保留上一轮价格
         //   ⇒ 界面完全看不出异常。记进 `skippedNoQuote` 由设置页显示
@@ -158,7 +193,13 @@ final class AlertMonitor {
                   + "本轮 %d 只配了提醒的票未判定", codes.count,
                   Store.shared.liveQuotes.count, skippedNoQuote)
         } else {
-            Store.shared.liveQuotes = quotes
+            // 两个行情源独立返回：任一路瞬断时，缺失的代码保留上一轮价格（不把整列清成「—」）；
+            // 提醒评估仍只用本轮新鲜行情（`quotes`），不拿旧价重判。
+            var display = quotes
+            for code in codes where display[code] == nil {
+                if let old = Store.shared.liveQuotes[code] { display[code] = old }
+            }
+            Store.shared.liveQuotes = display
             Store.shared.liveQuotesUpdatedAt = now
         }
         // ⚠ 无论整批失败还是部分缺失都要记（部分缺失同样会漏判）
@@ -178,13 +219,16 @@ final class AlertMonitor {
     /// 跨日清理 `sessionFired`：**只丢带日期后缀的键**（用户规则的「每日重复」）。
     ///
     /// ⚠ 不带日期的键（「单次」用户规则）**必须留着** —— 它们本次运行内只该响一次。集合规模因此有界：`规则数 × 天数`，旧日期每天被丢掉。
-    private func pruneSessionFired(day: String) {
+    private func pruneSessionFired(day: String, now: Date) {
         guard day != sessionFiredDay else { return }
         sessionFiredDay = day
+        // 保留今天与昨天（北京日期）：美股每日重复键用的是美东日期，
+        // 北京时间跨零点时美东仍是前一天，过早清掉会让同一场美股盘重复响。
+        let keepDays: Set<String> = [day, ChinaTime.day(now.addingTimeInterval(-86_400))]
         sessionFired = sessionFired.filter { key in
             guard let last = key.split(separator: "|").last else { return true }
             guard last.count == 10, last.contains("-") else { return true }   // 不是日期 → 保留
-            return last == day
+            return keepDays.contains(String(last))
         }
     }
 
@@ -195,36 +239,51 @@ final class AlertMonitor {
                                    rulesByCode: [String: [AlertRule]],
                                    now: Date,
                                    tradingDay: Bool) async {
-        let day = ChinaTime.day(now)
-        // 判定由 `tick()` 每轮开头统一做（审查 #19），这里只消费结果
-        guard tradingDay else { return }
-
         let windows = AlertStore.windowsByCode()
         // 名称优先取自选列表（用户熟悉的名字），回落行情自带的名称
         var names: [String: String] = [:]
         for item in Store.shared.watchItems { names[item.code] = item.displayName }
 
-        var subjects: [AlertSubject] = []
+        // 按市场分组：A 股用 `DataSources.isTradingDay`；全球按各自市场的工作日 / 本地时段判定。
+        var grouped: [AlertMarket: [AlertSubject]] = [:]
         for (code, rules) in rulesByCode {
             guard let q = quotes[code] else { continue }
-            subjects.append(AlertSubject(code: code,
-                                         name: names[code] ?? q.name,
-                                         price: q.currentPrice,
-                                         // ⚠ 取**接口原值** `q.change`（腾讯 f[31]）—— 与自选表「涨跌额」列**同源**，
-                                         //   判据必须与用户看到的数一致：`f[31]` 缺失时界面回落 0.00，判据也必须是 0.00
-                                         //   （若自算，会变成"界面说没动、提醒却响了"）。
-                                         changeAmount: q.change,
-                                         changePercent: q.changePercent,
-                                         rules: rules,
-                                         window: windows[code] ?? .anytime))
+            let inst = GlobalMarketCatalog.instrument(forWatchCode: code)
+            let market = inst?.alertMarket ?? .cn
+            let subject = AlertSubject(code: code,
+                                       name: names[code] ?? q.name,
+                                       price: q.currentPrice,
+                                       // ⚠ 取**接口原值** `q.change`（腾讯 f[31]）—— 与自选表「涨跌额」列**同源**，
+                                       //   判据必须与用户看到的数一致：`f[31]` 缺失时界面回落 0.00，判据也必须是 0.00
+                                       //   （若自算，会变成"界面说没动、提醒却响了"）。
+                                       changeAmount: q.change,
+                                       changePercent: q.changePercent,
+                                       rules: rules,
+                                       window: windows[code] ?? .anytime,
+                                       limitUp: q.limitUp,
+                                       limitDown: q.limitDown,
+                                       market: market)
+            grouped[market, default: []].append(subject)
         }
 
-        let clock = AlertClock(day: day,
-                               minuteOfDay: ChinaTime.minutesOfDay(now),
-                               isTradingDay: true,
-                               stamp: ChinaTime.stamp(now))
-        let firings = AlertEval.evaluate(subjects, at: clock)
-            .filter { !sessionFired.contains($0.dedupKey) }
+        var allFirings: [AlertFiring] = []
+        for market in AlertMarket.allCases {
+            guard let subjects = grouped[market], !subjects.isEmpty else { continue }
+            let day: String
+            if market == .cn {
+                guard tradingDay else { continue }
+                day = ChinaTime.day(now)
+            } else {
+                guard GlobalMarketSession.isTradingDay(now, market: market) else { continue }
+                day = GlobalMarketSession.day(now, market: market)
+            }
+            let clock = AlertClock(day: day,
+                                   minuteOfDay: GlobalMarketSession.minuteOfDay(now, market: market),
+                                   isTradingDay: true,
+                                   stamp: ChinaTime.stamp(now))
+            allFirings += AlertEval.evaluate(subjects, at: clock)
+        }
+        let firings = allFirings.filter { !sessionFired.contains($0.dedupKey) }
         guard !firings.isEmpty else { return }
 
         // 投递优先，落库挪到后台（2026-10-16 审查 B3）：

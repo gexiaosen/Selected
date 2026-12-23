@@ -14,40 +14,30 @@ extension DashboardView {
         let lightText = lv.map(realtimeLightText) ?? ""
         let lightColor = Sem.light(lv)
         let trendDisplay = store.live3dTrend ?? "—"
-        let statusDetail: String
-        if !store.isDashboardToday {
-            if store.historicalIndexQuotesFetching {
-                statusDetail = "历史日 · 四指数获取中…"
-            } else if let asOf = store.historicalIndexQuotesAsOf {
-                statusDetail = asOf == store.viewDate
-                    ? "历史日 · 指数为该日收盘"
-                    : "历史日 · 指数为 \(asOf) 收盘"
-            } else {
-                statusDetail = "历史日 · 指数快照缺失"
-            }
-        } else if store.liveIndexFetching {
-            statusDetail = "实时行情获取中…"
-        } else {
-            statusDetail = "盘中实时"
-        }
 
         return Card(prominence: .hero) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
                 // 四指数等宽横排：每个指数是**卡内嵌块**（半径 12 = 22 − 10 内边距，同心），
                 // 不再用竖分隔线 —— 白卡上画竖线会把卡面切成四块碎面。
                 HStack(alignment: .top, spacing: 10) {
                     let indices = DashboardPrefs.shared.displayed
                     ForEach(indices, id: \.symbol) { item in
-                        indexTile(item)
-                            .padding(12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Tok.sunken, in: RoundedRectangle(cornerRadius: Radius.tile, style: .continuous))
+                        Button {
+                            indexIntradayTarget = item
+                        } label: {
+                            indexTile(item)
+                                .padding(12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Tok.sunken, in: RoundedRectangle(cornerRadius: Radius.tile, style: .continuous))
+                                .contentShape(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .help("点击查看 \(item.name) 历史分时与回放")
                     }
                 }
                 Divider()
                 heroEnvStrip(lightText: lightText, lightColor: lightColor,
-                             trendDisplay: trendDisplay,
-                             statusDetail: statusDetail)
+                             trendDisplay: trendDisplay)
             }
             .environment(\.colorScheme, colorScheme)
         }
@@ -58,10 +48,16 @@ extension DashboardView {
         let q = indexQuote(item.symbol)
         let isHistorical = !store.isDashboardToday
         return VStack(alignment: .leading, spacing: 3) {
-            Text(item.name)
-                .font(.caption)
-                .foregroundStyle(Tok.labelSecondary)
-                .lineLimit(1)
+            HStack(spacing: 4) {
+                Text(item.name)
+                    .font(.caption)
+                    .foregroundStyle(Tok.labelSecondary)
+                    .lineLimit(1)
+                Spacer(minLength: 2)
+                Image(systemName: "chart.xyaxis.line")
+                    .font(.caption2)
+                    .foregroundStyle(Tok.labelSecondary)
+            }
             if let q {
                 Text(StockFmt.price(q.currentPrice, code: q.code))
                     .font(AppFont.displayNumeric(30, weight: .bold))
@@ -116,10 +112,9 @@ extension DashboardView {
         return store.historicalIndexQuotes[symbol]
     }
 
-    /// Hero 底部环境条：灯级 + 3日趋势 + 状态。
+    /// Hero 底部环境条：灯级 + 3日趋势（右侧日期 / 盘中实时状态块已移除，避免卡底留白）。
     private func heroEnvStrip(lightText: String, lightColor: Color,
-                              trendDisplay: String,
-                              statusDetail: String) -> some View {
+                              trendDisplay: String) -> some View {
         let lead = HStack(spacing: 7) {
             if !lightText.isEmpty {
                 Circle().fill(lightColor).frame(width: 8, height: 8)
@@ -141,30 +136,15 @@ extension DashboardView {
         }
         .font(.callout)
         .fixedSize(horizontal: true, vertical: false)
-        let status = VStack(alignment: .trailing, spacing: 3) {
-            Text(store.isDashboardToday
-                 ? Self.beijingTodayLabel(Date())
-                 : "查看日 \(store.viewDate)")
-                .font(.caption).foregroundStyle(Tok.labelSecondary)
-            Text(statusDetail)
-                .font(.caption2).foregroundStyle(Tok.labelSecondary)
-                .multilineTextAlignment(.trailing)
-        }
-        .fixedSize()
 
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .firstTextBaseline, spacing: 18) {
                 lead
                 trend
                 Spacer(minLength: 12)
-                status
             }
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 18) {
-                    lead
-                    Spacer(minLength: 0)
-                    status
-                }
+                lead
                 trend
             }
         }

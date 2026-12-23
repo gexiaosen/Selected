@@ -96,7 +96,7 @@ struct PageActionBar<Content: View>: View {
     var title: String? = nil
     /// 是否显示「更新 hh:mm:ss」时间戳（设置页各页传 `false` —— 各设置项的变动时间
     /// 已在对应位置显示；主窗口各页照旧）。
-    var showsUpdateStamp = true
+    var showsUpdateStamp = false
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -268,6 +268,21 @@ private struct ActionBarButtonRole: ViewModifier {
         } else {
             content.btnPrimary()
         }
+    }
+}
+
+/// 页面右上角统一「刷新」按钮：与日期胶囊并排，统一次操作玻璃胶囊样式 / 旋转箭头 / 文案。
+struct RefreshButton: View {
+    var isBusy = false
+    var isDisabled = false
+    var helpText = ""
+    var action: () -> Void
+
+    var body: some View {
+        ActionBarButton(title: "刷新", icon: "arrow.clockwise", secondary: true,
+                        isBusy: isBusy, isDisabled: isDisabled,
+                        helpText: helpText.isEmpty ? "刷新当前页面数据" : helpText,
+                        action: action)
     }
 }
 

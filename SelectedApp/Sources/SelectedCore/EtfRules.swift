@@ -147,7 +147,9 @@ public struct EtfObservation: Codable, Equatable, Sendable, Identifiable {
 }
 
 /// 表格里的一行（单只 ETF 的当前状态）
-public struct EtfRow: Sendable, Identifiable {
+///
+/// ⚠ `Equatable` 是清单行跳过未变更重绘的前提：行视图按值比对，选中切换时不整体重建。
+public struct EtfRow: Sendable, Identifiable, Equatable {
     public var id: String { fund.code }
     public let fund: EtfFund
     public let quote: EtfQuote?

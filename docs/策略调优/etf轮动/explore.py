@@ -66,6 +66,8 @@ def simulate(series, cal, target_fn, freq="weekly", cost=0.0005, start="2018-01-
             drift = {k: v / tot for k, v in drift.items()}
             t2 = sum(abs(tgt.get(k, 0.0) - drift.get(k, 0.0)) for k in set(tgt) | set(drift)) \
                  + abs(cash / tot - (1 - sum(tgt.values())))
+            # 隔夜跳空：旧持仓前收→今开的收益必须计入净值，再计换手成本
+            V *= tot
             V *= (1 - t2 * cost); turns.append(t2 / 2); w = dict(tgt); pend = None
             r = sum(wt * (series[s]["close"][i] / series[s]["open"][i] - 1.0) for s, wt in w.items())
             V *= (1 + r)

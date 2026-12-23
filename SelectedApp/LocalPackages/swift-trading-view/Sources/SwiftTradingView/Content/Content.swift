@@ -44,6 +44,15 @@ public protocol Content {
         calculatedData: CalculatedData
     )
 
+    /// 是否参与主图 Y 轴范围计算。
+    ///
+    /// 叠加型指标（如 BOLL 布林带）设为 `false`：开关叠加层时蜡烛图的价格区间不变，
+    /// 不会出现"点一下布林带蜡烛突然缩小/移位"的跳动；超出当前价格范围的轨道由绘制层裁剪。
+    var includesInYBounds: Bool { get }
+
+    /// 是否先于蜡烛/均线绘制（填充型叠加层设为 `true`，淡色填充垫在蜡烛下方不遮挡实体）。
+    var drawsBehindPrimary: Bool { get }
+
     /// Y 轴刻度（供独立 Y 轴列渲染，2026-09-17 方案 B）。
     ///
     /// 返回 (数值, 格式化文本)；位置由 Y 轴列按 yBounds 真实映射，保证上下顺序正确。
@@ -61,4 +70,10 @@ public protocol Content {
 extension Content {
     /// 默认无刻度：仅成交量等需要量纲标注的指标实现此方法
     public func yAxisLabels(candlesInfo: CandlesInfo, calculatedData: CalculatedData) -> [(value: Double, text: String)] { [] }
+
+    /// 默认参与 Y 轴范围计算
+    public var includesInYBounds: Bool { true }
+
+    /// 默认按内容顺序绘制（不提前垫底）
+    public var drawsBehindPrimary: Bool { false }
 }

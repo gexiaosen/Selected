@@ -32,6 +32,8 @@ struct WatchlistView: View {
     @State var holdShares = ""
     /// 提醒编辑弹窗目标（nil = 关）
     @State var alertEditTarget: AlertEditTarget?
+    /// 自选备注编辑目标（nil = 关）
+    @State var noteEditTarget: WatchNoteTarget?
     /// 鼠标悬停的行（代码）：整块高亮 + 补出「持仓/移出」两个行内按钮。
     /// 用"离开时只在仍指向自己才清空"的写法，避免快速掠过时 onHover(false) 后到把新行清掉
     @State var hoveredRow: String?
@@ -46,19 +48,23 @@ struct WatchlistView: View {
     /// 持仓表在 `sortStates` 里的键 —— 复用 `selectedGroup == -1` 那枚哨兵
     /// （-1 = "自选↔持仓"切到持仓侧，见 `WatchlistView.body` 的分支），不另立编号。
     static let holdingSortGroup = -1
-    /// 表头可见列（持久化；默认 涨跌幅/量比/换手率）
-    @AppStorage("watchlistColumns") private var columnsRaw = "changePct,volumeRatio,turnoverRate"
-    /// 持仓页表头可见列（持久化；默认 成本价/市值/盈亏/盈亏率）
-    @AppStorage("holdingColumns") private var holdingColumnsRaw = "costPrice,marketValue,pnl,pnlPct"
+    /// 表头可见列（持久化；默认黄金字段见 `WatchColumn.defaultColumns`）。
+    /// ⚠ 这里的默认值只在 AppStorage **无值**（用户从未自定义）时生效；
+    ///   已落库的旧配置原样保留，不被新默认覆盖。
+    @AppStorage("watchlistColumns") var columnsRaw = WatchColumn.encode(WatchColumn.defaultColumns)
+    /// 持仓页表头可见列（持久化；默认黄金字段见 `HoldingColumn.defaultColumns`）
+    @AppStorage("holdingColumns") var holdingColumnsRaw = HoldingColumn.encode(HoldingColumn.defaultColumns)
+    /// 列设置浮层开关（自选 / 持仓各一份；不持久化，一次性表达）。
+    /// ⚠ 不能是 `private`：表头浮层在 extension（`WatchlistView+Groups` /
+    ///   `WatchlistHoldingSection`）里绑定，跨文件 extension 访问不到私有成员。
+    @State var showWatchColumnSettings = false
+    @State var showHoldingColumnSettings = false
     /// 场景活跃度：失焦/后台时暂停行情轮询（后台驻留时不该一直打第三方行情）
     @Environment(\.scenePhase) private var scenePhase
 
-    /// 解析选中的列（去非法值、保序；全被清空时回退默认，避免列表无指标可用）
-    var selectedColumns: [WatchColumn] {
-        let parsed = columnsRaw.split(separator: ",")
-            .compactMap { WatchColumn(rawValue: String($0)) }
-        return parsed.isEmpty ? [.changePct, .volumeRatio, .turnoverRate] : parsed
-    }
+    /// 选中的列（**用户顺序**；解析去非法值、保序；全空回退默认，避免列表无指标可用）。
+    /// ⚠ 不再用 `allCases.filter` 重排：那会把用户拖拽后的顺序覆盖回枚举定义序。
+    var selectedColumns: [WatchColumn] { WatchColumn.parse(raw: columnsRaw) }
 
     func toggleColumn(_ col: WatchColumn) {
         var cols = selectedColumns
@@ -67,21 +73,15 @@ struct WatchlistView: View {
         } else {
             cols.append(col)
         }
-        columnsRaw = cols.map(\.rawValue).joined(separator: ",")
+        columnsRaw = WatchColumn.encode(cols)
     }
 
     // MARK: 持仓页列管理
 
-    var holdingSelectedColumns: [HoldingColumn] {
-        let parsed = holdingColumnsRaw.split(separator: ",")
-            .compactMap { HoldingColumn(rawValue: String($0)) }
-        return parsed.isEmpty ? [.costPrice, .marketValue, .pnl, .pnlPct] : parsed
-    }
+    var holdingSelectedColumns: [HoldingColumn] { HoldingColumn.parse(raw: holdingColumnsRaw) }
 
-    var holdingOrderedColumns: [HoldingColumn] {
-        let selected = Set(holdingSelectedColumns)
-        return HoldingColumn.allCases.filter { selected.contains($0) }
-    }
+    /// 持仓可见列：直接沿用持久化里的用户顺序（理由同 `selectedColumns`）。
+    var holdingOrderedColumns: [HoldingColumn] { holdingSelectedColumns }
 
     func toggleHoldingColumn(_ col: HoldingColumn) {
         var cols = holdingSelectedColumns
@@ -90,7 +90,7 @@ struct WatchlistView: View {
         } else {
             cols.append(col)
         }
-        holdingColumnsRaw = cols.map(\.rawValue).joined(separator: ",")
+        holdingColumnsRaw = HoldingColumn.encode(cols)
     }
 
     @State private var searchFocusTick = 0
@@ -158,7 +158,30 @@ struct WatchlistView: View {
                     .padding(6)
             }
         }
-        .task { store.refreshWatch() }
+        .task {
+            store.refreshWatch()
+            #if DEBUG
+            // 视觉验证钩子：仅当显式设置环境变量时自动打开提醒 / 备注弹窗。
+            if let target = ProcessInfo.processInfo.environment["SELECTED_DEBUG_OPEN"] {
+                try? await Task.sleep(for: .milliseconds(900))
+                if target == "alert" {
+                    alertEditTarget = AlertEditTarget(code: "600276", name: "恒瑞医药")
+                } else if target.hasPrefix("alert:") {
+                    let code = String(target.dropFirst("alert:".count))
+                    let name = store.watchItems.first { $0.code == code }?.displayName
+                        ?? GlobalMarketCatalog.instrument(forWatchCode: code)?.name ?? code
+                    alertEditTarget = AlertEditTarget(code: code, name: name)
+                } else if target == "note" {
+                    noteEditTarget = WatchNoteTarget(code: "600276", name: "恒瑞医药")
+                } else if target.hasPrefix("detail:") {
+                    let code = String(target.dropFirst("detail:".count))
+                    let name = store.watchItems.first { $0.code == code }?.displayName
+                        ?? GlobalMarketCatalog.instrument(forWatchCode: code)?.name ?? code
+                    store.showStockDetail(code: code, name: name)
+                }
+            }
+            #endif
+        }
         // ⚠ 行情轮询挂在 `AlertMonitor`（App 级常驻），不在本页：若挂在视图上，视图一销毁
         //   任务就被取消 → **切页即不再评估告警，且没有任何提示**。
         //   本页只读 `store.liveQuotes`，不自己拉行情（也避免两路重复请求）。
@@ -167,6 +190,11 @@ struct WatchlistView: View {
             // sheet 是盖在窗口之上的独立层级 ⇒ 内容根必须自己挂 toast 层
             //   （否则这里保存提醒失败的提示会被自己的 sheet 挡住，见审查 B6）
             AlertEditSheet(code: t.code, name: t.name).toastOverlay()
+        }
+        .sheet(item: $noteEditTarget) { t in
+            WatchNoteSheet(code: t.code, name: t.name,
+                           initialNote: store.watchExtras[t.code]?.note ?? "")
+                .toastOverlay()
         }
         .sheet(item: Binding(
             get: { editingHolding.map { HoldingEditTarget(item: $0) } },
@@ -318,6 +346,13 @@ struct WatchlistView: View {
             // 外层铺满：保持原先"区域正中"的摆位（`EmptyStateView` 自身只有 minHeight 下界）
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+}
+
+/// 自选备注编辑弹窗目标
+struct WatchNoteTarget: Identifiable {
+    let code: String
+    let name: String
+    var id: String { code }
 }
 
 // MARK: - SwiftUI Preview

@@ -53,14 +53,12 @@ struct BoardView: View {
     var body: some View {
         VStack(spacing: 0) {
             PageActionBar {
-                // ⚠ 这里不要写 `Spacer()`：`PageActionBar` 内部已有 `Spacer()` 把 content
-                //   右对齐；多写一个会把日期推到左边
                 DateChip()
-                ActionBarButton(title: "更新", isBusy: store.busy.contains("boardheat"),
-                                isDisabled: store.isHistorical,
-                                helpText: store.isHistorical
-                                    ? "源只有当日截面，历史日不可重抓（请回到最新交易日）"
-                                    : "抓取当日板块行情（收盘定稿值，\(ScheduleTimes.shared.clock("boardheat")) 自动执行）") {
+                RefreshButton(isBusy: store.busy.contains("boardheat"),
+                              isDisabled: store.isHistorical,
+                              helpText: store.isHistorical
+                                  ? "历史日不可刷新（源只有当日截面）"
+                                  : "抓取当日板块行情") {
                     store.refreshBoardHeat()
                 }
             }

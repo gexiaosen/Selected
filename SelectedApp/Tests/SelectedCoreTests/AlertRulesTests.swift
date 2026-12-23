@@ -37,10 +37,11 @@ final class AlertRulesTests: XCTestCase {
     private func subject(_ rules: [AlertRule], price: Double, changePct: Double,
                          changeAmt: Double = 0,
                          window: AlertWindow = .anytime, code: String = "600276",
-                         name: String = "恒瑞医药") -> AlertSubject {
+                         name: String = "恒瑞医药",
+                         limitUp: Double? = nil, limitDown: Double? = nil) -> AlertSubject {
         AlertSubject(code: code, name: name, price: price,
                      changeAmount: changeAmt, changePercent: changePct,
-                     rules: rules, window: window)
+                     rules: rules, window: window, limitUp: limitUp, limitDown: limitDown)
     }
 
     // MARK: - ① 输入解析：空 ≠ 错
@@ -171,11 +172,12 @@ final class AlertRulesTests: XCTestCase {
     /// 每个 kind 都有族别，且**六个 kind 的族别与预期逐一对上**
     /// （不是"六个都属于某个族"那种恒真断言）
     func testFamilyMappingIsExhaustiveAndCorrect() {
-        XCTAssertEqual(AlertKind.allCases.count, 6, "新增类型时请同步本测试与文档")
+        XCTAssertEqual(AlertKind.allCases.count, 8, "新增类型时请同步本测试与文档")
         let expected: [AlertKind: AlertFamily] = [
             .upPrice: .price, .downPrice: .price,
             .upAmount: .amount, .downAmount: .amount,
             .upPct: .percent, .downPct: .percent,
+            .limitUp: .limit, .limitDown: .limit,
         ]
         for kind in AlertKind.allCases {
             XCTAssertEqual(kind.family, expected[kind], "\(kind.rawValue) 的族别不对")
@@ -216,6 +218,8 @@ final class AlertRulesTests: XCTestCase {
         XCTAssertEqual(AlertKind.downAmount.defaultRepeat, .daily)
         XCTAssertEqual(AlertKind.upPct.defaultRepeat, .daily)
         XCTAssertEqual(AlertKind.downPct.defaultRepeat, .daily)
+        XCTAssertEqual(AlertKind.limitUp.defaultRepeat, .daily)
+        XCTAssertEqual(AlertKind.limitDown.defaultRepeat, .daily)
     }
 
     /// 通知标题在**族别之间**必须两两不同 —— 用户可能同时设「涨 1 元」与「涨 5%」，
@@ -244,6 +248,7 @@ final class AlertRulesTests: XCTestCase {
         XCTAssertEqual(byFamily[.price], ["到价提醒"])
         XCTAssertEqual(byFamily[.amount], ["涨额提醒", "跌额提醒"])
         XCTAssertEqual(byFamily[.percent], ["涨幅提醒", "跌幅提醒"])
+        XCTAssertEqual(byFamily[.limit], ["涨停提醒", "跌停提醒"])
     }
 
     /// 输入框占位符按族别给 —— 涨跌额不能沿用价格的「如 5.20」（口径会误导）
@@ -253,6 +258,59 @@ final class AlertRulesTests: XCTestCase {
         XCTAssertEqual(AlertKind.upAmount.placeholder, "如 0.50,1.00")
         XCTAssertEqual(AlertKind.downAmount.placeholder, "如 0.50,1.00")
         XCTAssertEqual(AlertKind.upPct.placeholder, "如 1.00,3.00,5.00")
+        XCTAssertEqual(AlertKind.limitUp.placeholder, "按板块涨跌停价判定")
+        XCTAssertEqual(AlertKind.limitDown.placeholder, "按板块涨跌停价判定")
+    }
+
+    // MARK: - ①d 涨跌停提醒（第五族）
+
+    func testLimitAlertParseToggleShape() {
+        XCTAssertEqual(AlertInput.parse("", kind: .limitUp), .empty)
+        XCTAssertEqual(AlertInput.parse("1", kind: .limitUp), .ok([0]))
+        XCTAssertEqual(AlertInput.parse("开", kind: .limitDown), .ok([0]))
+        guard case .invalid = AlertInput.parse("5", kind: .limitUp) else {
+            return XCTFail("涨跌停是开关，不接受阈值数字")
+        }
+    }
+
+    func testLimitAlertUsesBoardAwareLimitPrice() {
+        // 主板 10%：涨停价 11 元，现价 11 触发；10.99 不触发
+        XCTAssertTrue(AlertEval.triggered(.limitUp, threshold: 0, price: 11.0,
+                                          changeAmount: 1, changePct: 10, limitUp: 11.0))
+        XCTAssertFalse(AlertEval.triggered(.limitUp, threshold: 0, price: 10.99,
+                                           changeAmount: 1, changePct: 9.9, limitUp: 11.0))
+        // 创业板 20%：涨停价 12 元，不能拿 10% 误判
+        XCTAssertFalse(AlertEval.triggered(.limitUp, threshold: 0, price: 11.2,
+                                           changeAmount: 1.2, changePct: 12, limitUp: 12.0))
+        XCTAssertTrue(AlertEval.triggered(.limitUp, threshold: 0, price: 12.0,
+                                          changeAmount: 2.0, changePct: 20, limitUp: 12.0))
+        // 跌停
+        XCTAssertTrue(AlertEval.triggered(.limitDown, threshold: 0, price: 9.0,
+                                          changeAmount: -1, changePct: -10, limitDown: 9.0))
+        XCTAssertFalse(AlertEval.triggered(.limitDown, threshold: 0, price: 9.01,
+                                           changeAmount: -0.99, changePct: -9.9, limitDown: 9.0))
+        // 无涨跌停价（港股/ETF 源缺值）时不触发，绝不硬编码 10%
+        XCTAssertFalse(AlertEval.triggered(.limitUp, threshold: 0, price: 100,
+                                           changeAmount: 10, changePct: 11))
+        XCTAssertFalse(AlertEval.triggered(.limitDown, threshold: 0, price: 0.1,
+                                           changeAmount: -100, changePct: -11))
+        XCTAssertFalse(AlertEval.triggered(.limitUp, threshold: 0, price: 10,
+                                           changeAmount: 1, changePct: 11, limitUp: -1))
+    }
+
+    func testLimitAlertEvaluateAndNotifyBody() {
+        let up = subject([rule(.limitUp, 0)], price: 11, changePct: 10,
+                         limitUp: 11, limitDown: 9)
+        let out = AlertEval.evaluate([up], at: clock())
+        XCTAssertEqual(out.count, 1)
+        XCTAssertEqual(out.first?.kind, .limitUp)
+        XCTAssertEqual(out.first?.title, "涨停提醒")
+        XCTAssertEqual(out.first?.body, "恒瑞医药 已涨停（现价 11.00，+10.00%）")
+
+        let down = subject([rule(.limitDown, 0)], price: 9, changePct: -10,
+                           limitUp: 11, limitDown: 9)
+        let downOut = AlertEval.evaluate([down], at: clock())
+        XCTAssertEqual(downOut.first?.body, "恒瑞医药 已跌停（现价 9.00，-10.00%）")
     }
 
     // MARK: - ② 判据方向与闭区间

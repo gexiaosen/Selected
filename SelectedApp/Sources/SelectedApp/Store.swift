@@ -126,10 +126,13 @@ final class Store {
     /// 板块行情的**最近一次成功抓取时刻**（ISO 文本）——供"盘中快照 / 收盘定稿"标记。
     /// ⚠ 只读库、在 `loadBoardHeat()` 里一次性取（视图 body 不许 poke Store 查库）
     var boardHeatFetchedAt: String?
-    // ETF 轮动（周频动量轮动 v1.0）：最新信号 / 最近若干期 / 日线覆盖（由 `loadEtfRotation` 取）
+    // ETF 轮动（周频动量轮动 v1.0）：最新周收盘调仓单 / 最新观察 / 最近周信号 / 日线覆盖
+    // 规则「少动」：rotationLatest 只放周收盘正式调仓单，每日盘中/收盘观察放 rotationObservation。
     var rotationLatest: EtfRotationSignal?
+    var rotationObservation: EtfRotationSignal?
     var rotationRecent: [EtfRotationSignal] = []
     var rotationCoverage: [EtfRotationStore.Coverage] = []
+    var rotationUniverse: [EtfRotationUniverseItem] = []
     var rotationSignalCount = 0
     var rotationLastRunAt: String?
     /// 各标的最近收盘价（symbol → close），持仓市值在实时行情缺失时兜底
@@ -139,6 +142,8 @@ final class Store {
     var rotationBacktestLoading = false
     /// 回测结果对应的数据版本键（空 = 尚未算过/已失效）
     var rotationBacktestKey = ""
+    /// 当前交易费率摘要（回测副标题展示）
+    var rotationFeeSummary = ""
     // 指标快照：库级新鲜度三件套（由 `loadIndicatorSnapshot` 取；
     // 具体某指标的排行留给页面按需查 —— 全市场排行不进全局状态，避免每次 refresh 都拖 36 列查询）
     var indicatorSnapshotLatestDay: String?
@@ -177,6 +182,40 @@ final class Store {
     /// ⚠ 不进 `busy`：那是**写命令互斥**（调度器反向互斥看它），本抓取是只读展示数据。
     var boardMembersLoadingCodes: Set<String> = []
     var ztSentimentToday: ZtSentimentResult?
+    /// 最新可用涨停池概览（看板「涨停梯队」；不晚于 viewDate）
+    var limitUpSummary: LimitUpSummary?
+    /// 市场宽度快照（**按 viewDate 读库**的那一份；`loadBoardHeat()` 一次性取）
+    var marketBreadthStored: MarketBreadthSnapshot?
+    /// 当日盘中市场宽度（60s 一轮，只进内存 + 落库 `market_breadth`；见 `DashboardLiveMonitor`）
+    var marketBreadthLive: MarketBreadthSnapshot?
+    /// 上一交易日成交额（看板「昨成交」）：优先库内上一交易日 market_breadth，缺失走指数日 K 兜底。
+    var marketBreadthPrevDate: String?
+    var marketBreadthPrevAmount: Double?
+    var marketBreadthPrevAttemptKey = ""
+    /// 按需抓当日市场宽度（看板 / 涨跌分布页进入时补一次，不依赖 60s 轮询时段）
+    var marketBreadthFetching = false
+    var marketBreadthAttemptDay = ""
+    /// 看板展示用市场宽度：与 viewDate 同一天的盘中快照优先，否则读库
+    /// （⚠ 跨日不认旧快照：周末/隔天 live 还停在上一交易日 → 走 stored）
+    var marketBreadth: MarketBreadthSnapshot? {
+        if let live = marketBreadthLive, live.date == viewDate { return live }
+        return marketBreadthStored
+    }
+    /// 两融余额（沪深两市日频，东财 T+1 披露；按日期降序，最新在前）。
+    /// ⚠ 只展示、不进评分 / 不进大盘灯；在 `loadMarginTradingIfNeeded()` 里按需抓一次。
+    var marginTradingRows: [MarginTradingRow] = []
+    var marginTradingFetching = false
+    /// 最近一次两融抓取尝试的日期（北京时间 yyyy-MM-dd）—— 同一天不重复打
+    var marginTradingAttemptDay = ""
+    /// 全市场涨跌分布（同花顺实时 11 档；只展示、不落库）。
+    /// ⚠ 仅代表抓取当时最近交易日，历史日看板不展示（避免把今天分布贴到过去）。
+    var breadthDistribution: BreadthDistribution?
+    var breadthDistributionFetching = false
+    var breadthDistributionAttemptDay = ""
+    /// 两市成交额分时（看板右卡；只展示、不落库）
+    var breadthTurnover: BreadthTurnoverBundle?
+    var breadthTurnoverFetching = false
+    var breadthTurnoverAttemptKey = ""
     /// 盘中昨涨停快照（只进内存；15:15 收盘任务落 `zt_sentiment`）
     var ztSentimentLive: ZtSentimentLiveSnapshot?
     var ztSentimentLiveError: String?
@@ -478,6 +517,8 @@ final class Store {
     ///   **列表按分组过滤**必须用本字段，否则"复制到分组"出来的票在目标分组里看不见。
     /// ⚠ 消费方**只有自选列表的过滤**；持仓视图 / 判定 / 提醒仍按 `watchItems`（一只一次）。
     var watchMemberships: [String: Set<Int>] = [:]
+    /// 自选扩展状态（置顶 / 备注），code → WatchExtra。与 `watchItems` 一起加载，视图只读。
+    var watchExtras: [String: WatchStore.WatchExtra] = [:]
     /// 自选实时行情（code → quote）。
     ///
     /// ⚠ **由 `AlertMonitor` 轮询并写入，视图只读**。"显示"与"告警"共用**同一批**行情，

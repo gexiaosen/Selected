@@ -95,6 +95,45 @@ enum Mot {
     static let toast: Animation = .snappy(duration: 0.25)
     /// 按下反馈（`clickableRow()` 的轻淡）——比 hover 还短，按下必须"跟着手"
     static let press: Animation = .easeOut(duration: 0.10)
+    /// 首屏 / 内容块入场（淡入 + 上移 6pt，`revealIn(_:)` 的搭档）
+    static let reveal: Animation = .easeOut(duration: 0.26)
+    /// 侧栏图标切换：选中项描线生长（0→1）
+    static let glyph: Animation = .snappy(duration: 0.30)
+}
+
+// MARK: - 入场揭示（首屏 / 切换内容用：淡入 + 轻微上移，按 index 错峰）
+
+/// 入场错峰：`index` 越大延迟越久（每档 30ms，封顶 8 档 —— 长列表不会越等越久）。
+/// 只在内容**首次出现**（Sheet 打开 / 结果加载完成）时触发一次；`@State shown` 之后一直为 true。
+/// ⚠ 减弱动态：不位移、立即显示（`reduceMotion` 为真时 opacity / offset 都走终态）。
+private struct RevealModifier: ViewModifier {
+    let index: Int
+    let enabled: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown || reduceMotion ? 1 : 0)
+            .offset(y: shown || reduceMotion ? 0 : 6)
+            .onAppear {
+                guard enabled, !shown else { return }
+                if reduceMotion {
+                    shown = true
+                } else {
+                    let delay = Double(min(max(index, 0), 8)) * 0.03
+                    withAnimation(Mot.reveal.delay(delay)) { shown = true }
+                }
+            }
+    }
+}
+
+extension View {
+    /// 错峰入场（淡入 + 上移 6pt）。用于首屏列表 / 卡片组 / Sheet 内容块；
+    /// 内容已在屏上时不要再套（每次刷新重放 = 噪声）。
+    func revealIn(_ index: Int, enabled: Bool = true) -> some View {
+        modifier(RevealModifier(index: index, enabled: enabled))
+    }
 }
 
 // MARK: - 按钮角色（**按钮样式的唯一出口**）
@@ -195,6 +234,12 @@ struct SidebarTab: View {
     let title: String
     let icon: String
     let isSelected: Bool
+    /// 设置窗口专用：精简单形图标（无底色 / 无描边），只保留选中品牌蓝 / 未选中次级灰。
+    var iconTile: Bool = false
+    /// 主窗口定制图标（版本 A 极简线性）；传 nil 时回退到 SF Symbol `icon`
+    var glyph: SidebarGlyph? = nil
+    /// 行高：主窗口 14 页用 30 紧凑行高，设置窗口保持 36
+    var rowHeight: CGFloat = 36
     let action: () -> Void
 
     @State private var hovering = false
@@ -206,10 +251,23 @@ struct SidebarTab: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(AppFont.glyph(16))
-                    .frame(width: 18)
-                    .foregroundStyle(isSelected ? Sem.brand : Tok.label)
+                if iconTile {
+                    Image(systemName: icon)
+                        .font(AppFont.glyph(16))
+                        .fontWeight(isSelected ? .semibold : .medium)
+                        .symbolRenderingMode(.monochrome)
+                        .foregroundStyle(isSelected ? Sem.brand : Tok.labelSecondary)
+                        .frame(width: 18)
+                } else if let glyph {
+                    SidebarGlyphView(glyph: glyph, isSelected: isSelected, size: 17)
+                        .id(isSelected)
+                        .frame(width: 17)
+                } else {
+                    Image(systemName: icon)
+                        .font(AppFont.glyph(15))
+                        .frame(width: 17)
+                        .foregroundStyle(isSelected ? Sem.brand : Tok.label)
+                }
                 Text(title)
                     .font(AppFont.body)
                     .fontWeight(isSelected ? .semibold : .regular)
@@ -218,7 +276,7 @@ struct SidebarTab: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 12)
-            .frame(height: 36)
+            .frame(height: rowHeight)
             .frame(maxWidth: .infinity)
             .contentShape(shape)
         }
@@ -452,7 +510,6 @@ struct Card<Content: View>: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .padding(.horizontal, 2)
             }
             content
                 .padding(paddingFor)
@@ -484,6 +541,10 @@ struct Card<Content: View>: View {
 struct GlassSegmented<T: Hashable>: View {
     @Binding var selection: T
     let options: [(value: T, label: String)]
+    /// 选中胶囊在选项间**滑动**的锚点（`matchedGeometryEffect`）——
+    /// 原先选中底是"旧的无、新的凭空出现"，切选项时像闪了一下；同一锚点下新旧胶囊
+    /// 在同一事务里插拔 → 系统把它当成同一块从旧位置滑到新位置（open-ui 的滑动胶囊）。
+    @Namespace private var pill
 
     var body: some View {
         HStack(spacing: 2) {
@@ -500,7 +561,10 @@ struct GlassSegmented<T: Hashable>: View {
                         .padding(.horizontal, 12)
                         .frame(height: 24)
                         .background {
-                            if on { Capsule().fill(Sem.brand) }
+                            if on {
+                                Capsule().fill(Sem.brand)
+                                    .matchedGeometryEffect(id: "glassSeg.pill", in: pill)
+                            }
                         }
                         .contentShape(Capsule())
                 }

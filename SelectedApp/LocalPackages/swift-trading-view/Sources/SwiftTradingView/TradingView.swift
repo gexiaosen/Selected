@@ -637,7 +637,8 @@ public struct TradingView: View {
         let width = max(0, min(contentSize.width - safeOffset, viewport.width))
 
         let calculatedData = primaryContent.map { $0.calculate(candlesInfo: candlesInfo) }
-        let yBounds = symmetrized(calculatedData.reduce(
+        let boundsData = yBoundsData(primaryContent: primaryContent, calculated: calculatedData)
+        let yBounds = symmetrized(boundsData.reduce(
             (Double.greatestFiniteMagnitude, Double.zero)
         ) { result, item in
             (min(result.0, item.min), max(result.1, item.max))
@@ -694,18 +695,20 @@ public struct TradingView: View {
             }
         }
 
-        // 主图指标
+        // 主图指标：先画「垫底叠加层」（如 BOLL 淡色填充），再画蜡烛与均线 —— 填充不遮挡蜡烛实体
         let zipped = zip(primaryContent, calculatedData)
-        for (content, calc) in zipped {
-            let contextInfo = ContextInfo(
-                context: context,
-                contextSize: contentSize,
-                visibleBounds: primaryRect,
-                candleWidth: candleWidth,
-                candleSpacing: effectiveSpacing,
-                yBounds: yBounds
-            )
-            content.draw(contextInfo: contextInfo, candlesInfo: candlesInfo, calculatedData: calc)
+        let primaryContextInfo = ContextInfo(
+            context: context,
+            contextSize: contentSize,
+            visibleBounds: primaryRect,
+            candleWidth: candleWidth,
+            candleSpacing: effectiveSpacing,
+            yBounds: yBounds
+        )
+        for passBehind in [true, false] {
+            for (content, calc) in zipped where content.drawsBehindPrimary == passBehind {
+                content.draw(contextInfo: primaryContextInfo, candlesInfo: candlesInfo, calculatedData: calc)
+            }
         }
 
         // X 轴（主画布底部）
@@ -772,6 +775,14 @@ public struct TradingView: View {
         }
     }
 
+    /// 参与主图 Y 轴范围的指标结果：`includesInYBounds == false` 的叠加层（BOLL）不改变蜡烛价格区间。
+    private func yBoundsData(primaryContent: [any Content], calculated: [CalculatedData]) -> [CalculatedData] {
+        let scaled = zip(primaryContent, calculated)
+            .filter { $0.0.includesInYBounds }
+            .map { $0.1 }
+        return scaled.isEmpty ? calculated : scaled
+    }
+
     // MARK: - Y 轴列渲染（固定列：主图刻度/副图刻度/最新价胶囊）
 
     private func renderYAxisColumn(context: GraphicsContext, columnSize: CGSize, viewport: CGSize) {
@@ -781,7 +792,8 @@ public struct TradingView: View {
         let columnHeight = totalHeight ?? columnSize.height
 
         let calculatedData = primaryContent.map { $0.calculate(candlesInfo: candlesInfo) }
-        let yBounds = symmetrized(calculatedData.reduce(
+        let boundsData = yBoundsData(primaryContent: primaryContent, calculated: calculatedData)
+        let yBounds = symmetrized(boundsData.reduce(
             (Double.greatestFiniteMagnitude, Double.zero)
         ) { result, item in
             (min(result.0, item.min), max(result.1, item.max))

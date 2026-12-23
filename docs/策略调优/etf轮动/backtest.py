@@ -114,6 +114,8 @@ def run(series, cal, universe, lookback=60, topn=3, ma_filter=200,
             drift = {k: v / tot for k, v in drift.items()}
             drifted_cash = cash / tot
             turn2 = sum(abs(tgt.get(k, 0.0) - drift.get(k, 0.0)) for k in set(tgt) | set(drift)) + abs(drifted_cash - (1 - sum(tgt.values())))
+            # 隔夜跳空：旧持仓前收→今开的收益先计入净值，再计换手成本
+            V *= tot
             V *= (1 - turn2 * cost)
             turns.append(turn2 / 2)
             w = dict(tgt)

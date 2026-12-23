@@ -153,7 +153,7 @@ struct OnboardingSheet: View {
     /// 时刻不写死：只存任务 key + 文案，时刻在渲染时从 `ScheduleTimes.shared.clock(key)` 取。
     private static let timeline: [(key: String, title: String, detail: String)] = [
         ("boardheat", "板块热度", "汇总当日领涨板块与涨跌幅排名"),
-        ("etfrot", "ETF 轮动", "计算本周目标持仓，结果自动同步到自选持仓"),
+        ("etfrot", "ETF 轮动", "每日更新数据，每周最后交易日收盘生成调仓单"),
         ("limitup", "涨停池", "记录涨停个股与连板高度"),
         ("indsnap", "指标快照", "落库全市场技术指标快照，供指标筛选使用"),
     ]
@@ -169,7 +169,7 @@ struct OnboardingSheet: View {
                 Divider()
                 ruleRow("波动控仓", "股票仓位 = min(100%, 20% ÷ 近 20 日年化波动)，其余配国债ETF")
                 Divider()
-                ruleRow("执行口径", "收盘出信号，下一交易日执行；已计入万 0.8 佣金（免 5）")
+                ruleRow("执行口径", "每周最后一个交易日收盘出信号，下一交易日执行；其他日期只观察不调仓")
             }
             .padding(.horizontal, 8)
         }

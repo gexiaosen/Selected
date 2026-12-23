@@ -46,6 +46,10 @@ struct EtfView: View {
     @State private var feedLimit = 300
     @State private var feedEvents: [EtfStore.Event] = []
     @State private var expanded: Set<String> = []
+    /// 单击时刻（按 code 记）：双击判定不再走 SwiftUI 单/双手势互等，避免单击被双击延迟卡住
+    @State private var lastTapAt: [String: Date] = [:]
+    /// 信号流解码缓存：选中切换不重跑 JSON 解码，只在事件集变化时刷新
+    @State private var feedEntries: [FeedEntry] = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -133,6 +137,9 @@ struct EtfView: View {
         .onChange(of: monitor.dayEvents.count) { _, _ in
             if activeDay == today { reloadFeed() }
         }
+        .onChange(of: feedEvents) { _, events in
+            feedEntries = events.compactMap(makeFeedEntry)
+        }
     }
 
     // MARK: - 状态条
@@ -198,61 +205,6 @@ struct EtfView: View {
         static let rowMinHeight: CGFloat = 210
     }
 
-    // MARK: - 表
-
-    /// 表格列宽的基准值（唯一出口：表头与数据行必须同源，否则列会错位）。
-    /// 列宽：去掉「代码」（和名称重复、且列表里作用不大），把省下的空间给
-    /// 「当日额 / 净额 / 五档」——这三列是收盘态也仍然有效、能直接读的字段。
-    private enum Col {
-        static let price: CGFloat = 62
-        static let pct: CGFloat = 64
-        static let turnover: CGFloat = 74
-        static let ratio: CGFloat = 60
-        static let percentile: CGFloat = 48
-        static let ret: CGFloat = 66
-        static let imbalance: CGFloat = 60
-        static let net: CGFloat = 68
-        static let cumulative: CGFloat = 56
-        static let book: CGFloat = 56
-        static let signal: CGFloat = 64
-        static let inset: CGFloat = 12
-        static let gap: CGFloat = 3
-        /// 名称列最小宽（长名字如「沪深300ETF华泰柏瑞」不许被裁掉）
-        static let nameMin: CGFloat = 128
-        /// 数值列压缩下限
-        static let minCell: CGFloat = 36
-    }
-
-    /// 按可用宽度算出来的实际列宽（2026-12-16 老板：清单有很多内容没展示出来 ⇒
-    /// 12 列永远整屏显示，宽窗口把余量加给数值列与名称，窄窗口同比压缩，不再靠横向滚动）。
-    private struct Cols {
-        let name: CGFloat
-        let price: CGFloat
-        let pct: CGFloat
-        let turnover: CGFloat
-        let ratio: CGFloat
-        let percentile: CGFloat
-        let ret: CGFloat
-        let imbalance: CGFloat
-        let net: CGFloat
-        let cumulative: CGFloat
-        let book: CGFloat
-        let signal: CGFloat
-
-        init(fit width: CGFloat) {
-            let room = max(360, width) - Col.inset * 2
-            let base: [CGFloat] = [Col.price, Col.pct, Col.turnover, Col.ratio, Col.percentile,
-                                   Col.ret, Col.imbalance, Col.net, Col.cumulative, Col.book, Col.signal]
-            let sum = base.reduce(0, +)
-            let k = min(1.22, max(0.52, (room - Col.nameMin) / sum))
-            let w = base.map { max(Col.minCell, ($0 * k).rounded(.down)) }
-            let used = w.reduce(0, +)
-            name = max(Col.nameMin, room - used)
-            price = w[0]; pct = w[1]; turnover = w[2]; ratio = w[3]; percentile = w[4]
-            ret = w[5]; imbalance = w[6]; net = w[7]; cumulative = w[8]; book = w[9]; signal = w[10]
-        }
-    }
-
     private var rows: [EtfRow] { monitor.evaluation?.rows ?? [] }
     /// 当前指数筛选下的行（nil = 全池）。清单与详情都只在这个集合里取。
     private var visibleRows: [EtfRow] {
@@ -261,6 +213,9 @@ struct EtfView: View {
     }
     /// 不再分「重点 / 观察」：一张清单、一套门槛
     private var allRows: [EtfRow] { sorted(visibleRows) }
+
+    /// 当前选中的行：整页 body 只查一次，详情卡与面包屑共用
+    private var selectedRow: EtfRow? { rows.first { $0.fund.code == selected } }
 
     /// 点指数卡：选中 → 清单只留该指数并把选中行切到组内第一只；再点同一张 → 回全池。
     private func applyIndex(_ picked: String?) {
@@ -272,6 +227,20 @@ struct EtfView: View {
     private func openDetail(_ code: String) {
         selected = code
         detailCode = code
+    }
+
+    /// 行点击：单击即时选中；系统双击间隔内的第二次点击 = 双击，弹完整详情。
+    /// 不再挂 `.onTapGesture(count: 2)`：SwiftUI 单/双手势共存时单击要等双击超时才判定，
+    /// 表现为"点一下顿一下"。这里改成按点击时间戳计数，单击高亮不被阻塞。
+    private func rowTapped(_ code: String) {
+        let now = Date()
+        if let last = lastTapAt[code], now.timeIntervalSince(last) <= NSEvent.doubleClickInterval {
+            lastTapAt[code] = nil
+            openDetail(code)
+        } else {
+            lastTapAt[code] = now
+            selected = code
+        }
     }
 
     private func sorted(_ list: [EtfRow]) -> [EtfRow] {
@@ -343,7 +312,10 @@ struct EtfView: View {
                     HoldScrollView(axes: .vertical, holdDistance: 44) {
                         VStack(spacing: 0) {
                             ForEach(allRows) { row in
-                                rowView(row, w: w)
+                                EtfRowView(row: row, cols: w,
+                                           isSelected: selected == row.fund.code,
+                                           settings: monitor.settings, isLive: isLive,
+                                           onTap: rowTapped)
                                 TableRule()
                             }
                         }
@@ -430,121 +402,11 @@ struct EtfView: View {
         }
     }
 
-    private func rowView(_ row: EtfRow, w: Cols) -> some View {
-        let q = row.quote
-        let isSelected = selected == row.fund.code
-        let ratioPass = (row.window.ratio ?? 0) >= monitor.settings.volumeRatio
-        let hit = EtfHitRule.isHit(row, settings: monitor.settings, isLive: isLive)
-        let pctHigh = (row.window.percentile ?? 0) >= 0.9
-        return HStack(spacing: 0) {
-            HStack(spacing: 4) {
-                // 名称点开**通用个股详情**（分时、日 K、盘口），与自选、筛选结果同一入口
-                Text(row.fund.name)
-                    .font(TableMetrics.rowFont.weight(isSelected ? .medium : .regular))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.82)
-                    .stockDetailTap(code: row.fund.code, name: row.fund.name)
-                if row.early != nil, isLive {
-                    Image(systemName: "bolt.fill")
-                        .font(AppFont.micro)
-                        .foregroundStyle(Sem.warn)
-                        .help("本轮命中早期预警，依据见右侧判定依据")
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, Col.gap)
-            .frame(width: w.name, alignment: .leading)
-
-            numeric(q?.price, format: "%.3f", width: w.price)
-            numeric(q?.pct, format: "%+.2f%%", width: w.pct,
-                    color: (q?.pct ?? 0) >= 0 ? Sem.up : Sem.down)
-            numeric(q.map { $0.amountYuan / 1e8 }, format: "%.1f 亿", width: w.turnover)
-            numeric(row.window.ratio, format: "%.2f×", width: w.ratio,
-                    color: ratioPass ? Sem.warn : .primary, bold: hit)
-            numeric(row.window.percentile.map { $0 * 100 }, format: "%.0f%%", width: w.percentile,
-                    color: pctHigh ? .primary : .secondary, bold: pctHigh)
-            numeric(row.window.returnPct, format: "%+.2f%%", width: w.ret,
-                    color: (row.window.returnPct ?? 0) >= 0 ? Sem.up : Sem.down)
-            numeric(row.window.imbalance.map { $0 * 100 }, format: "%+.0f%%", width: w.imbalance,
-                    color: (row.window.imbalance ?? 0) >= 0 ? Sem.up : Sem.down)
-            numeric(row.window.netYi, format: "%+.2f 亿", width: w.net,
-                    color: (row.window.netYi ?? 0) >= 0 ? Sem.up : Sem.down)
-            numeric(row.cumulativeRatio, format: "%.2f×", width: w.cumulative,
-                    color: (row.cumulativeRatio ?? 0) >= monitor.settings.volumeRatio ? Sem.warn : .primary)
-            // 五档买卖失衡：收盘后盘口为空，显示「—」
-            numeric(q?.book?.imbalance.map { $0 * 100 }, format: "%+.0f%%", width: w.book,
-                    color: (q?.book?.imbalance ?? 0) >= 0 ? Sem.up : Sem.down)
-
-            signalCell(row)
-                .frame(width: w.signal, alignment: .trailing)
-        }
-        .frame(minHeight: TableMetrics.rowHeight)
-        .padding(.horizontal, Col.inset)
-        .background(isSelected ? Tok.tint(Sem.brand, .chip) : Color.clear)
-        .overlay(alignment: .leading) {
-            if isSelected {
-                Rectangle()
-                    .fill(Sem.brand)
-                    .frame(width: 3)
-            }
-        }
-        .contentShape(Rectangle())
-        .onTapGesture(count: 2) { openDetail(row.fund.code) }
-        .onTapGesture { selected = row.fund.code }
-        .clickableRow()
-        .help(row.window.reason.isEmpty ? row.fund.name : row.window.reason)
-    }
-
-    /// 信号列：只在**连续交易时段**给出方向；收盘/预热/数据不足一律「—」，
-    /// 不把「没判」写成「数据不足」重复三十行 —— 那是状态条和判定依据该说的话。
-    @ViewBuilder
-    private func signalCell(_ row: EtfRow) -> some View {
-        if isLive, row.window.direction.isActionable {
-            HStack(spacing: 4) {
-                Spacer(minLength: 0)
-                Circle()
-                    .fill(directionColor(row.window.direction))
-                    .frame(width: 5, height: 5)
-                Text(row.window.direction.shortLabel)
-                    .font(AppFont.detailSmall)
-                    .foregroundStyle(directionColor(row.window.direction))
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, Col.gap)
-        } else {
-            Text("—")
-                .font(TableMetrics.rowNumericFont)
-                .foregroundStyle(.tertiary)
-                .padding(.horizontal, Col.gap)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-        }
-    }
-
-    private func numeric(_ value: Double?, format: String, width: CGFloat,
-                         color: Color = .primary, bold: Bool = false) -> some View {
-        Text(value.map { String(format: format, $0) } ?? "—")
-            .font(bold ? TableMetrics.rowNumericFont.weight(.semibold) : TableMetrics.rowNumericFont)
-            .foregroundStyle(value == nil ? Tok.dim : color)
-            .lineLimit(1)
-            .minimumScaleFactor(0.72)
-            .padding(.horizontal, Col.gap)
-            .frame(width: width, alignment: .trailing)
-    }
-
-    private func directionColor(_ d: EtfDirection) -> Color {
-        switch d {
-        case .buy: return Sem.up
-        case .support: return Sem.warn
-        case .sell: return Sem.down
-        default: return .secondary
-        }
-    }
-
     // MARK: - 判定依据
 
     /// - Parameter width: 并排时的定宽；`nil` = 上下排时吃满整行
     private func detailCard(width: CGFloat?) -> some View {
-        let row = rows.first { $0.fund.code == selected }
+        let row = selectedRow
         let headSub = row?.fund.code ?? (indexFilter ?? "全池")
         return VStack(alignment: .leading, spacing: 0) {
             // 设计稿 `.card-head`：标题左、代码（或范围）右
@@ -596,7 +458,7 @@ struct EtfView: View {
 
     /// 全部 › 当前指数 › 当前这只；每一段都能点回去（设计稿 `.crumb`）
     private var breadcrumb: some View {
-        let row = rows.first { $0.fund.code == selected }
+        let row = selectedRow
         return HStack(spacing: 6) {
             if indexFilter == nil {
                 Text("全部")
@@ -952,26 +814,24 @@ struct EtfView: View {
         let entries: [FeedEntry]
     }
 
-    private var allEntries: [FeedEntry] {
-        feedEvents.compactMap { event in
-            if event.kind == "pool" {
-                let fields = poolFields(event.payload)
-                return FeedEntry(id: "p\(event.id)", ts: event.ts, kind: "pool", family: fields.signal,
-                                 name: "全池", code: "", label: fields.label,
-                                 amountYi: 0, ratio: 0, percentile: nil, returnPct: 0,
-                                 windowMinutes: 0, confirmCount: 0, reason: fields.detail)
-            }
-            guard let o = decodeObservation(event.payload) else { return nil }
-            return FeedEntry(id: "e\(event.id)", ts: event.ts, kind: event.kind, family: o.family,
-                             name: o.name, code: o.code, label: o.label,
-                             amountYi: o.amountYi, ratio: o.ratio, percentile: o.percentile,
-                             returnPct: o.returnPct, windowMinutes: o.windowMinutes,
-                             confirmCount: o.confirmCount, reason: o.reason)
+    private func makeFeedEntry(_ event: EtfStore.Event) -> FeedEntry? {
+        if event.kind == "pool" {
+            let fields = poolFields(event.payload)
+            return FeedEntry(id: "p\(event.id)", ts: event.ts, kind: "pool", family: fields.signal,
+                             name: "全池", code: "", label: fields.label,
+                             amountYi: 0, ratio: 0, percentile: nil, returnPct: 0,
+                             windowMinutes: 0, confirmCount: 0, reason: fields.detail)
         }
+        guard let o = decodeObservation(event.payload) else { return nil }
+        return FeedEntry(id: "e\(event.id)", ts: event.ts, kind: event.kind, family: o.family,
+                         name: o.name, code: o.code, label: o.label,
+                         amountYi: o.amountYi, ratio: o.ratio, percentile: o.percentile,
+                         returnPct: o.returnPct, windowMinutes: o.windowMinutes,
+                         confirmCount: o.confirmCount, reason: o.reason)
     }
 
     private var filteredEntries: [FeedEntry] {
-        allEntries.filter { e in
+        feedEntries.filter { e in
             switch stage {
             case .all: break
             case .pool: if e.kind != "pool" { return false }
@@ -1343,6 +1203,192 @@ struct EtfView: View {
         return (label, signal, detail)
     }
 
+}
+
+// MARK: - 清单行（独立 Equatable 子视图）
+
+/// 表格列宽的基准值（唯一出口：表头与数据行必须同源，否则列会错位）。
+/// 列宽：去掉「代码」（和名称重复、且列表里作用不大），把省下的空间给
+/// 「当日额 / 净额 / 五档」——这三列是收盘态也仍然有效、能直接读的字段。
+private enum Col {
+    static let price: CGFloat = 62
+    static let pct: CGFloat = 64
+    static let turnover: CGFloat = 74
+    static let ratio: CGFloat = 60
+    static let percentile: CGFloat = 48
+    static let ret: CGFloat = 66
+    static let imbalance: CGFloat = 60
+    static let net: CGFloat = 68
+    static let cumulative: CGFloat = 56
+    static let book: CGFloat = 56
+    static let signal: CGFloat = 64
+    static let inset: CGFloat = 12
+    static let gap: CGFloat = 3
+    /// 名称列最小宽（长名字如「沪深300ETF华泰柏瑞」不许被裁掉）
+    static let nameMin: CGFloat = 128
+    /// 数值列压缩下限
+    static let minCell: CGFloat = 36
+}
+
+/// 按可用宽度算出来的实际列宽（2026-12-16 老板：清单有很多内容没展示出来 ⇒
+/// 12 列永远整屏显示，宽窗口把余量加给数值列与名称，窄窗口同比压缩，不再靠横向滚动）。
+private struct Cols: Equatable {
+    let name: CGFloat
+    let price: CGFloat
+    let pct: CGFloat
+    let turnover: CGFloat
+    let ratio: CGFloat
+    let percentile: CGFloat
+    let ret: CGFloat
+    let imbalance: CGFloat
+    let net: CGFloat
+    let cumulative: CGFloat
+    let book: CGFloat
+    let signal: CGFloat
+
+    init(fit width: CGFloat) {
+        let room = max(360, width) - Col.inset * 2
+        let base: [CGFloat] = [Col.price, Col.pct, Col.turnover, Col.ratio, Col.percentile,
+                               Col.ret, Col.imbalance, Col.net, Col.cumulative, Col.book, Col.signal]
+        let sum = base.reduce(0, +)
+        let k = min(1.22, max(0.52, (room - Col.nameMin) / sum))
+        let w = base.map { max(Col.minCell, ($0 * k).rounded(.down)) }
+        let used = w.reduce(0, +)
+        name = max(Col.nameMin, room - used)
+        price = w[0]; pct = w[1]; turnover = w[2]; ratio = w[3]; percentile = w[4]
+        ret = w[5]; imbalance = w[6]; net = w[7]; cumulative = w[8]; book = w[9]; signal = w[10]
+    }
+}
+
+/// 清单一行：独立 Equatable 子视图。
+///
+/// 选中切换时 SwiftUI 按值比对各字段，未变更的行跳过重建，避免整表 86 行跟着重绘。
+/// 点击由父级 `rowTapped` 统一处理：单击即时选中、双击开详情；本视图不挂双手势，
+/// 避免 SwiftUI 单/双手势共存时单击要等双击超时才判定的迟滞。
+private struct EtfRowView: View, Equatable {
+    let row: EtfRow
+    let cols: Cols
+    let isSelected: Bool
+    let settings: EtfSettings
+    let isLive: Bool
+    let onTap: (String) -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.row == rhs.row && lhs.cols == rhs.cols
+            && lhs.isSelected == rhs.isSelected
+            && lhs.settings == rhs.settings
+            && lhs.isLive == rhs.isLive
+        // 闭包不参与比对：onTap 捕获的是父级稳定的选中 / 详情动作
+    }
+
+    private var q: EtfQuote? { row.quote }
+
+    var body: some View {
+        let ratioPass = (row.window.ratio ?? 0) >= settings.volumeRatio
+        let hit = EtfHitRule.isHit(row, settings: settings, isLive: isLive)
+        let pctHigh = (row.window.percentile ?? 0) >= 0.9
+        HStack(spacing: 0) {
+            HStack(spacing: 4) {
+                // 名称点开**通用个股详情**（分时、日 K、盘口），与自选、筛选结果同一入口
+                Text(row.fund.name)
+                    .font(TableMetrics.rowFont.weight(isSelected ? .medium : .regular))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+                    .stockDetailTap(code: row.fund.code, name: row.fund.name)
+                if row.early != nil, isLive {
+                    Image(systemName: "bolt.fill")
+                        .font(AppFont.micro)
+                        .foregroundStyle(Sem.warn)
+                        .help("本轮命中早期预警，依据见右侧判定依据")
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Col.gap)
+            .frame(width: cols.name, alignment: .leading)
+
+            numeric(q?.price, format: "%.3f", width: cols.price)
+            numeric(q?.pct, format: "%+.2f%%", width: cols.pct,
+                    color: (q?.pct ?? 0) >= 0 ? Sem.up : Sem.down)
+            numeric(q.map { $0.amountYuan / 1e8 }, format: "%.1f 亿", width: cols.turnover)
+            numeric(row.window.ratio, format: "%.2f×", width: cols.ratio,
+                    color: ratioPass ? Sem.warn : .primary, bold: hit)
+            numeric(row.window.percentile.map { $0 * 100 }, format: "%.0f%%", width: cols.percentile,
+                    color: pctHigh ? .primary : .secondary, bold: pctHigh)
+            numeric(row.window.returnPct, format: "%+.2f%%", width: cols.ret,
+                    color: (row.window.returnPct ?? 0) >= 0 ? Sem.up : Sem.down)
+            numeric(row.window.imbalance.map { $0 * 100 }, format: "%+.0f%%", width: cols.imbalance,
+                    color: (row.window.imbalance ?? 0) >= 0 ? Sem.up : Sem.down)
+            numeric(row.window.netYi, format: "%+.2f 亿", width: cols.net,
+                    color: (row.window.netYi ?? 0) >= 0 ? Sem.up : Sem.down)
+            numeric(row.cumulativeRatio, format: "%.2f×", width: cols.cumulative,
+                    color: (row.cumulativeRatio ?? 0) >= settings.volumeRatio ? Sem.warn : .primary)
+            // 五档买卖失衡：收盘后盘口为空，显示「—」
+            numeric(q?.book?.imbalance.map { $0 * 100 }, format: "%+.0f%%", width: cols.book,
+                    color: (q?.book?.imbalance ?? 0) >= 0 ? Sem.up : Sem.down)
+
+            signalCell
+                .frame(width: cols.signal, alignment: .trailing)
+        }
+        .frame(minHeight: TableMetrics.rowHeight)
+        .padding(.horizontal, Col.inset)
+        .background(isSelected ? Tok.tint(Sem.brand, .chip) : Color.clear)
+        .overlay(alignment: .leading) {
+            if isSelected {
+                Rectangle()
+                    .fill(Sem.brand)
+                    .frame(width: 3)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { onTap(row.fund.code) }
+        .clickableRow()
+        .help(row.window.reason.isEmpty ? row.fund.name : row.window.reason)
+    }
+
+    /// 信号列：只在**连续交易时段**给出方向；收盘/预热/数据不足一律「—」，
+    /// 不把「没判」写成「数据不足」重复三十行 —— 那是状态条和判定依据该说的话。
+    @ViewBuilder
+    private var signalCell: some View {
+        if isLive, row.window.direction.isActionable {
+            HStack(spacing: 4) {
+                Spacer(minLength: 0)
+                Circle()
+                    .fill(directionColor(row.window.direction))
+                    .frame(width: 5, height: 5)
+                Text(row.window.direction.shortLabel)
+                    .font(AppFont.detailSmall)
+                    .foregroundStyle(directionColor(row.window.direction))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, Col.gap)
+        } else {
+            Text("—")
+                .font(TableMetrics.rowNumericFont)
+                .foregroundStyle(.tertiary)
+                .padding(.horizontal, Col.gap)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+    }
+
+    private func numeric(_ value: Double?, format: String, width: CGFloat,
+                         color: Color = .primary, bold: Bool = false) -> some View {
+        Text(value.map { String(format: format, $0) } ?? "—")
+            .font(bold ? TableMetrics.rowNumericFont.weight(.semibold) : TableMetrics.rowNumericFont)
+            .foregroundStyle(value == nil ? Tok.dim : color)
+            .lineLimit(1)
+            .minimumScaleFactor(0.72)
+            .padding(.horizontal, Col.gap)
+            .frame(width: width, alignment: .trailing)
+    }
+
+    private func directionColor(_ d: EtfDirection) -> Color {
+        switch d {
+        case .buy: return Sem.up
+        case .support: return Sem.warn
+        case .sell: return Sem.down
+        default: return .secondary
+        }
+    }
 }
 
 // MARK: - 局部类型

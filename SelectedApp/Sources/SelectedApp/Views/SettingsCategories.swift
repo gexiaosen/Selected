@@ -21,7 +21,7 @@ import SelectedCore
 ///   改名会让"记住上次分类"失效。只有 `title` 变了。
 /// ⚠ 老用户存过的 `"replay"` 是坏值 ⇒ 自动回落第一个分类（与当年删 `.params`/`.tune` 同一处置）。
 enum SettingsCategory: String, CaseIterable, Identifiable {
-    case dashboard, schedule, alerts, etf, sources, about
+    case dashboard, schedule, alerts, fees, etf, sources, about
 
     var id: String { rawValue }
 
@@ -30,29 +30,29 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .dashboard: return "显示"
         case .schedule:  return "自动化"
         case .alerts:    return "提醒"
+        case .fees:      return "费率"
         case .etf:       return "ETF 异动"
         case .sources:   return "数据"
         case .about:     return "关于"
         }
     }
 
-    /// ⚠ 一律**单色 SF Symbol**：本项目里**颜色是数据语义**（涨跌红绿 / 灯级 / 信号 / 风险，
-    ///   见 `Tokens.swift` 与 `Components.swift` 的按钮角色说明）—— 分类图标不是数据，
-    ///   不给它上色，否则"红色"会同时意味着"上涨"和"某个分类"（本项目一直在消除的歧义）。
+    /// ⚠ 一律**单色 SF Symbol**：颜色是数据语义（涨跌红绿 / 灯级 / 信号 / 风险），
+    ///   分类图标不是数据，只在选中态借品牌色；未选中走中性灰。
+    ///
+    /// 2026-12-23 重设计：去掉带角标的杂形，统一换成轮廓干净、线宽一致的单形符号；
+    /// 图标**不带底色**（`SidebarTab(iconTile: true)` 仅切换 16pt medium 单形 + 选中品牌蓝/未选中灰）。
     ///
     /// ⚠ **名字必须真实存在**：写错时 SwiftUI **什么都不画**（不报错、不占位，肉眼看不出来）——
     ///   由自检 `symbol_names` 逐个实测。
     var icon: String {
         switch self {
-        // 折线 = 看板上那几个指数
-        case .dashboard: return "chart.line.uptrend.xyaxis"
-        // 「日历 + 时钟」＝每天几点的定时任务；⚠ 别改回 `clock.badge.gearshape`（不存在）
-        case .schedule:  return "calendar.badge.clock"
-        case .alerts:    return "bell.badge"
-        // 波形 = 盘中集中成交观察；⚠ 别用 waveform.path.ecg.rectangle（不存在时什么都不画）
-        case .etf:       return "waveform.path.ecg"
-        // 天线 = 取数链路（回放也在这类里）
-        case .sources:   return "antenna.radiowaves.left.and.right"
+        case .dashboard: return "display"
+        case .schedule:  return "clock"
+        case .alerts:    return "bell"
+        case .fees:      return "percent"
+        case .etf:       return "waveform"
+        case .sources:   return "cylinder"
         case .about:     return "info.circle"
         }
     }
@@ -66,7 +66,7 @@ extension SettingsView {
     var settingsCategoryList: some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(SettingsCategory.allCases) { c in
-                SidebarTab(title: c.title, icon: c.icon, isSelected: c == category) {
+                SidebarTab(title: c.title, icon: c.icon, isSelected: c == category, iconTile: true) {
                     categoryRaw = c.rawValue
                 }
             }
@@ -89,12 +89,15 @@ extension SettingsView {
     func settingsPage(_ c: SettingsCategory) -> some View {
         switch c {
         case .dashboard:
-            dashboardSettingsCard
+            // 看板指数的固定/排序入口在指数行情页（「固定到看板」），此处不再重复一张设置卡。
+            menuBarSettingsCard
             ChartSettingsCard().frame(maxHeight: .infinity, alignment: .top)
         case .schedule:
             ScheduleSettingsPage().frame(maxHeight: .infinity, alignment: .top)
         case .alerts:
             alertsCard.frame(maxHeight: .infinity, alignment: .top)
+        case .fees:
+            SettingsFeesPage().frame(maxHeight: .infinity, alignment: .top)
         case .etf:
             // ETF 异动：参数与开关的唯一编辑入口（2026-12-15 从页面右上角「参数」搬来）
             EtfSettingsPage(showAdvanced: $etfShowAdvanced).frame(maxHeight: .infinity, alignment: .top)

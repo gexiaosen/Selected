@@ -92,7 +92,7 @@ public struct BoardHeatPoint: Equatable, Sendable, Identifiable {
 /// 3. **不返回空数组**：`[]` 会被调用方当成"今天一个板块都没有"而写一天空记录。
 public enum BoardHeatSource {
 
-    static let host = DataSourceEndpoints.eastmoneyPush2
+    static let host = DataSourceEndpoints.eastmoneyPush2Delay2
     static let referer = DataSourceEndpoints.eastmoneyReferer
 
     /// 失败归属范围（含 `fs=` 业务域，与基本面 / 板块成份隔离）：给 `DataSources.lastFetchFailureReason(matching:)` 用

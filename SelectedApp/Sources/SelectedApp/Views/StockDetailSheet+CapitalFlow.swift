@@ -9,7 +9,7 @@ extension StockDetailSheet {
 
     /// 资金流向：**主力资金最近在进还是在出**。
     ///
-    /// ⚠ **只展示、不参与评分**（见 `FundFlowSource` 文件头与
+    /// ⚠ ****（见 `FundFlowSource` 文件头与
     /// `docs/specs/README.md`）。
     /// 与筹码分布的区别：筹码是纯计算的派生量（可随时从日K重算，故不落库），
     /// 资金流是**外部时点数据**（今天不记下来就永久取不回）→ 必须落库。
@@ -47,7 +47,7 @@ extension StockDetailSheet {
                                  s.consecutiveInflow > 0 ? "\(s.consecutiveInflow) 天" : "—",
                                  s.consecutiveInflow > 0)
                     }
-                    CaliberTip(text: "主力净额 = 超大单 + 大单（新浪 r0_net），单位元 · 只展示，不参与评分",
+                    CaliberTip(text: "主力净额 = 超大单 + 大单（新浪 r0_net），单位元",
                                title: "资金流口径")
                 }
             } else if fundFlowLoading {

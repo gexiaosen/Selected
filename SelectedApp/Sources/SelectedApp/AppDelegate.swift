@@ -10,6 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor static var reopenMainWindow: (() -> Void)?
     /// 新手引导重开句柄：设置页「重看新手引导」→ AppShellView 的 sheet
     @MainActor static var reopenOnboarding: (() -> Void)?
+    /// 打开设置窗口句柄（菜单栏「设置」→ AppShellView 里的 openSettings 环境动作）
+    @MainActor static var openSettingsWindow: (() -> Void)?
     /// 主窗口的关闭守卫实例。
     ///
     /// ⚠ **必须强引用**：`NSWindow.delegate` 是 **weak** —— 只 `window.delegate = 守卫`
@@ -150,6 +152,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DBBootstrap.ensureReady()
         // ⚠ 通知授权的**唯一入口**（不在 `Notifier.init` 里再调一处；两处都写等于没人知道哪处是权威）。
         Notifier.shared.requestAuth()
+        // 菜单栏状态项：AppKit NSStatusItem 精确钉死宽度（SwiftUI MenuBarExtra 会随文本缩宽）
+        MenuBarController.shared.install()
         // ⚠ **快照进程一条后台轮询都不启动**（判据与实测原因见 `VisualSnapshot.isRequested`）：
         //   `Scheduler.start()` 内部同步 `tick(reason: "启动")` 会当场补跑到点任务，
         //   等第 132 行的 `runIfRequested()` 再 `stop()` 已经晚了 —— 2026-10-23 实锤：
@@ -174,6 +178,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // 自动更新：Sparkle 约定必须在启动完成之后 start（菜单/绑定尚未就绪）。
             // ⚠ 放在 `startBackgroundWork` 里 = 快照进程不查更新（快照不该有网络副作用）。
             UpdateCenter.shared.start()
+            // 菜单栏行情轮播：只推进索引、复用已加载行情，不额外发请求；快照进程不启动。
+            MenuBarRotation.shared.start()
         }
         Store.shared.scheduleInitialSelftest()
         Store.shared.startSelftestLoop()

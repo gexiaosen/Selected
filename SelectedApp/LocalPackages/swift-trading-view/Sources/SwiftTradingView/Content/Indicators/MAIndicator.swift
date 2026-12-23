@@ -44,6 +44,9 @@ public struct MAIndicator: Content {
     public var maType: MAType
     public var valueFormatter: (Double) -> String
 
+    /// 均线是叠加层：不参与主图 Y 轴缩放（与 BOLL 同口径），勾选/取消均线时蜡烛价格区间不变。
+    public var includesInYBounds: Bool { false }
+
     public init(
         periods: [Period] = [
             .init(value: 7, color: .yellow),
@@ -118,7 +121,9 @@ public struct MAIndicator: Content {
         candlesInfo: CandlesInfo,
         calculatedData: CalculatedData
     ) {
-        let context = contextInfo.context
+        var context = contextInfo.context
+        // 不参与 Y 轴缩放 ⇒ 极端行情下均线可能越出主图区间，裁剪避免压到图例 / 副图
+        context.clip(to: Path(contextInfo.visibleBounds))
 
         guard let values = calculatedData.values as? [Int: [Double]] else {
             return

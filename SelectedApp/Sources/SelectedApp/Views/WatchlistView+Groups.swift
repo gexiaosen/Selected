@@ -158,109 +158,56 @@ extension WatchlistView {
             columnWidths[col.rawValue] ?? col.width
         }
 
-        /// 布局计算：
-        /// 核心规则：**所有列（除末尾操作区）统一参与比例压缩**——
-        /// 只压指标列、固定列（名称/判定/现价/得分）不压的话，
-        /// 7 列全选时指标列已压到 0.55x 而固定列内部空白巨大，
-        /// 前 3 列间距视觉上远大于后续列（"空白不够均匀"）。
-        /// 全部纳入压缩后 scale 从 0.55 提升到 ~0.70，所有列等比缩小 → 间距视觉均匀。
-        ///
-        /// 压缩级联：富余均摊间距（10~28）→ 间距 10 → 全列等比压缩（≥0.50）
-        /// → 间距 8 → scale 兜底（≥0.45）。末尾操作区 62pt 永不压缩。
-        ///
-        /// 对齐几何：
+        /// 布局计算（自选 / 持仓同一套口径）：
         /// - 左右留空两侧共 44pt（表头外层 12 + 内层 10 = 数据行 ScrollView 12 + 行内 10）；
-        /// - 间隙数 = n + 4（n 指标列 + 4 个固定元素间隙）；
-        /// - 窗口内容下界 904 = 侧栏 144（固定）+ 详情 minWidth 760 → 可用宽下限 760pt。
+        /// - 间隙数 = n + 2（n 指标列 + 名称 / 现价 / 操作区三个固定元素）；
+        /// - 空间充足：富余全部进**名称列**（弹性列，左对齐），行宽铺满可用区，
+        ///   数值列保持内容宽、不被拉出列内空洞；表头与数据行共用本结构，严格同 x；
+        /// - 空间不足：名称 / 现价 / 指标列等比压缩（兜底 scale ≥ 0.45），操作区 62pt 永不压。
         static func compute(available: CGFloat, columns: [WatchColumn]) -> WatchColumnLayout {
-            let priceW: CGFloat = 72, actionW: CGFloat = 62
-            // 名称列 108：容纳"徽章 + 交易所前缀"的代码行（创 SZ300221 ≈ 70pt）
-            // ⚠ 128 = 108 + 名称列最左状态开关 gutter（20pt），加宽正好补回来、再"稍微长一点点"；
-            //   理由见 `nameGutterWidth` 的注释。
-            // ⚠ 这里**没有**名称列压缩下限：所有列同步缩放，名称列等比压缩、无特殊保底。
-            let nameWFull: CGFloat = 128
-            let paddings: CGFloat = 44   // 左右各 22
-            let baseSpacing: CGFloat = 10, tightSpacing: CGFloat = 8, maxSpacing: CGFloat = 40
-            let gaps: CGFloat = CGFloat(columns.count + 2)
-
             let indicatorsWidth = columns.reduce(0.0) { $0 + $1.width }
-            // 所有列除操作区都参与压缩（含名称/判定/现价/得分，不只压指标列）
-            let compressibleFull = nameWFull + priceW + indicatorsWidth
-            let actionFixed = actionW
-
-            // 间距自适应：富余均摊
-            let slack = available - paddings - actionFixed - compressibleFull
-            var spacing = max(baseSpacing, min(maxSpacing, slack / gaps))
-
-            // 压缩级联
-            var scale: CGFloat = 1
-            var needed = paddings + actionFixed + compressibleFull + spacing * gaps
-            if needed > available {
-                spacing = baseSpacing
-                needed = paddings + actionFixed + compressibleFull + spacing * gaps
-                if needed > available {
-                    scale = max(0.50, (available - paddings - actionFixed - spacing * gaps) / max(compressibleFull, 1))
-                    needed = paddings + actionFixed + compressibleFull * scale + spacing * gaps
-                    if needed > available {
-                        spacing = tightSpacing
-                        needed = paddings + actionFixed + compressibleFull * scale + spacing * gaps
-                        if needed > available {
-                            scale = max(0.45, (available - paddings - actionFixed - spacing * gaps) / max(compressibleFull, 1))
-                        }
-                    }
-                }
-            }
-
-            var widths: [String: CGFloat] = [:]
-            for c in columns { widths[c.rawValue] = c.width * scale }
-            // 名称列等比压缩（与其他列同 scale），无特殊保底——
-            // v4 核心目标：所有列同步缩放、间距视觉均匀
-            let nameW = nameWFull * scale
-            return WatchColumnLayout(
-                scale: scale, spacing: spacing, columnWidths: widths,
-                nameWidth: nameW,
-                priceWidth: priceW * scale,
-                actionsWidth: actionW
-            )
+            return compute(available: available,
+                           indicatorWidths: columns.map { ($0.rawValue, $0.width) },
+                           indicatorsWidth: indicatorsWidth)
         }
 
         /// 持仓页布局计算（与自选页同一算法，列集不同）
         static func compute(available: CGFloat, holdingColumns: [HoldingColumn]) -> WatchColumnLayout {
-            let priceW: CGFloat = 72, actionW: CGFloat = 62
-            // ⚠ 128 = 108 + 名称列最左状态开关 gutter（20pt），加宽正好补回来、再"稍微长一点点"；
-            //   理由见 `nameGutterWidth` 的注释。
-            let nameWFull: CGFloat = 128
-            let paddings: CGFloat = 44
-            let baseSpacing: CGFloat = 10, tightSpacing: CGFloat = 8, maxSpacing: CGFloat = 40
-            let gaps: CGFloat = CGFloat(holdingColumns.count + 2)
-
             let indicatorsWidth = holdingColumns.reduce(0.0) { $0 + $1.width }
-            let compressibleFull = nameWFull + priceW + indicatorsWidth
-            let actionFixed = actionW
+            return compute(available: available,
+                           indicatorWidths: holdingColumns.map { ($0.rawValue, $0.width) },
+                           indicatorsWidth: indicatorsWidth)
+        }
 
-            let slack = available - paddings - actionFixed - compressibleFull
-            var spacing = max(baseSpacing, min(maxSpacing, slack / gaps))
+        /// 两档入口共用的几何计算。
+        private static func compute(available: CGFloat,
+                                    indicatorWidths: [(String, CGFloat)],
+                                    indicatorsWidth: CGFloat) -> WatchColumnLayout {
+            let priceW: CGFloat = 72, actionW: CGFloat = 62
+            // 名称列 108：容纳"徽章 + 交易所前缀"的代码行（创 SZ300221 ≈ 70pt）；
+            // 128 = 108 + 名称列最左状态开关 gutter（20pt），理由见 `nameGutterWidth` 注释。
+            let nameWFull: CGFloat = 128
+            let paddings: CGFloat = 44   // 左右各 22
+            let spacing: CGFloat = 10
+            let gaps: CGFloat = CGFloat(indicatorWidths.count + 2)
+
+            let baseSum = nameWFull + priceW + indicatorsWidth
+            let fixedUsed = paddings + actionW + spacing * gaps
+            let slack = available - fixedUsed - baseSum
+
             var scale: CGFloat = 1
-            var needed = paddings + actionFixed + compressibleFull + spacing * gaps
-            if needed > available {
-                spacing = baseSpacing
-                needed = paddings + actionFixed + compressibleFull + spacing * gaps
-                if needed > available {
-                    scale = max(0.50, (available - paddings - actionFixed - spacing * gaps) / max(compressibleFull, 1))
-                    needed = paddings + actionFixed + compressibleFull * scale + spacing * gaps
-                    if needed > available {
-                        spacing = tightSpacing
-                        needed = paddings + actionFixed + compressibleFull * scale + spacing * gaps
-                        if needed > available {
-                            scale = max(0.45, (available - paddings - actionFixed - spacing * gaps) / max(compressibleFull, 1))
-                        }
-                    }
-                }
+            var nameW = nameWFull
+            if slack < 0 {
+                // 空间不足：全列等比压缩（兜底 0.45），操作区不压
+                scale = max(0.45, min(1, (available - fixedUsed) / max(baseSum, 1)))
+                nameW = nameWFull * scale
+            } else {
+                // 富余：名称列作为弹性列吃掉剩余宽度，行铺满可用区
+                nameW = nameWFull + slack
             }
 
             var widths: [String: CGFloat] = [:]
-            for c in holdingColumns { widths[c.rawValue] = c.width * scale }
-            let nameW = nameWFull * scale
+            for (key, w) in indicatorWidths { widths[key] = w * scale }
             return WatchColumnLayout(
                 scale: scale, spacing: spacing, columnWidths: widths,
                 nameWidth: nameW,
@@ -281,14 +228,17 @@ extension WatchlistView {
                 || (store.watchMemberships[item.code] ?? Set([item.groupId])).contains(selectedGroup)
         }
         // 表头排序（没点表头时原样返回，行序 = 库里加入顺序）
-        let items: [WatchItemRow]
+        let ordered: [WatchItemRow]
         if let sort = sortStates[selectedGroup] {
-            items = WatchSort.sorted(visible, by: sort.key, ascending: sort.ascending) {
+            ordered = WatchSort.sorted(visible, by: sort.key, ascending: sort.ascending) {
                 ($0, store.liveQuotes[$0.code])
             }
         } else {
-            items = visible
+            ordered = visible
         }
+        // 钉住置顶：置顶股永远排在前面（组内仍保持当前排序结果）
+        let pinned = ordered.filter { store.watchExtras[$0.code]?.pinned == true }
+        let items = pinned + ordered.filter { store.watchExtras[$0.code]?.pinned != true }
         return GeometryReader { geo in
             let layout = WatchColumnLayout.compute(available: geo.size.width,
                                                     columns: orderedColumns)
@@ -323,13 +273,9 @@ extension WatchlistView {
     }
 
 
-    /// 按固定顺序排序可见列（勾选/取消勾选后列位置稳定，不追加到尾部）。
-    /// 顺序 = WatchColumn.allCases 定义序（涨跌额→涨跌幅→换手率→振幅→量比→成交量→成交额），
-    /// 与编辑表头菜单的展示顺序一致，勾选新列只会"插入"到它的固定位置。
-    private var orderedColumns: [WatchColumn] {
-        let selected = Set(selectedColumns)
-        return WatchColumn.allCases.filter { selected.contains($0) }
-    }
+    /// 可见列顺序 = 持久化串里的用户顺序（拖拽重排后保留）；
+    /// 不再用 `allCases.filter` 重排 —— 那会覆盖用户自定义顺序。
+    private var orderedColumns: [WatchColumn] { selectedColumns }
 
     /// 表头行：名称/现价/指标列 + 右侧编辑按钮。
     /// ⚠ 布局与数据行共用 WatchColumnLayout（同一套 spacing/scale/列宽），
@@ -363,30 +309,29 @@ extension WatchlistView {
             // 末尾操作区（固定 62pt 容器 = 数据行判定按钮区；仅表头编辑滑杆一枚，
             // 添加自选统一走上方搜索框，容器宽度保留以对齐数据行）
             HStack(spacing: 10) {
-                Menu {
-                    ForEach(WatchColumn.allCases) { col in
-                        Button {
-                            toggleColumn(col)
-                        } label: {
-                            if selectedColumns.contains(col) {
-                                Label(col.title, systemImage: "checkmark")
-                            } else {
-                                Text(col.title)
-                            }
-                        }
-                    }
+                Button {
+                    showWatchColumnSettings = true
                 } label: {
                     Image(systemName: "slider.horizontal.3")
                         .font(.callout)
                         .frame(width: 26, height: 26)
                         .background(Tok.chip, in: RoundedRectangle(cornerRadius: 6))
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("编辑表头：选择列表显示的指标列（\(selectedColumns.count)/\(WatchColumn.allCases.count)）")
+                .buttonStyle(.plain)
+                .help("编辑表头：勾选 / 拖拽调整显示的指标列（\(selectedColumns.count)/\(WatchColumn.allCases.count)）")
             }
             .frame(width: 62)
+            .popover(isPresented: $showWatchColumnSettings, arrowEdge: .bottom) {
+                ColumnSettingsPopover(
+                    title: "自选字段",
+                    selected: orderedColumns,
+                    all: WatchColumn.allCases,
+                    label: { $0.title },
+                    isSelected: { selectedColumns.contains($0) },
+                    onToggle: { toggleColumn($0) },
+                    onReorder: { columnsRaw = WatchColumn.encode($0) }
+                )
+            }
         }
         .font(TableMetrics.headerFont)
         .foregroundStyle(TableMetrics.headerColor)
@@ -404,6 +349,9 @@ extension WatchlistView {
         let code = item.code
         let name = item.displayName
         let live = store.liveQuotes[code]
+        let extra = store.watchExtras[code]
+        let isPinned = extra?.pinned == true
+        let note = extra?.note ?? ""
         let isHover = hoveredRow == code
         return HStack(spacing: layout.spacing) {
             // 名称列：**最左竖排两枚状态开关**（上 = 持仓标记 / 下 = 提醒铃铛）＋ 名称/代码。
@@ -416,10 +364,25 @@ extension WatchlistView {
                     holdingToggle(item: item)
                     alertBell(code: code, name: name)
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(name).font(.callout.bold()).lineLimit(1)
-                        .help(name)   // 极端长名 hover 看全名
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 3) {
+                        if isPinned {
+                            Image(systemName: "pin.fill")
+                                .font(.caption2)
+                                .foregroundStyle(Sem.warn)
+                                .help("已钉住置顶")
+                        }
+                        Text(name).font(.callout.bold()).lineLimit(1)
+                            .help(name)   // 极端长名 hover 看全名
+                    }
                     MarketCodeLabel(code: code)
+                    if !note.isEmpty {
+                        Text(note)
+                            .font(.caption2)
+                            .foregroundStyle(Tok.labelSecondary)
+                            .lineLimit(1)
+                            .help(note)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: WatchColumnLayout.nameAlignment)
             }
@@ -438,14 +401,15 @@ extension WatchlistView {
                 }
             }
             .frame(width: layout.priceWidth, alignment: WatchColumnLayout.priceAlignment)
-            // 动态指标列（宽度用压缩后的实际列宽，绝不用字体缩放替代 frame 压缩）
+            // 动态指标列（宽度用压缩后的实际列宽，绝不用字体缩放替代 frame 压缩）。
+            // ⚠ 表头 `WatchHeaderCell` 与本行共用同一枚 `layout.width(of:)` 与 `alignment`，
+            //   不挂 `fixedSize`，保证表头与数据严格同 x 位置。
             ForEach(orderedColumns) { col in
                 Text(col.text(live))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(col.color(live))
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
-                    .fixedSize(horizontal: true, vertical: false)
                     .frame(width: layout.width(of: col), alignment: col.alignment)
             }
             // 末尾操作区（固定宽 62pt，与表头编辑按钮同源）：悬停显示「移出」
@@ -484,6 +448,20 @@ extension WatchlistView {
             return .handled
         }
         .contextMenu {
+            // 自选交互扩展：置顶 / 备注 / 快捷设置提醒（对齐爱盯盘右键菜单）
+            Button {
+                store.setWatchPinned(code: code, pinned: !isPinned)
+            } label: {
+                Label(isPinned ? "取消钉住" : "钉住置顶",
+                      systemImage: isPinned ? "pin.slash" : "pin")
+            }
+            Button(note.isEmpty ? "添加备注…" : "编辑备注…") {
+                noteEditTarget = WatchNoteTarget(code: code, name: name)
+            }
+            Button("设置提醒…") {
+                alertEditTarget = AlertEditTarget(code: code, name: name)
+            }
+            Divider()
             // ⚠ 分组**不能平铺**：每个分组一条 `移到「xx」`，分组一多菜单就长到把真正的动作挤出屏幕
             //   ⇒ 收进两个子菜单（`Menu` 嵌在 `contextMenu` 里 = 系统子菜单）。
             //   ⚠ 已在该分组的项**带 ✓ 并置灰**：复制的话重复插入没意义；移动的话"原地不动"没意义。

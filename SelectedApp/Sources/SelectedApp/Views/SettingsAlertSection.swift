@@ -20,7 +20,7 @@ import SelectedCore
 extension SettingsView {
 
     var alertsCard: some View {
-        Card("提醒", subtitle: "在自选列表点每只票名称后面的铃铛设置；这里看全部并统一控制") {
+        Card("提醒") {
             VStack(alignment: .leading, spacing: 10) {
                 notifyRow
                 Divider()
@@ -100,20 +100,19 @@ extension SettingsView {
     private var notifyHint: String {
         switch notifyStatus {
         case .some(true):
-            return "提醒会以系统通知弹出；App 不在前台也会弹（先落库再投递，所以不会重复）"
+            return "提醒会以系统通知弹出"
         case .some(false):
-            var hint = "系统里没有允许通知 → 提醒会静默不响（不报错、铃铛照样显示已设置）。"
-                     + "去「系统设置 → 通知 → Selected」打开后点「重新检测」"
+            var hint = "未开启通知，提醒不会弹；请到系统设置开启后点「重新检测」"
             // ⚠ 把"已经丢了几条"说出来：否则用户只看到"没响"，
             //   无从判断是"没触发"还是"触发了但被拦下"—— 这两件事的处置完全不同。
             if notifySuppressedCount > 0 {
                 // ⚠ 这里**不能用 `**`**：整句是 `+` 拼接出来的 `String` → `Text` 走 verbatim 重载、
                 //   不解析 Markdown（星号会原样显示给用户）。要强调用「」。
-                hint += "。⚠ 本次运行已有「\(notifySuppressedCount) 条」提醒因此未能送达"
+                hint += "（已有 \(notifySuppressedCount) 条未送达）"
             }
             return hint
         case .none:
-            return "正在向系统查询授权状态…"
+            return "正在查询…"
         }
     }
 
@@ -146,11 +145,7 @@ extension SettingsView {
                 Text("暂停全部提醒").font(.callout.bold())
             }
             .toggleStyle(.switch)
-            Text(alertsPaused
-                 ? "已暂停：所有提醒都不弹（自选页的价格列照常刷新）。"
-                   + "暂停期间不写触发状态 → 恢复后当天仍会提醒"
-                 : "总闸 —— 打开后所有提醒都不弹（自选页的价格列照常刷新）；"
-                   + "引擎的止盈/止损价位仅作参考，不会自动提醒")
+            Text(alertsPaused ? "已暂停，所有提醒不弹" : "打开后暂停全部提醒")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -173,8 +168,7 @@ extension SettingsView {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("最近一轮有「\(notifySkippedNoQuote) 只」已配提醒的票没拿到行情，未做判定")
                         .font(.caption)
-                    Text("这不影响自选页的价格显示（会保留上一轮的），但这些票这一轮的提醒不会弹。"
-                         + "若是持续出现，去「数据源诊断」看是哪个源在失败。")
+                    Text("持续出现请到「数据健康」检查数据源")
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -200,7 +194,7 @@ extension SettingsView {
                                uniquingKeysWith: { a, _ in a })
 
         if codes.isEmpty {
-            Text("还没有配置任何提醒 —— 去自选列表，点每只票名称后面的铃铛")
+            Text("暂无提醒，请在自选列表点铃铛添加")
                 .font(.caption).foregroundStyle(.secondary)
         } else {
             VStack(alignment: .leading, spacing: 6) {
@@ -252,6 +246,11 @@ extension SettingsView {
         for kind in AlertKind.allCases {
             let ts = rules.filter { $0.kind == kind }
             guard !ts.isEmpty else { continue }
+            if kind.family == .limit {
+                let suffix = ts.first?.repeatMode == .once ? "（单次）" : ""
+                parts.append("\(kind.title)\(suffix)")
+                continue
+            }
             // 单位后缀由**族别**给（价格无后缀 / 涨跌额「 元」/ 百分比「%」）。
             // ⚠ 价格类与百分比类的输出有单测钉住 —— 不能写成"给所有类型都加后缀"，
             //   那会静默改掉价格类的显示。

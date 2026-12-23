@@ -77,17 +77,16 @@ struct IndicatorScreenerView: View {
     var body: some View {
         VStack(spacing: 0) {
             PageActionBar {
-                // ⚠ 不写 Spacer()（PageActionBar 内部已有，见 BoardView 同款注释）
-                DateChip()
                 ActionBarButton(title: "设置", icon: "gearshape", secondary: true,
-                                helpText: "调整判据阈值、指标周期与超买超卖线（不进选股参数版本，改动即时生效）") {
+                                helpText: "调整判据阈值、指标周期与超买超卖线") {
                     showSettings = true
                 }
-                ActionBarButton(title: "重算", isBusy: store.busy.contains("indsnap"),
-                                isDisabled: store.isHistorical,
-                                helpText: store.isHistorical
-                                    ? "今日 bar 只能由当日收盘行情合成，历史日不可重算（请回到最新交易日）"
-                                    : "用当前历史缓存 + 今日收盘行情重算全市场快照（每日 \(ScheduleTimes.shared.clock("indsnap")) 自动执行）") {
+                DateChip()
+                RefreshButton(isBusy: store.busy.contains("indsnap"),
+                              isDisabled: store.isHistorical,
+                              helpText: store.isHistorical
+                                  ? "历史日不可刷新（请回到最新交易日）"
+                                  : "用当前历史缓存 + 今日收盘行情重算全市场快照") {
                     store.refreshIndicatorSnapshot()
                 }
             }

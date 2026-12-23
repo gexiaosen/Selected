@@ -267,6 +267,7 @@ public enum DBBootstrap {
         createIndexMembers(db)
         createLimitUpPool(db)
         createBoardHeat(db)
+        createMarketBreadth(db)
         createEtfRotation(db)
         createZtSentiment(db)
         createIndicatorSnapshots(db)
@@ -274,6 +275,7 @@ public enum DBBootstrap {
         createStockFundamentals(db)
         createWatchAlerts(db)
         createWatchGroupMembers(db)
+        createWatchExtras(db)
         createHotPathIndexes(db)
         dropLegacyStrategyTables(db)
         verifySwiftOnlyStructures(db)
@@ -313,10 +315,12 @@ public enum DBBootstrap {
     /// ⚠ 同一天最多记一条（30 天保留 × 每天多次启动会刷噪声）。
     private static func verifySwiftOnlyStructures(_ db: OpaquePointer) {
         let expectedTables = ["stock_fund_flows", "index_members",
-                              "limit_up_pool", "board_heat", "zt_sentiment", "indicator_snapshots",
+                              "limit_up_pool", "board_heat", "market_breadth", "zt_sentiment",
+                              "indicator_snapshots",
                               "indicator_params", "indicator_param_changes",
                               "stock_fundamentals", "watch_alerts", "watch_alert_settings",
-                              "watch_group_members", "rot_bars", "rot_signals", "rot_meta"]
+                              "watch_group_members", "watch_extras", "rot_bars", "rot_signals", "rot_meta",
+                              "rot_universe", "rot_candidates"]
         let expectedColumns: [(String, String)] = []
         var missing: [String] = []
         for t in expectedTables {
@@ -361,6 +365,13 @@ public enum DBBootstrap {
         }
     }
 
+    /// `watch_extras` 建表（自选置顶 / 备注）。纪律同 Swift-only 建表族。
+    private static func createWatchExtras(_ db: OpaquePointer) {
+        if let e = exec(db, WatchStore.extrasCreateSQL) {
+            NSLog("[ERROR] Swift-only 建表失败（watch_extras）：%@", e)
+        }
+    }
+
     /// 把 `watchlist.group_id` 灌进 `watch_group_members`（**幂等**）。
     ///
     /// **为什么必须灌**：归属表是后加的，老库里的自选股只有 `watchlist.group_id`
@@ -400,6 +411,11 @@ public enum DBBootstrap {
             + "WHERE NOT EXISTS (SELECT 1 FROM watchlist w WHERE w.code = \(AlertStore.settingsTable).code)") {
             NSLog("[ERROR] 孤儿 watch_alert_settings 清理失败：%@", e)
         }
+        if let e = exec(db,
+            "DELETE FROM \(WatchStore.extrasTable) "
+            + "WHERE NOT EXISTS (SELECT 1 FROM watchlist w WHERE w.code = \(WatchStore.extrasTable).code)") {
+            NSLog("[ERROR] 孤儿 watch_extras 清理失败：%@", e)
+        }
     }
 
     /// `limit_up_pool` 建表（涨停统计）。纪律同上面「Swift-only 建表纪律」（表 + 索引都要登记）。
@@ -413,6 +429,14 @@ public enum DBBootstrap {
     private static func createBoardHeat(_ db: OpaquePointer) {
         if let e = exec(db, BoardHeatStore.createSQL) {
             NSLog("[ERROR] Swift-only 建表失败（board_heat）：%@", e)
+        }
+    }
+
+    /// `market_breadth` 建表（市场宽度快照：涨跌家数 / 成交额 / 涨停跌停家数）。
+    /// 纪律同上面「Swift-only 建表纪律」。
+    private static func createMarketBreadth(_ db: OpaquePointer) {
+        if let e = exec(db, MarketBreadthStore.createSQL) {
+            NSLog("[ERROR] Swift-only 建表失败（market_breadth）：%@", e)
         }
     }
 

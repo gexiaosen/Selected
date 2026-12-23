@@ -50,12 +50,6 @@ struct SettingsView: View {
     /// 这里与 `AlertMonitor` 读的键一旦写成两个字面量，改一个忘一个就会变成
     /// "开关看着是开的、实际没生效"，而界面完全看不出来。
     @AppStorage(AlertPause.defaultsKey) var alertsPaused = false
-    /// 看板指数直接拖动重排状态（不放 extension 里，读写方在 `SettingsDashboardSection.swift`）。
-    @State var draggingIndexSymbol: String?
-    @State var draggingIndexOffsetX: CGFloat = 0
-    @State var dragStartSlot: Int = 0
-    @State var dragStartLocationX: CGFloat = 0
-    @State var indexStripWidth: CGFloat = 552
     /// 从设置页直接编辑某只票的提醒（`nil` = 不开弹窗）。
     /// ⚠ 与上面的 `replayBeg` 同一个理由不能是 `private`：读写方在
     /// `SettingsAlertSection.swift`（跨文件的 extension 看不到 private 成员）。
@@ -198,7 +192,7 @@ struct SettingsView: View {
                         Label("最后自检 " + Self.fmtTime(t), systemImage: "clock")
                             .font(.caption).foregroundStyle(.secondary)
                     } else {
-                        Text("尚未自检（启动后自动执行首次检测，每小时自动复检）")
+                        Text("尚未自检")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -331,10 +325,6 @@ struct SettingsView: View {
             Text("Selected")
                 .font(.title2.bold())
                 .padding(.top, 14)
-            Text("ETF 轮动 · 市场观察")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .padding(.top, 3)
             Text("版本 v\(AppInfo.version) · 构建 \(AppInfo.buildDate)")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
@@ -366,10 +356,6 @@ struct SettingsView: View {
                 .help("打开 GitHub 仓库的 Issue 新建页（需网络）")
             }
             .padding(.top, 16)
-            Text("ETF 轮动 × 自选持仓 × 指标筛选 × 板块热度")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .padding(.top, 18)
             Text("本应用为信号分析与决策辅助工具，不构成投资建议，不含下单交易功能。"
                  + "所有买卖决策由用户在券商端人工执行，盈亏自负。")
                 .font(AppFont.detail)
@@ -377,7 +363,7 @@ struct SettingsView: View {
                 .multilineTextAlignment(.center)
                 .lineSpacing(2)
                 .frame(maxWidth: 430)
-                .padding(.top, 6)
+                .padding(.top, 18)
             Spacer(minLength: 20)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

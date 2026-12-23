@@ -41,6 +41,8 @@ extension Store {
     func prepareDashboard() {
         guard !previewMode else { return }
         loadWatch()
+        loadEtfRotationSummary()
+        loadLimitUpSummary()
         AlertMonitor.shared.kick()
         DashboardLiveMonitor.shared.kick()
         loadHistoricalIndicesIfNeeded()

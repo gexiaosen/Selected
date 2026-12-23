@@ -104,7 +104,7 @@ extension StockDetailSheet {
 
     /// 筹码分布：**上方套牢盘重不重**。
     ///
-    /// ⚠ **只展示、不参与评分**（见 `ChipDistribution` 文件头与
+    /// ⚠ ****（见 `ChipDistribution` 文件头与
     /// `docs/specs/README.md`）。数据用**打开详情时单独取一份的日K**（500 根，见 `dailyKline`），
     /// 比扫描侧能给的 65 根口径更好，而且对**任何**个股都可用（不限于当轮入选的票）。
     ///
@@ -447,6 +447,12 @@ extension StockDetailSheet {
         Card("涨停统计", subtitle: limitUpSubtitle) {
             VStack(alignment: .leading, spacing: 8) {
                 if let r = limitUpRecord {
+                    if let a = limitUpAnalysis, a.count > 0 {
+                        HStack(spacing: 8) {
+                            metricCell("累计涨停", "\(a.count) 次")
+                            metricCell("最高连板", a.maxBoards <= 1 ? "首板" : "\(a.maxBoards) 板")
+                        }
+                    }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 8)],
                               spacing: 8) {
                         metricCell("最近涨停", r.date)
@@ -456,10 +462,75 @@ extension StockDetailSheet {
                         metricCell("封板资金", StockFmt.turnover(r.sealFund / 10000))
                         metricCell("行业", r.industry.isEmpty ? "—" : r.industry)
                     }
-                    CaliberTip(text: "数据来自东财涨停池（收盘后抓取）。⚠ 「涨停原因」拿不到"
-                               + "（东财无公开报表、同花顺的该字段实测为空），所以这里给的是"
-                               + "结构化的「为什么涨」 —— 连板数 / N 天 M 板 / 首末封板时间 / "
-                               + "炸板次数 / 行业 / 封板资金。只展示、不进评分。",
+                    if let a = limitUpAnalysis, a.strength.count > 1 {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Text("涨停强度")
+                                    .font(AppFont.detailSmall)
+                                    .foregroundStyle(Tok.labelSecondary)
+                                Spacer(minLength: 8)
+                                Text("柱 = 封板资金 · 线 = 连板高度")
+                                    .font(AppFont.detailSmall)
+                                    .foregroundStyle(Tok.labelSecondary)
+                            }
+                            LimitUpStrengthCanvas(points: a.strength)
+                                .frame(height: 96)
+                            HStack {
+                                Text(a.strength.first?.date ?? "")
+                                Spacer()
+                                Text("近 \(a.strength.count) 次涨停")
+                                Spacer()
+                                Text(a.strength.last?.date ?? "")
+                            }
+                            .font(AppFont.detailSmall.monospacedDigit())
+                            .foregroundStyle(Tok.labelSecondary)
+                        }
+                        .padding(.top, 2)
+                    }
+                    if let a = limitUpAnalysis, !a.records.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("历史涨停记录")
+                                .font(AppFont.detailSmall)
+                                .foregroundStyle(Tok.labelSecondary)
+                            ForEach(Array(a.records.suffix(8).reversed()), id: \.date) { rec in
+                                HStack(spacing: 8) {
+                                    Text(rec.date)
+                                        .font(AppFont.detailSmall.monospacedDigit())
+                                        .foregroundStyle(Tok.label)
+                                    Text(rec.streakText)
+                                        .font(AppFont.detailSmall)
+                                        .foregroundStyle(Tok.labelSecondary)
+                                    Spacer(minLength: 8)
+                                    Text("封单 \(StockFmt.turnover(rec.sealFund / 10000))")
+                                        .font(AppFont.detailSmall.monospacedDigit())
+                                        .foregroundStyle(Tok.labelSecondary)
+                                    if rec.brokenCount > 0 {
+                                        Text("炸 \(rec.brokenCount)")
+                                            .font(AppFont.detailSmall)
+                                            .foregroundStyle(Sem.warn)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let reason = limitUpReason, !reason.reason.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("涨停原因 · 同花顺")
+                                .font(AppFont.detailSmall)
+                                .foregroundStyle(Tok.labelSecondary)
+                            Text(reason.reason)
+                                .font(AppFont.detail)
+                                .foregroundStyle(Tok.label)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else if limitUpReasonLoading {
+                        Text("涨停原因补齐中…")
+                            .font(AppFont.detailSmall)
+                            .foregroundStyle(Tok.labelSecondary)
+                    }
+                    CaliberTip(text: "结构字段来自东财涨停池（收盘后抓取）；涨停原因来自同花顺涨停池，"
+                               + "按代码补齐（不替代家数 / 不改东财口径）。涨停原因取自同花顺公开涨停复盘，"
+                               + "未覆盖到的日期显示为空。只展示、不进评分。",
                                title: "涨停池口径")
                 } else {
                     // ⚠ 不用 `**`：这一句带插值，虽然仍走 LocalizedStringKey，但为免踩
@@ -483,12 +554,29 @@ extension StockDetailSheet {
     /// 那个是主线程专用的共享连接，而本 Store 的读要能从任意线程调（调度任务也在用）。
     func loadLimitUp() async {
         let targetCode = code
-        let (covered, record) = await Task.detached(priority: .userInitiated) {
-            (LimitUpPoolStore.days().count, LimitUpPoolStore.latestRecord(code: targetCode))
+        let (covered, record, all) = await Task.detached(priority: .userInitiated) {
+            (LimitUpPoolStore.days().count,
+             LimitUpPoolStore.latestRecord(code: targetCode),
+             LimitUpPoolStore.allRecords(code: targetCode))
         }.value
         guard !Task.isCancelled, targetCode == code else { return }
         limitUpCoveredDays = covered
         limitUpRecord = record
+        limitUpAnalysis = LimitUpAnalysis(records: all)
+        // 有最近涨停记录 → 按代码到同花顺涨停池补齐「涨停原因」（不落库、不替代东财家数）
+        limitUpReason = nil
+        guard let record else {
+            limitUpReasonLoading = false
+            return
+        }
+        limitUpReasonLoading = true
+        let day = record.date
+        let fetched = await Task.detached(priority: .utility) {
+            LimitUpReasonSource.fetch(date: day)?[targetCode]
+        }.value
+        guard !Task.isCancelled, targetCode == code else { return }
+        limitUpReason = fetched
+        limitUpReasonLoading = false
     }
 
     // MARK: 回撤风险
@@ -553,5 +641,39 @@ extension StockDetailSheet {
             + "⚠ 与「距高点」「不是同一个量」 —— 那个量下跌侧（防接刀），这个量上涨侧（防追高）；"
             + "一只就在最高点的票可能已经涨了 300%。"
             + "⚠ 本卡仅作风险提示展示，不参与筛选；方向尚未标定，仅供参考。"
+    }
+}
+
+// MARK: - 涨停强度 Canvas（封板资金柱 + 连板高度线）
+
+private struct LimitUpStrengthCanvas: View {
+    let points: [LimitUpStrengthPoint]
+
+    var body: some View {
+        Canvas { context, size in
+            guard !points.isEmpty, size.width > 8, size.height > 8 else { return }
+            let maxSeal = max(points.map(\.sealFund).max() ?? 0, 1)
+            let maxBoards = Double(max(points.map(\.boards).max() ?? 1, 1))
+            let slot = size.width / CGFloat(points.count)
+            let barW = max(4, min(18, slot * 0.55))
+            var line = Path()
+            for (i, p) in points.enumerated() {
+                let cx = slot * (CGFloat(i) + 0.5)
+                let h = max(2, size.height * CGFloat(p.sealFund / maxSeal))
+                let rect = CGRect(x: cx - barW / 2, y: size.height - h, width: barW, height: h)
+                context.fill(Path(roundedRect: rect, cornerRadius: 2), with: .color(Sem.upGraph))
+                let y = size.height * CGFloat(1 - Double(p.boards) / maxBoards)
+                let pt = CGPoint(x: cx, y: y)
+                if i == 0 { line.move(to: pt) } else { line.addLine(to: pt) }
+            }
+            context.stroke(line, with: .color(Sem.info),
+                           style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+            for (i, p) in points.enumerated() {
+                let cx = slot * (CGFloat(i) + 0.5)
+                let y = size.height * CGFloat(1 - Double(p.boards) / maxBoards)
+                let dot = Path(ellipseIn: CGRect(x: cx - 2.5, y: y - 2.5, width: 5, height: 5))
+                context.fill(dot, with: .color(Sem.info))
+            }
+        }
     }
 }

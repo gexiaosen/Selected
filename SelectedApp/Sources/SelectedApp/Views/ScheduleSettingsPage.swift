@@ -25,7 +25,7 @@ struct ScheduleSettingsPage: View {
     @State private var launchError: String?
 
     var body: some View {
-        Card("自动化", subtitle: "开关即时生效 · 任务时刻看主窗口左下角「调度」栏") {
+        Card("自动化") {
             VStack(alignment: .leading, spacing: 16) {
                 toggles
                 HStack(spacing: 6) {
@@ -49,14 +49,14 @@ struct ScheduleSettingsPage: View {
     private var toggles: some View {
         VStack(alignment: .leading, spacing: 12) {
             toggleRow(title: "自动调度",
-                      note: "收盘后 4 项数据任务：板块热度、ETF 轮动、涨停池、指标快照",
+                      note: "收盘后自动更新板块 / 轮动 / 涨停 / 指标",
                       isOn: Binding(get: { scheduler.schedulerEnabled },
                                     set: { scheduler.schedulerEnabled = $0 }),
                       disabled: false,
                       help: "关掉后所有任务只保留手动入口，调度器不再按时唤醒")
             Divider()
             toggleRow(title: "开机 / 登录后自动启动",
-                      note: launchError ?? "App 没运行，这一页列的时刻都不会发生",
+                      note: launchError ?? "",
                       isOn: Binding(
                         get: { launchEnabled },
                         set: { on in
@@ -79,10 +79,12 @@ struct ScheduleSettingsPage: View {
                 .disabled(disabled)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.callout.weight(.semibold))
-                Text(note)
-                    .font(.caption)
-                    .foregroundStyle(launchError != nil && title.contains("开机") ? Sem.warn : .secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                if !note.isEmpty {
+                    Text(note)
+                        .font(.caption)
+                        .foregroundStyle(launchError != nil && title.contains("开机") ? Sem.warn : .secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: 0)
         }

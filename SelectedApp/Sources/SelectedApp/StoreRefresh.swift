@@ -62,8 +62,9 @@ extension Store {
 
         // 板块热度 / 昨涨停表现（同为按日直读，毫秒级）
         loadBoardHeat()
-        // ETF 轮动：最新信号 + 覆盖概况（只读小查询，回测在页面按需后台算）
-        loadEtfRotation()
+        // ETF 轮动：只读摘要（rot_signals 小表）；覆盖统计 / 最新收盘会扫 32 万行 rot_bars，
+        // 留给 ETF 轮动页按需调 loadEtfRotationDetails()，不进全局 refresh 主线程路径。
+        loadEtfRotationSummary()
         // 指标快照：库级新鲜度三件套（毫秒级，只读不抓）
         loadIndicatorSnapshot()
 

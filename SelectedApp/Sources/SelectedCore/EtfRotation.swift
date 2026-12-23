@@ -278,6 +278,7 @@ public enum EtfRotation {
         let symbol: String
         let open: [Double?]
         let close: [Double?]
+        let amount: [Double?]
     }
 
     struct TargetResult {
@@ -296,20 +297,31 @@ public enum EtfRotation {
     ///
     /// - Parameter asOf: 截止日（含）；nil = 用基准日历的最后一天。
     /// - Returns: 数据不足（缺沪深300ETF / 国债ETF / 日历为空）时返回 nil。
-    public static func computeSignal(bars: [String: [EtfRotationBar]], asOf: String? = nil) -> EtfRotationSignal? {
+    public static func computeSignal(bars: [String: [EtfRotationBar]], asOf: String? = nil,
+                                     universe: [EtfRotationUniverseItem]? = nil) -> EtfRotationSignal? {
         let benchAll = (bars[EtfRotationPool.benchmark.symbol] ?? []).sorted { $0.day < $1.day }
         let bench = asOf.map { cut in benchAll.filter { $0.day <= cut } } ?? benchAll
         guard !bench.isEmpty else { return nil }
         let cal = bench.map(\.day)
         guard let defenseBars = bars[EtfRotationPool.defense.symbol], !defenseBars.isEmpty else { return nil }
 
+        let dynamicUniverse: [EtfRotationUniverseItem]? = (universe?.isEmpty == false) ? universe : nil
+        var symbols = Set(EtfRotationPool.all.map(\.symbol))
+        symbols.insert(EtfRotationPool.benchmark.symbol)
+        symbols.insert(EtfRotationPool.defense.symbol)
+        if let dynamicUniverse { symbols.formUnion(dynamicUniverse.map(\.symbol)) }
         var aligned: [String: AlignedSeries] = [:]
-        for item in EtfRotationPool.all {
-            aligned[item.symbol] = align(bars[item.symbol] ?? [], cal)
+        for symbol in symbols {
+            aligned[symbol] = align(bars[symbol] ?? [], cal)
         }
         let i = cal.count - 1
-        let t = target(at: i, aligned: aligned)
         let date = cal[i]
+        let t: TargetResult
+        if let dynamicUniverse {
+            t = targetDynamic(at: i, aligned: aligned, universe: dynamicUniverse, day: date)
+        } else {
+            t = target(at: i, aligned: aligned)
+        }
         let picks = t.picks
         let equityWeight = picks.reduce(0.0) { $0 + $1.weight }
         let defenseWeight = t.weights[EtfRotationPool.defense.symbol] ?? 0
@@ -339,16 +351,50 @@ public enum EtfRotation {
 
     // MARK: - 回测
 
-    /// 周频回测（起点 2018-01-02，单边成本万 0.8）。
+    /// 周频回测（起点 2018-01-02；默认基金佣金万 0.8、免5）。
     ///
     /// - Returns: 数据不足（不足 2 个交易日或基准缺失）时返回 nil。
     public static func backtest(bars: [String: [EtfRotationBar]]) -> EtfRotationBacktest? {
+        backtestImpl(bars: bars, universe: nil, fees: TradingFeeSettings())
+    }
+
+    /// 周频回测（显式传入费率设置）
+    public static func backtest(bars: [String: [EtfRotationBar]],
+                                fees: TradingFeeSettings) -> EtfRotationBacktest? {
+        backtestImpl(bars: bars, universe: nil, fees: fees)
+    }
+
+    /// 动态标的池回测：每个交易日按「上市满 60 日 + 20 日均额≥5000 万 + 同指数留最流动」筛候选。
+    public static func backtest(bars: [String: [EtfRotationBar]],
+                                universe: [EtfRotationUniverseItem]) -> EtfRotationBacktest? {
+        backtestImpl(bars: bars, universe: universe.isEmpty ? nil : universe,
+                     fees: TradingFeeSettings())
+    }
+
+    /// 动态标的池回测（显式传入费率设置）
+    public static func backtest(bars: [String: [EtfRotationBar]],
+                                universe: [EtfRotationUniverseItem],
+                                fees: TradingFeeSettings) -> EtfRotationBacktest? {
+        backtestImpl(bars: bars, universe: universe.isEmpty ? nil : universe, fees: fees)
+    }
+
+    private static func backtestImpl(bars: [String: [EtfRotationBar]],
+                                     universe: [EtfRotationUniverseItem]?,
+                                     fees rawFees: TradingFeeSettings) -> EtfRotationBacktest? {
+        let fees = rawFees.validated()
+        let backtestCapital = max(1_000, fees.backtestCapital)
+        let holdingDaily = fees.fundHoldingAnnualPct > 0
+            ? fees.fundHoldingAnnualPct / 100 / 252 : 0
         let benchBars = (bars[EtfRotationPool.benchmark.symbol] ?? []).sorted { $0.day < $1.day }
         let cal = benchBars.map(\.day)
         guard cal.count > 1 else { return nil }
+        var symbols = Set(EtfRotationPool.all.map(\.symbol))
+        symbols.insert(EtfRotationPool.benchmark.symbol)
+        symbols.insert(EtfRotationPool.defense.symbol)
+        if let universe { symbols.formUnion(universe.map(\.symbol)) }
         var aligned: [String: AlignedSeries] = [:]
-        for item in EtfRotationPool.all {
-            aligned[item.symbol] = align(bars[item.symbol] ?? [], cal)
+        for symbol in symbols {
+            aligned[symbol] = align(bars[symbol] ?? [], cal)
         }
         guard let startIdx = cal.firstIndex(where: { $0 >= EtfRotationRule.backtestStart }),
               startIdx < cal.count - 1 else { return nil }
@@ -368,7 +414,6 @@ public enum EtfRotation {
         var curve: [EtfRotationBacktest.Point] = [.init(date: cal[startIdx], nav: 1.0)]
         var weeks: [EtfRotationBacktest.Week] = []
         var turns: [Double] = []
-        let cost = EtfRotationRule.cost
 
         for i in (startIdx + 1)..<cal.count {
             if let p = pending, p.execIndex == i {
@@ -384,6 +429,9 @@ public enum EtfRotation {
                 }
                 let cash = max(0.0, 1.0 - weights.values.reduce(0, +))
                 let tot = sumDrift + cash
+                // 隔夜跳空：旧持仓按前收→今开的真实变动先计入净值，再计换手成本。
+                // （之前漏乘 tot，等于把每个调仓周的隔夜涨跌都丢掉，回测净值会虚高。）
+                nav *= tot
                 var normDrift: [String: Double] = [:]
                 if tot > 0 { for (k, v) in drift { normDrift[k] = v / tot } }
                 let keys = Set(tgt.keys).union(normDrift.keys)
@@ -393,7 +441,18 @@ public enum EtfRotation {
                 }
                 turnover2 += abs(cash / max(tot, .leastNonzeroMagnitude)
                                  - (1.0 - tgt.values.reduce(0, +)))
-                nav *= (1 - turnover2 * cost)
+                // 佣金按每笔成交金额 × 费率、再取最低佣金（免5 时不设下限）。
+                // 最低佣金是绝对金额：用回测本金折算，避免直接乘权重换手率漏掉小额账户的 1/2/5 元下限。
+                if fees.fund.rateWan > 0 || fees.fund.minFee > 0 {
+                    let portfolioValue = nav * backtestCapital
+                    var feeYuan = 0.0
+                    for k in keys {
+                        let delta = abs((tgt[k] ?? 0) - (normDrift[k] ?? 0))
+                        guard delta > 1e-12 else { continue }
+                        feeYuan += fees.fund.fee(forAmount: delta * portfolioValue)
+                    }
+                    if feeYuan > 0 { nav -= feeYuan / backtestCapital }
+                }
                 turns.append(turnover2 / 2)
                 weights = tgt
                 pending = nil
@@ -422,9 +481,17 @@ public enum EtfRotation {
                     if tt > 0 { for (k, v) in dr { weights[k] = v / tt } }
                 }
             }
+            if holdingDaily > 0 && !weights.isEmpty {
+                nav *= (1 - holdingDaily)
+            }
             curve.append(.init(date: cal[i], nav: nav))
             if rebalanceDays.contains(i) {
-                let t = target(at: i, aligned: aligned)
+                let t: TargetResult
+                if let universe {
+                    t = targetDynamic(at: i, aligned: aligned, universe: universe, day: cal[i])
+                } else {
+                    t = target(at: i, aligned: aligned)
+                }
                 pending = (i + 1, t)
                 let eqWeight = t.picks.reduce(0.0) { $0 + $1.weight }
                 let defWeight = t.weights[EtfRotationPool.defense.symbol] ?? 0
@@ -514,6 +581,80 @@ public enum EtfRotation {
                             defenseClose: aligned[EtfRotationPool.defense.symbol]?.close[i] ?? 0)
     }
 
+    /// 动态池目标组合：闸门/动量/波动率目标与 v1.0 相同，候选先经流动性 + 同指数去重。
+    static func targetDynamic(at i: Int, aligned: [String: AlignedSeries],
+                              universe: [EtfRotationUniverseItem], day: String) -> TargetResult {
+        guard let bench = aligned[EtfRotationPool.benchmark.symbol],
+              i < bench.close.count, let bc = bench.close[i] else {
+            return TargetResult(weights: [EtfRotationPool.defense.symbol: 1.0],
+                                gateOn: false, shClose: 0, shMA: 0, sigma: nil, picks: [],
+                                defenseClose: aligned[EtfRotationPool.defense.symbol]?.close[i] ?? 0)
+        }
+        var ma: Double?
+        if i + 1 >= EtfRotationRule.gateWindow {
+            var sum = 0.0
+            var ok = true
+            for k in (i - EtfRotationRule.gateWindow + 1)...i {
+                if let c = bench.close[k] { sum += c } else { ok = false; break }
+            }
+            if ok { ma = sum / Double(EtfRotationRule.gateWindow) }
+        }
+        let gateOn: Bool
+        if let ma, bc >= ma { gateOn = true } else { gateOn = false }
+        let defenseClose = aligned[EtfRotationPool.defense.symbol]?.close[i] ?? 0
+        guard gateOn else {
+            return TargetResult(weights: [EtfRotationPool.defense.symbol: 1.0],
+                                gateOn: false, shClose: bc, shMA: ma ?? 0, sigma: nil, picks: [],
+                                defenseClose: defenseClose)
+        }
+
+        let eligible = EtfRotationUniverseRules.eligibleByIndex(
+            universe: universe, aligned: aligned, at: i, day: day)
+        var scored: [(m: Double, symbol: String)] = []
+        for (symbol, _) in eligible {
+            guard let a = aligned[symbol], i >= EtfRotationRule.lookback,
+                  let c = a.close[i], let c0 = a.close[i - EtfRotationRule.lookback], c0 > 0 else { continue }
+            scored.append((c / c0 - 1, symbol))
+        }
+        scored.sort { $0.m != $1.m ? $0.m > $1.m : $0.symbol > $1.symbol }
+        let sel = Array(scored.prefix(EtfRotationRule.topN))
+        guard !sel.isEmpty else {
+            return TargetResult(weights: [EtfRotationPool.defense.symbol: 1.0],
+                                gateOn: true, shClose: bc, shMA: ma ?? 0, sigma: nil, picks: [],
+                                defenseClose: defenseClose)
+        }
+
+        var vols: [Double] = []
+        var valid: [(m: Double, symbol: String)] = []
+        for s in sel {
+            guard let a = aligned[s.symbol], let v = vol20(a, i) else { continue }
+            vols.append(v)
+            valid.append(s)
+        }
+        guard !valid.isEmpty else {
+            return TargetResult(weights: [EtfRotationPool.defense.symbol: 1.0],
+                                gateOn: true, shClose: bc, shMA: ma ?? 0, sigma: nil, picks: [],
+                                defenseClose: defenseClose)
+        }
+        let sigma = vols.reduce(0, +) / Double(vols.count)
+        let scale = sigma > 0 ? min(1.0, EtfRotationRule.targetVol / sigma) : 1.0
+        var names: [String: String] = [:]
+        for item in universe { names[item.symbol] = item.name }
+        var weights: [String: Double] = [:]
+        var picks: [EtfRotationSignal.Pick] = []
+        for s in valid {
+            let w = scale / Double(valid.count)
+            weights[s.symbol] = w
+            let px = aligned[s.symbol]?.close[i] ?? 0
+            picks.append(.init(symbol: s.symbol, name: names[s.symbol] ?? EtfRotationPool.name(s.symbol),
+                               momentumPct: round2(s.m * 100), weight: w, close: px))
+        }
+        let defenseWeight = scale < 1.0 ? 1.0 - scale : 0.0
+        if defenseWeight > 0 { weights[EtfRotationPool.defense.symbol] = defenseWeight }
+        return TargetResult(weights: weights, gateOn: true, shClose: bc, shMA: ma ?? 0,
+                            sigma: sigma, picks: picks, defenseClose: defenseClose)
+    }
+
     /// 20 日年化波动（日收益**样本**标准差 × √252；与 Python `statistics.stdev` 同口径）
     static func vol20(_ a: AlignedSeries, _ i: Int) -> Double? {
         guard i >= EtfRotationRule.volWindow else { return nil }
@@ -535,25 +676,28 @@ public enum EtfRotation {
         return sqrt(ss / Double(xs.count - 1))
     }
 
-    /// 对齐到基准日历：缺失日按前收盘前向填充（上市前为 nil）
+    /// 对齐到基准日历：缺失日按前收盘前向填充（上市前为 nil）；成交额缺失日记 0。
     static func align(_ bars: [EtfRotationBar], _ cal: [String]) -> AlignedSeries {
         var byDay: [String: EtfRotationBar] = [:]
         byDay.reserveCapacity(bars.count)
         for b in bars { byDay[b.day] = b }
         var opens = [Double?](repeating: nil, count: cal.count)
         var closes = [Double?](repeating: nil, count: cal.count)
+        var amounts = [Double?](repeating: nil, count: cal.count)
         var last: Double?
         for (i, day) in cal.enumerated() {
             if let b = byDay[day] {
                 opens[i] = b.open
                 closes[i] = b.close
+                amounts[i] = b.amount
                 last = b.close
             } else if let l = last {
                 opens[i] = l
                 closes[i] = l
+                amounts[i] = 0.0
             }
         }
-        return AlignedSeries(symbol: "", open: opens, close: closes)
+        return AlignedSeries(symbol: "", open: opens, close: closes, amount: amounts)
     }
 
     static func isoWeekKey(_ day: String) -> Int {

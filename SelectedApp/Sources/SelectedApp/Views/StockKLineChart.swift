@@ -32,6 +32,11 @@ struct StockKLineChart: View {
     /// 调用方实测到的**图表区宽度**（pt）。分时用它现算 240 槽的槽宽。
     /// 0 = 还没量到 ⇒ 回落到旧常量那一档（调用方本来就在 `chartWidth == 0` 时走骨架屏）。
     var chartWidth: CGFloat = 0
+    /// 叠加 BOLL(20,2) 布林带（对齐爱盯盘；仅 K 线周期可用）
+    var showBoll: Bool = false
+    /// 当前勾选显示的均线（市面常用 MA5 / MA10 / MA20 / MA60 / MA120 / MA250）。
+    /// 未勾选的不创建指标 → 不画线、不参与图例、不参与 Y 轴范围。
+    var selectedMAs: [KLineMA] = KLineMA.loadSelection()
 
     init(items: [KLineItem], minute: [MinutePoint], period: KLinePeriod,
          code: String = "",
@@ -39,6 +44,8 @@ struct StockKLineChart: View {
          hasMoreEarlier: Bool = false,
          initialCandleWidth: CGFloat? = nil,
          chartWidth: CGFloat = 0,
+         showBoll: Bool = false,
+         selectedMAs: [KLineMA] = KLineMA.loadSelection(),
          onLoadEarlier: (() -> Void)? = nil) {
         self.items = items
         self.minute = minute
@@ -48,6 +55,8 @@ struct StockKLineChart: View {
         self.hasMoreEarlier = hasMoreEarlier
         self.initialCandleWidth = initialCandleWidth
         self.chartWidth = chartWidth
+        self.showBoll = showBoll
+        self.selectedMAs = selectedMAs
         self.onLoadEarlier = onLoadEarlier
     }
 
@@ -59,6 +68,11 @@ struct StockKLineChart: View {
     private static let dayWithYearFmt = ChinaTime.formatter("yyyy-MM-dd")
     private static let monthFmt = ChinaTime.formatter("yy-MM")
     private static let timeFmt = ChinaTime.formatter("HH:mm")
+    private static let yearFmt = ChinaTime.formatter("yyyy")
+    private static let dayTimeFmt = ChinaTime.formatter("MM-dd HH:mm")
+    /// 五日分时 5 个交易日 × 240 槽
+    private static let fiveDaySessions = 5
+    private static let fiveDaySlots = fiveDaySessions * minuteSlots
     /// 解析 `yyyy-MM-dd` 走 `ChinaTime.parseDay`（同源，见上）
     private static func parseDay(_ s: String) -> Date? { ChinaTime.parseDay(s) }
 
@@ -89,6 +103,13 @@ struct StockKLineChart: View {
         return calendar.date(from: c)?.timeIntervalSince1970 ?? 0
     }
 
+    /// 五日分时槽位时间戳（按交易日 + 槽位生成，保证严格递增）
+    private static func fiveDayTime(date: String, slot: Int, calendar: Calendar) -> Double {
+        guard let base = parseDay(date) else { return Double(slot) * 60 }
+        let mins = slot < 120 ? 570 + slot : 780 + (slot - 120)
+        return base.timeIntervalSince1970 + Double(mins * 60)
+    }
+
     /// 分时图固定时间轴刻度（每半小时；午休交界合并标注）
     private static let minuteLabels: [(index: Int, text: String)] = [
         (0, "09:30"), (30, "10:00"), (60, "10:30"), (90, "11:00"),
@@ -117,6 +138,37 @@ struct StockKLineChart: View {
     /// 没量到宽度时的兜底（= 640 详情窗、无右列那一档）
     private static let legacyMinuteSlotWidth: CGFloat = 524.0 / 240 - 1   // 减 spacing 1
 
+    /// K 线时间戳：日/周/月/年只到天；分钟 K 带 "HH:mm" 时叠加到当日秒数。
+    private static func candleTime(_ raw: String) -> Double {
+        guard let day = parseDay(String(raw.prefix(10))) else { return 0 }
+        guard raw.count >= 16, let hm = raw.split(separator: " ").last else {
+            return day.timeIntervalSince1970
+        }
+        let parts = hm.split(separator: ":")
+        guard parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]) else {
+            return day.timeIntervalSince1970
+        }
+        return day.timeIntervalSince1970 + Double(h * 3600 + m * 60)
+    }
+
+    private static func fiveDayDates(_ points: [MinutePoint]) -> [String] {
+        var out: [String] = []
+        for p in points {
+            guard let d = p.date, !d.isEmpty else { continue }
+            if !out.contains(d) { out.append(d) }
+            if out.count >= fiveDaySessions { break }
+        }
+        return out
+    }
+
+    /// 五日分时槽宽：与分时同样的「按实测绘图区宽度铺满」思路，但 1200 槽走自适应压缩。
+    static func fiveDaySlotWidth(chartWidth: CGFloat) -> CGFloat {
+        guard chartWidth > yAxisColumnWidth + 40 else { return 0.28 }
+        return ChartZoomMath.fitCandleWidth(count: fiveDaySlots,
+                                            viewportWidth: chartWidth - yAxisColumnWidth,
+                                            configuredSpacing: 2, adaptive: true)
+    }
+
     /// CandleData 转换：K 线直接映射；分时填入固定 240 槽（空槽占位，折线自动跳过）
     ///
     /// ⚠⚠ 分时的 `open` **不是开盘价**，而是"**本分钟的涨跌基准**"（上一分钟价；首根用昨收）：
@@ -126,6 +178,35 @@ struct StockKLineChart: View {
     ///   两个消费方都自动得到正确方向，且**不必改库**。
     ///   ⚠ 折线读的是 `close`、Y 轴区间读 `high/low`，都不受影响（见 `MinuteLines`）。
     private var candles: [CandleData] {
+        if period == .fiveDay {
+            let cal = ChinaTime.calendar
+            let dates = Self.fiveDayDates(minute)
+            var slots = [CandleData?](repeating: nil, count: Self.fiveDaySlots)
+            var refPrice: Double? = nil
+            for p in minute {
+                guard let date = p.date, let dayIdx = dates.firstIndex(of: date),
+                      dayIdx < Self.fiveDaySessions,
+                      let slot = Self.minuteSlot(p.time) else { continue }
+                let idx = dayIdx * Self.minuteSlots + slot
+                slots[idx] = CandleData(
+                    time: Self.fiveDayTime(date: date, slot: slot, calendar: cal),
+                    open: refPrice ?? p.price, close: p.price,
+                    high: p.price, low: p.price,
+                    volume: p.volume, amount: p.amount, avgPrice: p.avgPrice
+                )
+                refPrice = p.price
+            }
+            return (0..<Self.fiveDaySlots).map { i in
+                if let v = slots[i] { return v }
+                let dayIdx = i / Self.minuteSlots
+                let date = dates.isEmpty ? ChinaTime.day()
+                    : dates[min(dayIdx, dates.count - 1)]
+                return CandleData(
+                    time: Self.fiveDayTime(date: date, slot: i % Self.minuteSlots, calendar: cal),
+                    open: 0, close: 0, high: 0, low: 0, volume: 0
+                )
+            }
+        }
         if period == .minute {
             let cal = ChinaTime.calendar
             let comps = cal.dateComponents([.year, .month, .day], from: Date())
@@ -161,7 +242,7 @@ struct StockKLineChart: View {
         }
         return items.map {
             CandleData(
-                time: Self.parseDay($0.date)?.timeIntervalSince1970 ?? 0,
+                time: Self.candleTime($0.date),
                 open: $0.open, close: $0.close, high: $0.high, low: $0.low,
                 volume: $0.volume, amount: $0.amount
             )
@@ -187,7 +268,7 @@ struct StockKLineChart: View {
     /// 即便加载 1500+ 根历史也能缩到恰好铺满视口，同时不会出现"内容比视口窄、右边半屏空白"。
     /// 分时禁缩放（isZoomable=false），range 仅作形式参数，实际宽度由 `minuteSlotWidth` 决定。
     private var candleWidthRange: ClosedRange<CGFloat> {
-        period == .minute ? 0.3...2.7 : 0.1...20
+        period.isTrend ? 0.1...2.7 : 0.1...20
     }
 
     /// K 线首屏单根宽度（pt）：与既有观感一致（约 50 根一屏），
@@ -200,6 +281,16 @@ struct StockKLineChart: View {
         // 图例会显示「Vol:」而不是「额:」，含义仍然可辨。
         let useAmount = ChartSubPlot(rawValue: subPlotRaw) == .amount
             && data.contains { $0.amount > 0 }
+        // 期货 / 外汇等数据源没有成交量与成交额：不要画一块恒为 0 的空副图，直接收起。
+        let hasVolume = data.contains { $0.volume > 0 || $0.amount > 0 }
+        let secondary: [any Content] = hasVolume ? [
+            // 刻度/图例用紧凑格式（X万 / X亿）—— 原样输出 21619.00 又长又难读
+            VolumeIndicator(positiveCandleColor: Sem.up, negativeCandleColor: Sem.down,
+                            valueFormatter: { StockFmt.volumeCompact($0) },
+                            // 副图刻度默认 .black，深色下会看不见
+                            yAxisLabelColor: .secondary,
+                            usesAmount: useAmount)
+        ] : []
         if data.isEmpty {
             VStack(spacing: 8) {
                 Image(systemName: "chart.bar.xaxis.ascending")
@@ -218,8 +309,10 @@ struct StockKLineChart: View {
                     //   —— 见 `initialCandleWidth` 属性的说明（这是"打开时不跳"的关键）
                     initialCandleWidth: period == .minute
                         ? Self.minuteSlotWidth(chartWidth: chartWidth)
-                        : (initialCandleWidth ?? Self.kLineInitialCandleWidth),
-                    isZoomable: period != .minute,   // 分时禁缩放
+                        : (period == .fiveDay
+                           ? Self.fiveDaySlotWidth(chartWidth: chartWidth)
+                           : (initialCandleWidth ?? Self.kLineInitialCandleWidth)),
+                    isZoomable: !period.isTrend,   // 分时/五日禁缩放
                     candleSpacing: period == .minute ? 1 : 2,
                     // K 线启用自适应间距：缩小时间距同步压缩，「缩到最小 = 全部已加载历史正好铺满一屏」才能成立；
                     // 分时禁用（240 槽须严格铺满）。
@@ -245,47 +338,53 @@ struct StockKLineChart: View {
                     ),
                     // 午休交界（上午末槽 119 与下午首槽 120 之间）竖虚线
                     // 颜色走 Tok.stroke：写死灰色在深色外观下与卡片底几乎无差 → 分隔线消失
-                    verticalSeparators: period == .minute ? [120] : [],
+                    verticalSeparators: period == .minute
+                        ? [120]
+                        : (period == .fiveDay
+                           ? [240, 480, 720, 960]
+                           : []),
                       verticalSeparatorColor: Tok.stroke,
                       // ⚠ 本项目不做读屏无障碍：这里不传 `chartAccessibilityLabel`。
                       //   图表库自带默认标签（「行情图表」）—— 那是 vendored 包的行为，要一并去掉得改包源码。
                       // 分时 Y 轴以昨收价对称（涨跌两侧视觉平衡，同花顺惯例）
-                    yAxisSymmetryAnchor: period == .minute ? previousClose : nil,
+                    yAxisSymmetryAnchor: period.isTrend ? previousClose : nil,
                     // 昨收参考线（分时）：明显区别于网格线的中性色虚线（不画最新价线，胶囊保留）
-                    referenceLine: period == .minute && previousClose != nil
+                    referenceLine: period.isTrend && previousClose != nil
                         ? (value: previousClose!, color: Tok.stroke)
                         : nil,
                     // 最新价胶囊的红绿：分时按**相对昨收**判（A 股惯例），K 线沿用 `close >= open`
-                    latestPricePositive: period == .minute ? minuteLastPricePositive : nil,
-                    // 拖到最左边缘自动补齐更早历史；分时不需要（当日全天已在槽位里）
-                    hasMoreEarlier: period != .minute && hasMoreEarlier,
+                    latestPricePositive: period.isTrend ? minuteLastPricePositive : nil,
+                    // 拖到最左边缘自动补齐更早历史；分时/五日不需要（固定槽位）
+                    hasMoreEarlier: !period.isTrend && hasMoreEarlier,
                     onLoadEarlier: onLoadEarlier,
                     primaryContent: primaryContent,
-                    secondaryContent: [
-                        // 刻度/图例用紧凑格式（X万 / X亿）—— 原样输出 21619.00 又长又难读
-                        VolumeIndicator(positiveCandleColor: Sem.up, negativeCandleColor: Sem.down,
-                                        valueFormatter: { StockFmt.volumeCompact($0) },
-                                        // 副图刻度默认 .black，深色下会看不见
-                                        yAxisLabelColor: .secondary,
-                                        usesAmount: useAmount)
-                    ]
+                    secondaryContent: secondary
                 )
             }
         }
     }
 
     private var primaryContent: [any Content] {
-        // 分时：价格折线 + 均价线（VWAP 黄线）；K 线：蜡烛 + MA
-        if period == .minute {
+        // 分时/五日：价格折线 + 均价线（VWAP 黄线）；K 线：蜡烛 + MA + 可选 BOLL
+        if period.isTrend {
             return [MinuteLines(priceColor: minutePriceColor, avgColor: Tok.minuteAvg)]
         }
         let c = Candles(negativeCandleColor: Sem.down, positiveCandleColor: Sem.up)
-        // 均线显式给色（不再吃库默认 .yellow/.brown/.purple：白底看不清 / 深底看不见）
-        return [c, MAIndicator(periods: [
-            .init(value: 7, color: Tok.maShort),
-            .init(value: 25, color: Tok.maMid),
-            .init(value: 99, color: Tok.maLong),
-        ])]
+        // 蜡烛固定先画；均线只加入当前勾选的常用周期（未勾选=不创建指标，不显示图例/线/不参与 Y 轴）
+        // 均线颜色显式给色，避免库默认色在白底看不清 / 深底看不见。
+        var content: [any Content] = [c]
+        if !selectedMAs.isEmpty {
+            content.append(MAIndicator(periods: selectedMAs.map {
+                .init(value: $0.rawValue, color: $0.color)
+            }))
+        }
+        if showBoll {
+            content.append(AppBollContent(upColor: Sem.up, mbColor: Sem.brand, dnColor: Sem.down,
+                                          fillColor: Tok.tint(Sem.brand, .block),
+                                          labelFont: AppFont.micro, lineWidth: 0.9,
+                                          valueFormatter: { StockFmt.price($0, code: code) }))
+        }
+        return content
     }
 
     /// 分时价格线颜色：与最新价胶囊同一口径（相对昨收，红涨绿跌）。
@@ -308,6 +407,26 @@ struct StockKLineChart: View {
                 fixedLabels: Self.minuteLabels
             )
         }
+        if period == .fiveDay {
+            let dates = Self.fiveDayDates(minute)
+            let labels: [(index: Int, text: String)] = (0..<Self.fiveDaySessions).map { i in
+                let raw = dates.isEmpty ? "" : dates[min(i, dates.count - 1)]
+                let text = raw.count >= 10 ? String(raw.suffix(5)) : raw
+                return (i * Self.minuteSlots + 120, text)
+            }.filter { !$0.text.isEmpty }
+            return XAxis(
+                lineColor: Tok.hairline,
+                labelFont: AppFont.micro,
+                labelColor: .secondary,
+                fixedLabels: labels
+            )
+        }
+        let singleDayMinute: Bool = {
+            guard period.isMinuteBar, let first = items.first?.date, let last = items.last?.date else {
+                return false
+            }
+            return String(first.prefix(10)) == String(last.prefix(10))
+        }()
         return XAxis(
             lineColor: Tok.hairline,
             labelFont: AppFont.micro,
@@ -327,9 +446,151 @@ struct StockKLineChart: View {
                     else { return full }        // 本屏第一个刻度，或已与上一个刻度跨年
                     return Self.dayFmt.string(from: date)
                 case .monthly: return Self.monthFmt.string(from: date)
+                case .yearly: return Self.yearFmt.string(from: date)
+                case .m120, .m60, .m30, .m15, .m5, .m1:
+                    return singleDayMinute
+                        ? Self.timeFmt.string(from: date)
+                        : Self.dayTimeFmt.string(from: date)
                 case .minute: return Self.timeFmt.string(from: date)
+                case .fiveDay: return Self.dayFmt.string(from: date)
                 }
             }
         )
+    }
+}
+
+
+// MARK: - BOLL(20, 2) 叠加（本地实现，避免库内 TA-Lib 预热零值把 Y 轴拉到 0）
+
+/// 库里的 `BBIndicator` 直接吃 `TALib.BBANDS` 返回值；预热期以 0 占位，
+/// 图表库又用整段数据算 Y 轴 → 布林带上下一开，价格轴从 0 起、蜡烛被压成一条线。
+/// 这里改用 `VolatilityIndicators.bollingerBands`（预热为 nil、等长对齐）：
+/// 只按**可见区间**里的有效值算 min/max，绘制时跳过 nil，坐标轴保持正常价格区间。
+struct AppBollContent: Content {
+    let calculatingPeriod = 20
+    let bandwidth = 2.0
+    let upColor: Color
+    let mbColor: Color
+    let dnColor: Color
+    let fillColor: Color
+    let labelFont: Font
+    let lineWidth: CGFloat
+    let valueFormatter: (Double) -> String
+
+    /// 叠加层不参与主图 Y 轴缩放：开关 BOLL 时蜡烛图的价格区间、宽度和位置完全不变。
+    var includesInYBounds: Bool { false }
+    /// 淡色填充垫在蜡烛下方先画，避免遮盖蜡烛实体与影线。
+    var drawsBehindPrimary: Bool { true }
+
+    struct Values {
+        let upper: [Double?]
+        let middle: [Double?]
+        let lower: [Double?]
+    }
+
+    private struct Bar: OHLCBar {
+        let open: Double
+        let high: Double
+        let low: Double
+        let close: Double
+    }
+
+    func calculate(candlesInfo: CandlesInfo) -> CalculatedData {
+        let bars = candlesInfo.data.map {
+            Bar(open: $0.open, high: $0.high, low: $0.low, close: $0.close)
+        }
+        let series = VolatilityIndicators.bollingerBands(bars, period: calculatingPeriod,
+                                                          multiplier: bandwidth)
+        let start = max(0, candlesInfo.startIndex)
+        let end = min(candlesInfo.data.count, candlesInfo.endIndex)
+        var lo = Double.greatestFiniteMagnitude
+        var hi = -Double.greatestFiniteMagnitude
+        if start < end {
+            for i in start..<end {
+                if let c = Optional(candlesInfo.data[i].close), c > 0 {
+                    lo = min(lo, c); hi = max(hi, c)
+                }
+                for v in [series.upper[i], series.middle[i], series.lower[i]] {
+                    if let v {
+                        lo = min(lo, v); hi = max(hi, v)
+                    }
+                }
+            }
+        }
+        if lo > hi { lo = 0; hi = 1 }
+        return CalculatedData(min: lo, max: hi,
+                              values: Values(upper: series.upper, middle: series.middle, lower: series.lower))
+    }
+
+    func legend(candlesInfo: CandlesInfo, calculatedData: CalculatedData) -> [Text] {
+        guard let values = calculatedData.values as? Values else { return [] }
+        var idx = min(candlesInfo.endIndex, values.upper.count) - 1
+        while idx >= 0 && values.upper[idx] == nil { idx -= 1 }
+        let title = Text("BOLL(\(calculatingPeriod), \(String(format: "%.2f", bandwidth)))")
+            .font(labelFont).foregroundColor(mbColor)
+        guard idx >= 0, let u = values.upper[idx], let m = values.middle[idx], let l = values.lower[idx] else {
+            return [title]
+        }
+        return [
+            title,
+            Text("UP: \(valueFormatter(u))").font(labelFont).foregroundColor(upColor),
+            Text("MB: \(valueFormatter(m))").font(labelFont).foregroundColor(mbColor),
+            Text("DN: \(valueFormatter(l))").font(labelFont).foregroundColor(dnColor),
+        ]
+    }
+
+    func draw(contextInfo: ContextInfo, candlesInfo: CandlesInfo, calculatedData: CalculatedData) {
+        guard let values = calculatedData.values as? Values else { return }
+        var context = contextInfo.context
+        // 轨道可能短暂超出蜡烛价格区间（Y 轴只按蜡烛/均线定范围）：裁剪到主图可视区，避免压到图例/副图
+        context.clip(to: Path(contextInfo.visibleBounds))
+
+        // 布林通道淡色填充：上轨 → 右侧 → 下轨反向 → 闭合；预热期/缺口处断开分段
+        let count = min(values.upper.count, values.lower.count, candlesInfo.data.count)
+        let fill = channelFillPath(values: values, count: count, contextInfo: contextInfo)
+        context.fill(fill, with: .color(fillColor))
+
+        let bands: [([Double?], Color)] = [
+            (values.upper, upColor), (values.middle, mbColor), (values.lower, dnColor),
+        ]
+        for (band, color) in bands {
+            var path = Path()
+            var started = false
+            let bandCount = min(band.count, candlesInfo.data.count)
+            for i in 0..<bandCount {
+                guard let v = band[i] else { started = false; continue }
+                let pt = CGPoint(x: contextInfo.xCoordinate(for: i), y: contextInfo.yCoordinate(for: v))
+                if started { path.addLine(to: pt) } else { path.move(to: pt); started = true }
+            }
+            context.stroke(path, with: .color(color), lineWidth: lineWidth)
+        }
+    }
+
+    /// 上下轨之间的闭合带路径（连续有效段各自成面，不跨缺口连线）
+    private func channelFillPath(values: Values, count: Int, contextInfo: ContextInfo) -> Path {
+        var path = Path()
+        var upperPoints: [CGPoint] = []
+        var lowerPoints: [CGPoint] = []
+
+        func flush() {
+            defer { upperPoints.removeAll(keepingCapacity: true); lowerPoints.removeAll(keepingCapacity: true) }
+            guard upperPoints.count >= 2 else { return }
+            path.move(to: upperPoints[0])
+            for p in upperPoints.dropFirst() { path.addLine(to: p) }
+            for p in lowerPoints.reversed() { path.addLine(to: p) }
+            path.closeSubpath()
+        }
+
+        for i in 0..<count {
+            if let u = values.upper[i], let l = values.lower[i] {
+                let x = contextInfo.xCoordinate(for: i)
+                upperPoints.append(CGPoint(x: x, y: contextInfo.yCoordinate(for: u)))
+                lowerPoints.append(CGPoint(x: x, y: contextInfo.yCoordinate(for: l)))
+            } else {
+                flush()
+            }
+        }
+        flush()
+        return path
     }
 }

@@ -6,7 +6,7 @@ import SelectedCore
 extension SettingsView {
 
     var replayCard: some View {
-        Card("历史日K缓存", subtitle: "指标快照收盘后自动回写当日K线；仅首次或清空后需重新下载") {
+        Card("历史日K缓存") {
             VStack(alignment: .leading, spacing: 10) {
                 cacheStatus
                 actionRow
@@ -44,7 +44,7 @@ extension SettingsView {
                 Text("缓存为空 —— 先点下面的「下载日K缓存」")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Text("首次全市场约 5000 次请求 / 10–20 分钟；可随时取消。")
+            Text("首次下载约需 10–20 分钟，可随时取消")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

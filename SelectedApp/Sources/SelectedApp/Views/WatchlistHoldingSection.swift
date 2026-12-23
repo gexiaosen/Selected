@@ -68,30 +68,29 @@ extension WatchlistView {
                                 onSort: { toggleHoldingSort($0) })
             }
             HStack(spacing: 10) {
-                Menu {
-                    ForEach(HoldingColumn.allCases) { col in
-                        Button {
-                            toggleHoldingColumn(col)
-                        } label: {
-                            if holdingSelectedColumns.contains(col) {
-                                Label(col.title, systemImage: "checkmark")
-                            } else {
-                                Text(col.title)
-                            }
-                        }
-                    }
+                Button {
+                    showHoldingColumnSettings = true
                 } label: {
                     Image(systemName: "slider.horizontal.3")
                         .font(.callout)
                         .frame(width: 26, height: 26)
                         .background(Tok.chip, in: RoundedRectangle(cornerRadius: 6))
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("编辑表头：选择列表显示的指标列（\(holdingSelectedColumns.count)/\(HoldingColumn.allCases.count)）")
+                .buttonStyle(.plain)
+                .help("编辑表头：勾选 / 拖拽调整显示的指标列（\(holdingSelectedColumns.count)/\(HoldingColumn.allCases.count)）")
             }
             .frame(width: 62)
+            .popover(isPresented: $showHoldingColumnSettings, arrowEdge: .bottom) {
+                ColumnSettingsPopover(
+                    title: "持仓字段",
+                    selected: holdingOrderedColumns,
+                    all: HoldingColumn.allCases,
+                    label: { $0.title },
+                    isSelected: { holdingSelectedColumns.contains($0) },
+                    onToggle: { toggleHoldingColumn($0) },
+                    onReorder: { holdingColumnsRaw = HoldingColumn.encode($0) }
+                )
+            }
         }
         // 表头字号/颜色走 `TableMetrics`（与自选表头、共享表格同一套；
         // 原先这里自己写 `.caption2 + .secondary`，两张表表头字不一样大）
@@ -99,6 +98,8 @@ extension WatchlistView {
         .foregroundStyle(TableMetrics.headerColor)
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
+        // 表头铺满可用宽：与自选表头同一口径，避免内容按宽度居中后右侧留大片空白
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12)
     }
 
@@ -205,14 +206,14 @@ extension WatchlistView {
                 }
             }
             .frame(width: layout.priceWidth, alignment: WatchColumnLayout.priceAlignment)
-            // 动态指标列（自选指标 + 持仓专属）
+            // 动态指标列（自选指标 + 持仓专属）。
+            // ⚠ 与表头 `WatchHeaderCell` 共用同一枚列宽与对齐，不挂 `fixedSize`，严格同 x。
             ForEach(holdingOrderedColumns) { col in
                 Text(col.text(item: item, live: live))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(col.color(item: item, live: live))
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
-                    .fixedSize(horizontal: true, vertical: false)
                     .frame(width: layout.width(of: col), alignment: col.alignment)
             }
             // 末尾操作区：悬停显示「清仓」

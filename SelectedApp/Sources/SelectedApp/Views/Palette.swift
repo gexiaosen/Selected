@@ -39,7 +39,7 @@ enum SemKey: String, CaseIterable {
 
 /// 图表专用槽位（与语义色分家：均线是图形，对比度基准 3:1 而非 4.5:1）
 enum ChartKey: String, CaseIterable {
-    case maShort, maMid, maLong, minuteAvg
+    case maFast, maShort, maMid, maLong, ma120, ma250, minuteAvg
 }
 
 /// 图形档（比例条专用）的槽位。与 `SemKey` 分开是故意的：
@@ -99,13 +99,15 @@ enum ThemeColors {
 
     static func chart(_ k: ChartKey) -> Quad {
         switch k {
-        // 2026-12-15：均线原本是琥珀 / 砖红 / 紫灰 / 明黄四支互不相干的颜色，
-        // 和"墨 + 靛 + 涨红 + 跌绿"这套语言放在一张 K 线上像调色盘。
-        // 改成**同族明度梯度**：靛青（短）→ 雾蓝（中）→ 钛灰（长），
-        // 均价线留一支去饱和的琥珀（它属于分时图，不在 K 线上与均线打架）。
+        // 2026-12-23：K 线均线改为市面常用的 MA5 / MA10 / MA20 / MA60（另可选 MA120 / MA250），
+        // 颜色仍是低饱和的「琥珀 → 靛 → 梅紫 → 岩灰」同族梯度，避免彩度和涨跌红绿打架；
+        // 分时均价线沿用琥珀（分时图不与 K 线均线同屏）。
+        case .maFast:    return Quad(0xA8832E, 0xE0B75A, 0x7E5F1B, 0xF2CE7C)
         case .maShort:   return Quad(0x3E6491, 0x8FB0D8, 0x2A4A70, 0xB9CFE6)
-        case .maMid:     return Quad(0x7C8FA6, 0xB6C4D4, 0x5C6C7E, 0xD2DDE8)
-        case .maLong:    return Quad(0x9A9AA4, 0xC7C7D0, 0x74747E, 0xDDDDE4)
+        case .maMid:     return Quad(0x7D5191, 0xCDA4DA, 0x5C3A6D, 0xDDBEEC)
+        case .maLong:    return Quad(0x627482, 0xAABBC9, 0x465562, 0xCFDDE8)
+        case .ma120:     return Quad(0x2F7B76, 0x7CC8C3, 0x205C58, 0xA9E3DF)
+        case .ma250:     return Quad(0x8A6F4D, 0xD3B489, 0x684F34, 0xEAD3B0)
         case .minuteAvg: return Quad(0xA8832E, 0xE0B75A, 0x7E5F1B, 0xF2CE7C)
         }
     }

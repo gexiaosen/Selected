@@ -49,12 +49,18 @@ private struct EtfCardSurface: ViewModifier {
 //   ④ 中证500 ⑤ 中证1000（中盘 / 小盘基准）⑥ 中证800（大中盘合并）
 //   ⑦ 创业板指 ⑧ 创业板50 ⑨ 科创50（成长板块）⑩ 深证100 ⑪ 上证180 ⑫ 上证综指
 //   ⑬ 上证180金融（单一行业，垫底）
-struct EtfIndexCards: View {
+struct EtfIndexCards: View, Equatable {
     let rows: [EtfRow]
     let settings: EtfSettings
     let isLive: Bool
     let selection: String?
     let onSelect: (String?) -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.rows == rhs.rows && lhs.settings == rhs.settings
+            && lhs.isLive == rhs.isLive && lhs.selection == rhs.selection
+        // onSelect 闭包捕获的是父级稳定的筛选动作，不参与比对
+    }
 
     private static let authority = [
         "沪深300", "上证50", "中证A500", "中证500", "中证1000", "中证800",
@@ -723,21 +729,34 @@ struct EtfGroupPanel: View {
     let settings: EtfSettings
     let isLive: Bool
 
-    private var values: [Double] {
-        rows.compactMap { EtfHitRule.ratio($0, isLive: isLive) }
+    /// 倍数分档直方图的一档
+    private struct Bucket: Equatable {
+        let label: String
+        let count: Int
     }
 
-    private var hits: Int {
-        rows.filter { EtfHitRule.isHit($0, settings: settings, isLive: isLive) }.count
+    /// 组内画像：一遍扫完清单聚合出全部指标，避免 body 每次重算都七趟过滤 / 归约
+    private struct Stats: Equatable {
+        var values: [Double]
+        var hits: Int
+        var ups: Int
+        var downs: Int
+        var totalYi: Double
+        var median: Double?
+        var buckets: [Bucket]
     }
 
-    private var ups: Int { rows.filter { ($0.quote?.pct ?? 0) > 0 }.count }
-    private var downs: Int { rows.filter { ($0.quote?.pct ?? 0) < 0 }.count }
-    private var totalYi: Double { rows.compactMap { $0.quote?.amountYuan }.reduce(0, +) / 1e8 }
-    private var median: Double? { EtfMath.median(values) }
-
-    /// 倍数分档：直方图比列表更能一眼看出「是普遍放量，还是个别异常」
-    private var buckets: [(label: String, count: Int)] {
+    private var stats: Stats {
+        var values: [Double] = []
+        var hits = 0, ups = 0, downs = 0
+        var totalYi = 0.0
+        for row in rows {
+            if let r = EtfHitRule.ratio(row, isLive: isLive) { values.append(r) }
+            if EtfHitRule.isHit(row, settings: settings, isLive: isLive) { hits += 1 }
+            let pct = row.quote?.pct ?? 0
+            if pct > 0 { ups += 1 } else if pct < 0 { downs += 1 }
+            totalYi += row.quote?.amountYuan ?? 0
+        }
         let edges: [(String, (Double) -> Bool)] = [
             ("<1×", { $0 < 1 }),
             ("1–1.5×", { $0 >= 1 && $0 < 1.5 }),
@@ -745,15 +764,17 @@ struct EtfGroupPanel: View {
             ("2.5–4×", { $0 >= 2.5 && $0 < 4 }),
             ("≥4×", { $0 >= 4 }),
         ]
-        return edges.map { (label, test) in (label, values.filter(test).count) }
+        let buckets = edges.map { Bucket(label: $0, count: values.filter($1).count) }
+        return Stats(values: values, hits: hits, ups: ups, downs: downs,
+                     totalYi: totalYi / 1e8, median: EtfMath.median(values), buckets: buckets)
     }
 
     private var badgeText: String {
-        hits >= 2 ? "指数级共振" : (hits == 1 ? "单只放量" : "无放量")
+        stats.hits >= 2 ? "指数级共振" : (stats.hits == 1 ? "单只放量" : "无放量")
     }
 
     private var badgeColor: Color {
-        hits >= 2 ? Sem.brand : (hits == 1 ? Sem.warn : Sem.warn)
+        stats.hits >= 2 ? Sem.brand : (stats.hits == 1 ? Sem.warn : Sem.warn)
     }
 
     var body: some View {
@@ -761,34 +782,34 @@ struct EtfGroupPanel: View {
         //   六块指标压成两行紧凑格，倍数分布改横向小柱图（5 档一行），整卡在默认窗口内放得下。
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                EtfMetricTile(label: "命中只数", value: "\(hits) / \(rows.count)",
+                EtfMetricTile(label: "命中只数", value: "\(stats.hits) / \(rows.count)",
                               hint: isLive
                                 ? String(format: "≥%.1f× 且 ≥%.1f 亿", settings.volumeRatio, settings.minWindowYi)
                                 : String(format: "累计放量 ≥%.1f×", settings.volumeRatio),
-                              valueColor: hits > 0 ? Sem.brand : .primary,
+                              valueColor: stats.hits > 0 ? Sem.brand : .primary,
                               compact: true)
                 EtfMetricTile(label: "中位倍数",
-                              value: median.map { String(format: "%.2f×", $0) } ?? "—",
+                              value: stats.median.map { String(format: "%.2f×", $0) } ?? "—",
                               hint: "抗单只极值",
-                              valueColor: (median ?? 0) >= settings.volumeRatio ? Sem.warn : .primary,
+                              valueColor: (stats.median ?? 0) >= settings.volumeRatio ? Sem.warn : .primary,
                               compact: true)
-                EtfMetricTile(label: "当日合计", value: String(format: "%.0f 亿", totalYi),
+                EtfMetricTile(label: "当日合计", value: String(format: "%.0f 亿", stats.totalYi),
                               hint: "组内成交额",
                               compact: true)
             }
             HStack(spacing: 8) {
                 EtfMetricTile(label: "最高",
-                              value: values.max().map { String(format: "%.2f×", $0) } ?? "—",
+                              value: stats.values.max().map { String(format: "%.2f×", $0) } ?? "—",
                               hint: "组内最大倍数",
-                              valueColor: (values.max() ?? 0) >= settings.volumeRatio ? Sem.warn : .primary,
+                              valueColor: (stats.values.max() ?? 0) >= settings.volumeRatio ? Sem.warn : .primary,
                               compact: true)
                 EtfMetricTile(label: "最低",
-                              value: values.min().map { String(format: "%.2f×", $0) } ?? "—",
+                              value: stats.values.min().map { String(format: "%.2f×", $0) } ?? "—",
                               hint: "组内最小倍数",
                               compact: true)
-                EtfMetricTile(label: "上涨 / 下跌", value: "\(ups) / \(downs)",
+                EtfMetricTile(label: "上涨 / 下跌", value: "\(stats.ups) / \(stats.downs)",
                               hint: "按日内涨跌计",
-                              valueColor: ups >= downs ? Sem.up : Sem.down,
+                              valueColor: stats.ups >= stats.downs ? Sem.up : Sem.down,
                               compact: true)
             }
             VStack(alignment: .leading, spacing: 5) {
@@ -797,8 +818,8 @@ struct EtfGroupPanel: View {
                     .foregroundStyle(.tertiary)
                     .kerning(0.6)
                 HStack(alignment: .bottom, spacing: 8) {
-                    let peak = max(buckets.map { $0.count }.max() ?? 1, 1)
-                    ForEach(Array(buckets.enumerated()), id: \.offset) { _, b in
+                    let peak = max(stats.buckets.map { $0.count }.max() ?? 1, 1)
+                    ForEach(Array(stats.buckets.enumerated()), id: \.offset) { _, b in
                         VStack(spacing: 3) {
                             Text("\(b.count)")
                                 .font(AppFont.detailSmall)

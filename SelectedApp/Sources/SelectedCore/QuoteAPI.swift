@@ -12,9 +12,12 @@ import Foundation
 /// 护栏（`quote_pool`）扫的就是"Core 之外不许出现 `*QuoteProvider(`"。
 public enum QuoteAPI {
 
-    /// 自选/看板批量行情（键 = 纯数字代码）
+    /// 自选/看板批量行情（键 = 纯数字代码）。
+    ///
+    /// 默认软偏好 `.valuation`（换手率/量比/PE/市值）：自选与持仓默认列直接展示
+    /// 换手率、量比，缺字段的新浪只能在前两家都失败时兜底。
     public static func batch(_ codes: [String],
-                             preferring soft: QuoteCapabilities = []) async -> [String: StockQuote] {
+                             preferring soft: QuoteCapabilities = .valuation) async -> [String: StockQuote] {
         var seen = Set<String>()
         var fulls: [String] = []
         var dropped = 0
@@ -34,11 +37,24 @@ public enum QuoteAPI {
         return out
     }
 
-    /// 单只行情（详情页）。软偏好涨跌停价 —— 腾讯有、别家没有时优先腾讯，
-    /// 但腾讯挂了仍然返回价格（`limitUp/limitDown` 为 nil），不整页没数。
+    /// 全球标的批量行情（美股 / 美股 ETF / 港股 ETF / 期货）：
+    /// 走东财 push2delay2 一次批量快照，按目录 `watchCode` 归键，并适配成统一的 `StockQuote`。
+    /// 非全球代码会被忽略（A 股 / 港股个股请走 `batch`）。
+    public static func globalBatch(_ codes: [String]) async -> [String: StockQuote] {
+        let instruments = GlobalMarketCatalog.uniqueInstruments(forWatchCodes: codes)
+        guard !instruments.isEmpty else { return [:] }
+        return await Task.detached(priority: .utility) {
+            let fetched = GlobalMarketSource.fetchQuotes(instruments)
+            return GlobalMarketCatalog.stockQuotes(from: fetched, for: instruments)
+        }.value
+    }
+
+    /// 单只行情（详情页）。软偏好涨跌停价 + 估值字段 —— 腾讯两者都有排最前，
+    /// 东财次之（有换手率/量比、无涨跌停价），新浪（两者都无）只作兜底；
+    /// 任何一家挂了仍然返回价格，不整页没数。
     public static func single(_ code: String) async -> StockQuote? {
         guard let full = QuoteSymbol.full(code) else { return nil }
-        let outcome = await QuotePool.shared.quotes([full], preferring: .limitPrices)
+        let outcome = await QuotePool.shared.quotes([full], preferring: [.limitPrices, .valuation])
         return outcome.quotes[full]
     }
 

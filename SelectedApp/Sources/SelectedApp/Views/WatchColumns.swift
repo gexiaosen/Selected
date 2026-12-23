@@ -18,6 +18,23 @@ enum WatchColumn: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    // MARK: 持久化（rawValue 逗号串；解析保序、非法值丢弃）
+
+    /// 黄金默认列：仅当用户从未自定义（AppStorage 无值）时生效；
+    /// 已存的用户配置原样保留，不被默认值覆盖。
+    static let defaultColumns: [WatchColumn] = [.changePct, .change, .turnoverRate, .volumeRatio]
+
+    /// 解析持久化串：保留用户顺序，去非法值；空串回退默认列。
+    static func parse(raw: String) -> [WatchColumn] {
+        let parsed = raw.split(separator: ",").compactMap { WatchColumn(rawValue: String($0)) }
+        return parsed.isEmpty ? defaultColumns : parsed
+    }
+
+    /// 编码回持久化串（与 `parse` 互为逆运算）
+    static func encode(_ columns: [WatchColumn]) -> String {
+        columns.map(\.rawValue).joined(separator: ",")
+    }
+
     /// 表头排序键（**唯一出口**）：nil = 这列不给排序。
     /// ⚠ 新增列必须在这里表态 —— switch 穷尽，漏了编译不过。
     var sortKey: WatchSortKey? {
@@ -73,8 +90,18 @@ enum WatchColumn: String, CaseIterable, Identifiable {
         case .turnoverRate: return q.turnoverRate.map { String(format: "%.2f%%", $0) } ?? "—"
         case .amplitude: return q.amplitude.map { String(format: "%.2f%%", $0) } ?? "—"
         case .volumeRatio: return q.volumeRatio.map { String(format: "%.2f", $0) } ?? "—"
-        case .volume: return StockFmt.volume(q.volume)
-        case .turnover: return StockFmt.turnover(q.turnover)
+        case .volume:
+            // 全球标的（美股 / 港股 ETF / 期货）源口径是股数（不是 A 股「手」），用紧凑数字；
+            // 源缺字段（如期货延时快照无成交量）适配为 0，如实显示「—」而不是 0.00。
+            if q.market == "us" || q.market == "fut" || q.market == "hketf" {
+                return q.volume > 0 ? StockFmt.compact(q.volume) : "—"
+            }
+            return StockFmt.volume(q.volume)
+        case .turnover:
+            if q.market == "us" || q.market == "fut" || q.market == "hketf", q.turnover <= 0 {
+                return "—"
+            }
+            return StockFmt.turnover(q.turnover)
         }
     }
 
@@ -104,6 +131,23 @@ enum HoldingColumn: String, CaseIterable, Identifiable {
     case recovery     // 回本%
 
     var id: String { rawValue }
+
+    // MARK: 持久化（rawValue 逗号串；解析保序、非法值丢弃）
+
+    /// 黄金默认列：成本价 / 持仓量 / 市值 / 盈亏 / 盈亏率。
+    /// 仅当用户从未自定义（AppStorage 无值）时生效；已存配置不被覆盖。
+    static let defaultColumns: [HoldingColumn] = [.costPrice, .shares, .marketValue, .pnl, .pnlPct]
+
+    /// 解析持久化串：保留用户顺序，去非法值；空串回退默认列。
+    static func parse(raw: String) -> [HoldingColumn] {
+        let parsed = raw.split(separator: ",").compactMap { HoldingColumn(rawValue: String($0)) }
+        return parsed.isEmpty ? defaultColumns : parsed
+    }
+
+    /// 编码回持久化串（与 `parse` 互为逆运算）
+    static func encode(_ columns: [HoldingColumn]) -> String {
+        columns.map(\.rawValue).joined(separator: ",")
+    }
 
     /// 表头排序键（唯一出口，理由同 `WatchColumn.sortKey`）
     var sortKey: WatchSortKey? {

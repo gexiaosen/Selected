@@ -11,6 +11,13 @@ struct StockDetailSheet: View {
     let code: String
     let stockName: String
 
+    /// 跨页联动：直接定位到指定页签（默认行情走势）
+    init(code: String, stockName: String, initialTab: DetailTab? = nil) {
+        self.code = code
+        self.stockName = stockName
+        _detailTab = State(initialValue: initialTab ?? .quote)
+    }
+
     @Environment(\.dismiss) private var dismiss
     @State var quote: StockQuote?
     @State var quoteFailed = false
@@ -38,9 +45,76 @@ struct StockDetailSheet: View {
     /// 更早历史是否正在加载（防重复触发）
     @State var loadingMoreHistory = false
     @State var minute: [MinutePoint] = []
+    /// 历史分时模式：nil = 当日实时；非 nil = 正在看该交易日（yyyy-MM-dd）的历史分时。
+    /// ⚠ 历史模式下 `refreshTick` 不得用实时分时覆盖 `minute`（见 +Load）。
+    @State var historyDate: String? = nil
+    @State var historyPrevClose: Double? = nil
+    /// 当前历史日的**完整**分时（回放时用它逐点重播；`minute` 是正在显示的切片）
+    @State var historyFullMinute: [MinutePoint] = []
+    @State var historyReplayPlaying = false
+    @State var historyReplayTask: Task<Void, Never>?
+    @State var historyStepTask: Task<Void, Never>?
+    /// 龙虎榜：该股最近一次上榜明细（打开详情时按需现抓一次，nil = 未上榜 / 未取到）
+    @State var lhbDetail: LhbDetail? = nil
+    @State var lhbLoading = true
+    /// 涨停原因补齐（同花顺；仅在有最近涨停记录时按需抓一次）
+    @State var limitUpReason: LimitUpReason? = nil
+    @State var limitUpReasonLoading = false
     @State var chartKLineSource: KLineSource? = nil
     @State var chartKLineAdjusted = true
     @State var chartMinuteFallback = false
+    /// K 线复权口径（对齐爱盯盘：不复权 / 前复权 / 后复权）
+    @State var klineAdjust: KLineAdjust = .qfq
+    /// 叠加 BOLL(20,2) 布林带
+    @State var showBoll = false
+    /// K 线均线选择（市面常用 MA5 / MA10 / MA20 / MA60 / MA120 / MA250；勾选显示、取消隐藏）
+    @State var selectedMAs: [KLineMA] = KLineMA.loadSelection()
+    /// 五日分时基准昨收（首个交易日 preClose）
+    @State var fiveDayPrevClose: Double? = nil
+    /// 龙虎榜完整面板：历史上榜日期 / 周期切换 / 营业部下钻
+    @State var lhbHistory: [LhbHistoryItem] = []
+    @State var lhbHistoryLoaded = false
+    @State var lhbHistoryFailed = false
+    @State var lhbSelectedDate: String? = nil
+    @State var lhbDetailCache: [String: LhbDetail] = [:]
+    @State var lhbDetailLoading = false
+    @State var lhbDetailFailed = false
+    @State var lhbSelectedRangeDays: Int? = nil
+    @State var lhbSeatSide: LhbSeatSide = .buy
+    @State var lhbSeatBranchID: String? = nil
+    @State var lhbSeatBranchName = ""
+    @State var lhbSeatInfo: BranchSeatInfo? = nil
+    @State var lhbSeatInfoLoading = false
+    @State var lhbSeatInfoFailed = false
+    @State var lhbSeatOps: [BranchOperation] = []
+    @State var lhbSeatOpsTotal = 0
+    @State var lhbSeatOpsLoading = false
+    @State var lhbSeatOpsMoreLoading = false
+    @State var lhbSeatOpsFailed = false
+    @State var lhbSeatOpsMoreFailed = false
+    @State var lhbSeatFilter: LhbSeatFlowFilter = .all
+    @State var followedBranches: [FollowedBranch] = FollowedBranch.loadAll()
+    /// 个股热度排名（东财人气榜 / 同花顺兜底）
+    @State var hotRankSnapshot: StockHotRankSnapshot? = nil
+    @State var hotRankLoading = false
+    @State var hotRankFailed = false
+    @State var hotRankRange: StockHotRankRange = .d30
+    // MARK: 第六/七批：成分股 / 概览 / 涨停分析（按页签按需加载）
+    @State var stockConstituents: StockConstituents? = nil
+    @State var constituentsLoading = false
+    @State var constituentsFailed = false
+    @State var overview: StockOverview? = nil
+    @State var overviewLoading = false
+    @State var overviewFailed = false
+    @State var overviewExpanded = false
+    @State var overviewMainPeriodIndex = 0
+    @State var overviewMainGroupKind = "product"
+    @State var overviewHolderGroupKind = "top"
+    @State var limitHistoryPoints: [LimitUpHistoryPoint] = []
+    @State var limitHistoryLoading = false
+    @State var limitHistoryFailed = false
+    @State var limitHistoryMoreFailed = false
+    @State var limitHistoryDays = 20
     @State var chartLoading = true
     /// 图表区**实测宽度**（0 = 还没量到）。
     ///
@@ -125,6 +199,41 @@ struct StockDetailSheet: View {
     /// 该代码不在 `securities` 里（ETF / 指数 / 冷门代码）→ 整张卡隐藏。
     /// `stock_fund_flows` 的口径是「A 股个股」，见 `FundFlowStore.isKnownStock`。
     @State var fundFlowUnsupported = false
+    // MARK: 第三轮：腾讯个股资金分析 / 个股两融（只展示，不落库）
+    @State var stockFundFlow: StockFundFlowSnapshot? = nil
+    @State var stockFundFlowLoading = true
+    @State var stockFundFlowFailed = false
+    @State var stockFundFlowUnsupported = false
+    @State var stockMarginPoints: [StockMarginPoint] = []
+    @State var stockMarginLoading = true
+    @State var stockMarginFailed = false
+    @State var stockMarginUnsupported = false
+    // 第三轮：公告（东财）+ 财务趋势 / 业绩脉搏（腾讯 finance）
+    @State var announcements: [StockAnnouncement] = []
+    @State var announcementsLoading = true
+    @State var announcementsFailed = false
+    @State var announcementsUnsupported = false
+    @State var stockFinancials: StockFinancialTrend? = nil
+    @State var stockFinancialsLoading = true
+    @State var stockFinancialsFailed = false
+    @State var stockFinancialsUnsupported = false
+    @State var financialMetric: StockFinancialMetric = .revenue
+    // 第四轮：基金 / ETF 资料（概况 / 季报持仓 / 净值与场外估值；只展示、不落库）
+    @State var fundSupported = true
+    @State var fundProfile: FundProfile? = nil
+    @State var fundProfileLoading = true
+    @State var fundProfileFailed = false
+    @State var fundHoldings: FundHoldings? = nil
+    @State var fundHoldingsLoading = true
+    @State var fundHoldingsFailed = false
+    @State var fundEstimate: FundEstimate? = nil
+    @State var fundEstimateLoading = true
+    @State var fundEstimateFailed = false
+    @State var fundInfoTab: FundInfoTab = .profile
+    @State var fundQueryCode = ""
+    @State var fundQueryResult: FundEstimate? = nil
+    @State var fundQueryLoading = false
+    @State var fundQueryFailed = false
     /// 最近一次涨停的记录。
     ///
     /// ⚠ 表只覆盖**最近约 10 余个交易日**（源的限制，不是实现）→ 卡上必须写清"库内最近 N 天"，
@@ -132,6 +241,14 @@ struct StockDetailSheet: View {
     @State var limitUpRecord: LimitUpRecord?
     /// 库里已有多少个交易日的涨停池（0 = 还没抓过 → 整张卡不显示）
     @State var limitUpCoveredDays = 0
+    /// 库内全部涨停记录聚合（累计涨停次数 / 最高连板 / 涨停强度 / 历史记录）
+    @State var limitUpAnalysis: LimitUpAnalysis?
+    /// 所属板块分析（行业链 / 概念 / 地域 + 板块行情）—— 打开详情时按需现抓一次
+    /// （见 `StockDetailSheet+BoardAnalysis.swift`）。`nil` + `boardAnalysisLoading == false` = 没取到。
+    @State var boardAnalysis: StockBoardAnalysis?
+    @State var boardAnalysisLoading = true
+    /// 关联概念是否展开全部（超过折叠阈值时默认只显示前 8 个）
+    @State var boardAnalysisExpanded = false
     /// K 线形态的识别阈值。从 `scoring.patterns` 读一次并缓存 ——
     /// ⚠ 不在计算属性里现读：`activeParams()` 每次都查库，而形态会随行情轮询重算。
     @State var patternCfg = PatternConfig()
@@ -146,20 +263,83 @@ struct StockDetailSheet: View {
     /// 注意 fullCode 变化会触发图表重载（见下方 .task(id:)），所以推断错了也能自愈。
     var fullCode: String { quote?.fullCode ?? StockQuotes.fullCode(code) }
 
-    /// 详情页分组（K 线固定置顶，其余卡片按主题收敛，避免十几张卡纵向堆叠）。
+    /// 详情页页签（对齐爱盯盘 8 项：行情走势 / 成分股 / 板块分析 / 资金分析 / 龙虎榜 / 热度排名 / 涨停分析 / 概览）。
+    /// - A 股个股：行情走势（含原技术面卡片）+ 板块 / 资金 / 龙虎榜 / 热度 / 涨停 / 概览
+    /// - 指数 / ETF：行情走势 + 成分股（含基金资料）
     enum DetailTab: String, CaseIterable, Identifiable {
-        case quote, technical, capital
+        case quote, constituents, plate, fund, lhb, hot, limit, overview
         var id: String { rawValue }
         var title: String {
             switch self {
-            case .quote: return "行情"
-            case .technical: return "技术面"
-            case .capital: return "资金与基本面"
+            case .quote: return "行情走势"
+            case .constituents: return "成分股"
+            case .plate: return "板块分析"
+            case .fund: return "资金分析"
+            case .lhb: return "龙虎榜"
+            case .hot: return "热度排名"
+            case .limit: return "涨停分析"
+            case .overview: return "概览"
             }
         }
     }
 
-    @State private var detailTab: DetailTab = .quote
+    @State var detailTab: DetailTab = .quote
+    /// 当前标的已成功加载过数据的页签（切页签只按需取数，来回切不重复打接口；换标的清空）。
+    @State var detailTabsLoaded: Set<DetailTab> = []
+
+    /// 场内基金（ETF/LOF）走成分股 + 基金资料页签。
+    var isFundLikeDetail: Bool { StockQuotes.isFundCode(code) }
+
+    /// 指数走成分股页签（按行情返回的权威 fullCode 判断）。
+    var isIndexDetail: Bool { QuoteSymbol.isIndex(fullCode) }
+
+    /// 是否展示成分股页签：指数 / ETF 才有。
+    var showsConstituentsTab: Bool { isFundLikeDetail || isIndexDetail }
+
+    /// 是否为可展示 6 个分析页签的 A 股个股（排除基金、指数、B 股、港股/北交所非 A 股口径）。
+    var isAnalysisStock: Bool {
+        guard !showsConstituentsTab else { return false }
+        let d = StockQuotes.digits(code)
+        guard d.count == 6, d.allSatisfy({ $0.isASCII && $0.isNumber }) else { return false }
+        if d.hasPrefix("900") || d.hasPrefix("200") { return false }
+        return true
+    }
+
+    /// 当前标的可见页签（按爱盯盘口径裁剪）。
+    var visibleDetailTabs: [DetailTab] {
+        if showsConstituentsTab { return [.quote, .constituents] }
+        if isAnalysisStock { return [.quote, .plate, .fund, .lhb, .hot, .limit, .overview] }
+        return [.quote]
+    }
+
+    @ViewBuilder
+    private var detailTabBar: some View {
+        // 所有页签等宽铺满：标签宽度不再随字数变化，选中胶囊与下方卡片左右边对齐。
+        HStack(spacing: 3) {
+            ForEach(visibleDetailTabs) { tab in
+                Button {
+                    detailTab = tab
+                } label: {
+                    Text(tab.title)
+                        .font(AppFont.detailSmall.weight(detailTab == tab ? .semibold : .medium))
+                        .foregroundStyle(detailTab == tab ? Tok.onAccent : Tok.labelSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(detailTab == tab ? Sem.brand : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 7))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(tab.title)
+            }
+        }
+        .padding(3)
+        .background(Tok.chip, in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Tok.hairline, lineWidth: 0.6))
+        .frame(maxWidth: .infinity)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -168,30 +348,43 @@ struct StockDetailSheet: View {
             Divider()          // 全页只留这一条分割线，其余靠卡片与间距分组
             ScrollView {
                 VStack(spacing: 12) {
-                    chartCard       // 最常看的东西置顶
-                    Picker("", selection: $detailTab) {
-                        ForEach(DetailTab.allCases) { tab in
-                            Text(tab.title).tag(tab)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                    detailTabBar
 
                     switch detailTab {
                     case .quote:
+                        chartCard       // 行情走势：K 线 / 分时（含周期 / 复权 / BOLL 控件）
                         anomalyCard     // 异动提示（涨跌停/一字板/放量大跌；只在命中时出现）
                         forecastCard    // 次日区间
-                    case .technical:
+                        if showsConstituentsTab { metricsGrid }
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("技术面")
+                                .font(AppFont.detailSmall.weight(.semibold))
+                                .foregroundStyle(Tok.labelSecondary)
+                            Rectangle().fill(Tok.hairline).frame(height: 0.5)
+                        }
+                        .padding(.top, 2)
                         chipCard        // 筹码分布
                         patternCard     // K 线形态
                         indicatorCard   // 技术指标四件套
                         drawdownCard    // 回撤风险
                         oscillatorCard  // 超买超卖
-                    case .capital:
+                    case .constituents:
+                        constituentsTab // 指数成分 / ETF 季报重仓股 + 基金资料
+                    case .plate:
+                        boardAnalysisCard // 板块分析（行业 / 概念 / 地域 + 板块行情）
+                    case .fund:
                         fundFlowCard    // 资金流向（按需抓取）
-                        limitUpCard     // 涨停统计
-                        metricsGrid     // 估值 / 活跃度
-                        fundamentalCard // 基本面
+                        stockFundFlowCard   // 主力 / 散户当日博弈 + 分时资金（腾讯）
+                        fundFlowTrendCard   // 近 20 日主力净流入与股价（腾讯）
+                        stockMarginCard     // 个股两融：融资余额 / 融资净买入走势（腾讯）
+                    case .lhb:
+                        lhbCard         // 龙虎榜完整面板（历史上榜 / 周期 / 营业部）
+                    case .hot:
+                        hotRankCard     // 热度排名（东财人气榜 / 同花顺兜底）
+                    case .limit:
+                        limitAnalysisTab // 涨停分析（同花顺涨停池 20/40/60 日）
+                    case .overview:
+                        overviewTab     // 概览（公司资料 / 主营 / 行业对比 / 财务 / 股东 / 公告）
                     }
                 }
                 .padding(14)
@@ -223,10 +416,13 @@ struct StockDetailSheet: View {
         // ⚠ 本行**不挡**鼠标点「关闭」（那条也走 `dismiss()`）—— 加了它之后详情页仍关得掉，
         //   只是"按 Esc"这条路径被按层分派了。
         .interactiveDismissDisabled(showForecastSheet)
-        .task(id: "\(code)|\(period)") { await runQuoteLoop() }
-        // 盘口列：打开取一次 + 每 30s 复检（与 Core 的 30s TTL 对齐）。
-        // ⚠ 不并进 1 秒行情轮询：分笔是分页请求，每秒重取等于白打。
-        .task { await runOrderBookLoop() }
+        .task(id: "\(code)|\(period.rawValue)|\(detailTab.rawValue)") { await runQuoteLoop() }
+        // 盘口列：只在行情走势页签且分时周期可见时取一次 + 每 30s 复检（与 Core 的 30s TTL 对齐）。
+        // ⚠ 不并进 1 秒行情轮询：分笔是分页请求，每秒重取等于白打；其他页签也不在后台空转。
+        .task(id: "\(code)|\(detailTab.rawValue)|\(period.rawValue)") {
+            guard detailTab == .quote, bookColumnVisible else { return }
+            await runOrderBookLoop()
+        }
         .task {
             let cfg = await Task.detached(priority: .userInitiated) {
                 IndicatorParamStore.oscConfig()
@@ -237,19 +433,121 @@ struct StockDetailSheet: View {
         // ⚠ 切周期必须重新上锁 `allowLoadEarlier`：图表被 `.id(period)` 重建后，库又会在首帧
         //   报一次「偏移≈0」⇒ 此时若已放开，会误触发"加载更早历史"、白拉一页 500 根。
         //   与首帧误触发同一个成因（"库把首帧的 offset=0 当真"）。
-        .onChange(of: period) { _, _ in rearmLoadEarlier() }
+        .onChange(of: period) { _, newValue in
+            rearmLoadEarlier()
+            // 切到非分时周期 → 退出历史分时（回到分时周期时从当日实时重新开始）
+            if newValue != .minute { resetHistoryMinute() }
+        }
+        .onChange(of: klineAdjust) { _, _ in rearmLoadEarlier() }
+        .onChange(of: code) { _, _ in
+            detailTab = .quote
+            detailTabsLoaded = []
+            overview = nil
+            stockConstituents = nil
+            limitHistoryPoints = []
+            limitHistoryDays = 20
+        }
         .onDisappear { rearmTask?.cancel() }
         // 关键：id 同时含 fullCode 与 period —— 若只看 period，行情到达后 fullCode 与推断值
         // 不同（如北交所股票）时不会重载，表现为"打开详情经常无 K 线数据"。
-        .task(id: "\(fullCode)|\(period)|\(reloadToken)") { await loadChart() }
+        .task(id: "\(fullCode)|\(period.rawValue)|\(klineAdjust.rawValue)|\(reloadToken)") { await loadChart() }
         // ⚠ 打开后延迟放开「加载更早历史」（避开首帧 scrollOffset=0 的误触发，见 `allowLoadEarlier`）。
         //   ⚠ 代价：这 1.5 秒内用户若真拖到最左，不会立刻加载（松手再拖即可）。
         //     比「每次打开都白拉一页 500 根」划算。
         //   ⚠ 切周期时由 `.onChange(of: period)` 再上一遍锁（同一个成因，见那里的注释）。
         .task { rearmLoadEarlier() }
-        .task(id: code) { await loadForecast() }
-        .task(id: code) { await loadFundFlow() }
-        .task(id: code) { await loadLimitUp() }
+        // 页签懒加载：打开详情只拉首屏（行情走势）需要的预测；资金 / 龙虎榜 / 板块 / 热度 /
+        // 涨停 / 概览 / 成分股各自切到对应页签才发请求。之前 10 个 `.task(id: code)` 无条件并发，
+        // 默认只看行情却预取整页数据，既拖慢首屏又容易撞第三方限流。
+        // ⚠ Set 只在任务**未被取消且仍停留在该页签**时记入：中途切走会取消任务，切回来自动重拉。
+        .task(id: "\(code)|\(detailTab.rawValue)") {
+            let tab = detailTab
+            let targetCode = code
+            guard !detailTabsLoaded.contains(tab) else { return }
+            switch tab {
+            case .quote:
+                await loadForecast()
+            case .constituents:
+                if isFundLikeDetail {
+                    async let info: Void = loadFundInfo()
+                    async let list: Void = loadConstituents()
+                    _ = await (info, list)
+                } else {
+                    await loadConstituents()
+                }
+            case .plate:
+                await loadBoardAnalysis()
+            case .fund:
+                async let flow: Void = loadFundFlow()
+                async let main: Void = loadStockFundAnalysis()
+                async let margin: Void = loadStockMargin()
+                _ = await (flow, main, margin)
+            case .lhb:
+                await loadLongHuBang()
+            case .hot:
+                await loadHotRank()
+            case .limit:
+                await loadLimitHistory()
+            case .overview:
+                async let ann: Void = loadAnnouncements()
+                async let fin: Void = loadStockFinancials()
+                async let ov: Void = loadOverview()
+                _ = await (ann, fin, ov)
+            }
+            guard !Task.isCancelled, code == targetCode, detailTab == tab else { return }
+            detailTabsLoaded.insert(tab)
+        }
+        #if DEBUG
+        // 视觉验证钩子：SELECTED_DEBUG_PERIOD=<minute|fiveDay|daily|weekly|monthly|yearly|m120|m60|m30|m15|m5|m1>
+        // SELECTED_DEBUG_BOLL=1 打开布林带；SELECTED_DEBUG_ADJUST=<0 不复权|1 前复权|2 后复权>；
+        // SELECTED_DEBUG_MA=<5,10,20|none> 指定显示哪些均线。
+        .task(id: code) {
+            let env = ProcessInfo.processInfo.environment
+            guard env["SELECTED_DEBUG_PERIOD"] != nil || env["SELECTED_DEBUG_BOLL"] != nil
+                    || env["SELECTED_DEBUG_ADJUST"] != nil || env["SELECTED_DEBUG_MA"] != nil else { return }
+            try? await Task.sleep(for: .milliseconds(60))
+            guard !Task.isCancelled else { return }
+            if let raw = env["SELECTED_DEBUG_PERIOD"], let p = KLinePeriod(rawValue: raw) { period = p }
+            if let adj = env["SELECTED_DEBUG_ADJUST"], let a = KLineAdjust(rawValue: adj) { klineAdjust = a }
+            if env["SELECTED_DEBUG_BOLL"] == "1" { showBoll = true }
+            if let raw = env["SELECTED_DEBUG_MA"] {
+                if raw == "none" { selectedMAs = [] }
+                else if raw != "default" {
+                    selectedMAs = KLineMA.normalize(raw.split(separator: ",").compactMap { Int($0) })
+                }
+            }
+        }
+        // 视觉验证钩子：SELECTED_DEBUG_TOGGLE_BOLL_AFTER=<秒> —— 图已停在最新后延迟点一次 BOLL，
+        // 用于回归「点 BOLL 后图表跳到最左年份」的问题。
+        .task(id: code) {
+            let env = ProcessInfo.processInfo.environment
+            guard let raw = env["SELECTED_DEBUG_TOGGLE_BOLL_AFTER"],
+                  let seconds = Double(raw) else { return }
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            showBoll.toggle()
+        }
+        // 视觉验证钩子：SELECTED_DEBUG_SET_MA_AFTER=<秒> + SELECTED_DEBUG_MA_DELAYED=<5,20|none>
+        .task(id: code) {
+            let env = ProcessInfo.processInfo.environment
+            guard let raw = env["SELECTED_DEBUG_SET_MA_AFTER"],
+                  let seconds = Double(raw),
+                  let list = env["SELECTED_DEBUG_MA_DELAYED"] else { return }
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            if list == "none" { selectedMAs = [] }
+            else { selectedMAs = KLineMA.normalize(list.split(separator: ",").compactMap { Int($0) }) }
+        }
+        // 视觉验证钩子：SELECTED_DEBUG_DETAIL_TAB=<quote|constituents|plate|fund|lhb|hot|limit|overview>
+        .task(id: code) {
+            guard let raw = ProcessInfo.processInfo.environment["SELECTED_DEBUG_DETAIL_TAB"],
+                  let tab = DetailTab(rawValue: raw),
+                  visibleDetailTabs.contains(tab) else { return }
+            try? await Task.sleep(for: .milliseconds(180))
+            guard !Task.isCancelled else { return }
+            detailTab = tab
+        }
+        #endif
         // 日K（供"按交易日定义"的派生卡片用）—— 与图表周期解耦，见 `dailyKline` 的注释。
         // ⚠ 用 `fullCode` 做 id：北交所等票的推断代码与行情返回的不一致，变了要重取。
         .task(id: fullCode) { await loadDailyBars() }
@@ -279,7 +577,11 @@ struct StockDetailSheet: View {
             Text("将把「\(stockName)」从自选移除（相关提醒一并清理），可按 ⌘Z 撤销。")
         }
         // ⚠ 详情页消失时取消"加载更早历史"在飞任务（孤儿请求收口）
-        .onDisappear { loadEarlierTask?.cancel() }
+        .onDisappear {
+            loadEarlierTask?.cancel()
+            stopHistoryReplay()
+            historyStepTask?.cancel()
+        }
         // ⚠ 这里**故意不再挂 `.sheet`**：详情页本身就是一个 `.sheet`，在它里面再 `.sheet` =
         //   sheet-on-sheet —— 焦点被套两层，关掉要"退两次"。
         //   ⇒ 改成把 `.popover` 挂在**触发它的按钮**上（见 `StockDetailSheet+Cards.swift` 的
@@ -324,11 +626,11 @@ struct StockDetailSheet: View {
                 if quote != nil {
                     HStack(spacing: 4) {
                         Circle().fill(Sem.down).frame(width: 6, height: 6)
-                        Text(period == .minute ? "实时 · 每秒刷新" : "实时")
+                        Text(liveMinutePolling ? "实时 · 每秒刷新" : "实时 · 每 5 秒刷新")
                             .font(.caption2)
                     }
                     .foregroundStyle(.secondary)
-                    .help(period == .minute ? "行情与分时每 1 秒自动刷新" : "行情每 5 秒自动刷新")
+                    .help(liveMinutePolling ? "行情与分时每 1 秒自动刷新" : "行情每 5 秒自动刷新")
                 } else if quoteFailed {
                     Text("行情获取失败").font(.caption2).foregroundStyle(Sem.warn)
                 }
@@ -414,7 +716,7 @@ struct StockDetailSheet: View {
 
     // MARK: 指标网格（估值/活跃度）
 
-    private var metricsGrid: some View {
+    var metricsGrid: some View {
         Card("估值 · 活跃度") {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 8)], spacing: 8) {
             if let q = quote {
@@ -444,7 +746,7 @@ struct StockDetailSheet: View {
         MetricCell(label: label, value: value, boxed: true, spacing: 3)
     }
 
-    // MARK: 异动提示卡（涨跌停 / 一字板 / 放量大跌；只展示、不参与评分）
+    // MARK: 异动提示卡（涨跌停 / 一字板 / 放量大跌；）
 
     /// 量能倍数（今日量 ÷ 前 5 日均量）。
     ///

@@ -123,6 +123,14 @@ public enum LimitUpPoolStore {
         return reader.query(sql, params).first.flatMap(record)
     }
 
+    /// 某只票在全部库内交易日的涨停记录（按交易日升序；详情页「涨停分析」用）
+    public static func allRecords(code: String) -> [LimitUpRecord] {
+        guard !code.isEmpty else { return [] }
+        return reader.query(
+            "SELECT * FROM limit_up_pool WHERE code=? ORDER BY trade_date ASC",
+            [code]).compactMap(record)
+    }
+
     /// 某只票在最近 `limit` 个交易日内的涨停记录（升序，供"最近涨停过几次"）
     public static func recentRecords(code: String, limit: Int = 20) -> [LimitUpRecord] {
         guard !code.isEmpty, limit > 0 else { return [] }

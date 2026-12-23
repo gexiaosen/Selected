@@ -408,12 +408,18 @@ enum Tok {
 
     // MARK: 图表专用（K线 / 分时）—— 色值同样取自 `Palette.swift`
 
-    /// 均线 MA7（短）：库默认 .yellow 在白底上几乎看不见 → 压成琥珀；深色下提亮
+    /// 均线 MA5（超短）：去饱和琥珀，白底 / 深底都可读
+    static let maFast = ThemeColors.chart(.maFast).color
+    /// 均线 MA10（短）：靛青
     static let maShort = ThemeColors.chart(.maShort).color
-    /// 均线 MA25（中）：库默认 .brown 在深底上只有 2.4:1
+    /// 均线 MA20（中）：梅紫
     static let maMid = ThemeColors.chart(.maMid).color
-    /// 均线 MA99（长）
+    /// 均线 MA60（长）：岩灰蓝
     static let maLong = ThemeColors.chart(.maLong).color
+    /// 均线 MA120（长）：青灰
+    static let ma120 = ThemeColors.chart(.ma120).color
+    /// 均线 MA250（年线）：古铜灰
+    static let ma250 = ThemeColors.chart(.ma250).color
     /// 分时均价线（A股惯例黄色）
     static let minuteAvg = ThemeColors.chart(.minuteAvg).color
     /// 彩底上的文字（图表最新价胶囊）：深色下涨跌色更亮，白字会糊 → 配深字
@@ -512,6 +518,18 @@ enum SheetMetrics {
     static let datePickFull = CGSize(width: 330, height: 300)
     /// 指标筛选设置（B 域参数，560×640）
     static let indicatorSettings = CGSize(width: 560, height: 640)
+    /// 涨停复盘（涨停 / 炸板 / 跌停三池表，820×640）
+    static let limitReview = CGSize(width: 820, height: 640)
+    /// 龙虎榜（当日榜单 + 个股席位，960×660）
+    static let longHuBang = CGSize(width: 960, height: 660)
+    /// 热榜与 T+0 ETF（股票热榜 / ETF 热榜 / T+0 ETF，1000×660）
+    static let hotRank = CGSize(width: 1000, height: 660)
+    /// 全球标的详情（从自选点击美股 / 美股 ETF / 港股 ETF / 期货，640×720）
+    static let globalDetail = CGSize(width: 640, height: 720)
+    /// 大盘指数历史分时与回放（760×600）
+    static let indexIntraday = CGSize(width: 760, height: 600)
+    /// 自选备注编辑（420×210）
+    static let watchNote = CGSize(width: 420, height: 210)
     /// 设置窗口默认/最小尺寸（760×500：紧凑不空旷，适配横向 4 指数与纵向数据卡片）
     static let settingsWindow = CGSize(width: 760, height: 500)
 }

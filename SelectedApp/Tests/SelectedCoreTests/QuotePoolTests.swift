@@ -179,6 +179,46 @@ final class QuotePoolTests: XCTestCase {
         XCTAssertEqual(ordered.first?.id, "rich", "能提供涨跌停价的源应在软偏好下排前")
     }
 
+    /// 2026-12-21 实机：新浪健康分一旦领先就被选中，但新浪没有换手率/量比 →
+    /// 自选两列全空。软偏好必须压过健康分，且缺字段的源只在有字段的源失败时兜底。
+    func testSoftPreferenceTierBeatsHigherHealthPlainProvider() async {
+        let plain = StubProvider(id: "sina", capabilities: [.aShare])
+        let rich = StubProvider(id: "tencent", capabilities: [.aShare, .valuation])
+        let pool = QuotePool(providers: [plain, rich])
+        await pool.setHealth(healthy("sina", successes: 200, latency: 0.02, lag: 0), for: "sina")
+        await pool.setHealth(healthy("tencent", successes: 1, latency: 0.5, lag: 120), for: "tencent")
+
+        let out = await pool.quotes(["sh600519"], preferring: .valuation)
+        XCTAssertEqual(out.provider, "tencent", "有估值字段的源必须优先于无字段的高健康分源")
+    }
+
+    func testSoftPreferenceFallsBackToPlainWhenRichFails() async {
+        let plain = StubProvider(id: "sina", capabilities: [.aShare])
+        let rich = StubProvider(id: "tencent", capabilities: [.aShare, .valuation], failing: true)
+        let pool = QuotePool(providers: [plain, rich])
+
+        let out = await pool.quotes(["sh600519"], preferring: .valuation)
+        XCTAssertEqual(out.provider, "sina", "有字段的源失败时仍要退回能出价的源，不能整页没数")
+        XCTAssertFalse(out.isEmpty)
+    }
+
+    func testSoftPreferenceCanCoverMultipleCapabilities() async {
+        let plain = StubProvider(id: "sina", capabilities: [.aShare])
+        let valuationOnly = StubProvider(id: "eastmoney", capabilities: [.aShare, .valuation])
+        let full = StubProvider(id: "tencent", capabilities: [.aShare, .valuation, .limitPrices])
+        let pool = QuotePool(providers: [plain, valuationOnly, full])
+        // 健康度相同：覆盖两项的腾讯应排在覆盖一项的东财之前，无字段的新浪最后
+        let ordered = await pool.order([plain, valuationOnly, full], key: "detail",
+                                       soft: [.limitPrices, .valuation], now: Date())
+        XCTAssertEqual(ordered.map(\.id), ["tencent", "eastmoney", "sina"])
+
+        // 即使新浪健康分大幅领先，也只能排在所有有字段的源之后
+        await pool.setHealth(healthy("sina", successes: 200, latency: 0.02, lag: 0), for: "sina")
+        let ordered2 = await pool.order([plain, valuationOnly, full], key: "detail", soft: [.valuation], now: Date())
+        XCTAssertEqual(ordered2.last?.id, "sina")
+        XCTAssertEqual(Set(ordered2.prefix(2).map(\.id)), ["tencent", "eastmoney"])
+    }
+
     // MARK: - 新鲜度
 
     func testMedianLagIgnoresSuspendedOutlier() async {

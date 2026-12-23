@@ -59,6 +59,50 @@ extension Scheduler {
             return
         }
 
+        // 收盘后涨停统计
+        //
+        // ⚠ 同样**独立任务**（理由见 `LimitUpPoolJob` 类注释）：收盘后时点数据，与复盘/迭代无关。
+        //
+        // ⚠ **顺手算昨日涨停表现（情绪）**，不另设调度项 ——
+        //   输入是「昨日涨停池 + 今日收盘行情」，与本任务同时点、同数据面。
+        //   `runQuietly` 任何失败只留痕（`data_source_logs`），**不影响本任务的状态与通知**：
+        //   情绪是展示型增量，它挂了不该把"涨停统计"带成红色。
+        if task.id == "limitup" {
+            runningTask = Swift.Task.detached(priority: .userInitiated) { [weak self] in
+                let outcome: ([String: Any]?, String?) = {
+                    do {
+                        var json = try LimitUpPoolJob.run(shouldStop: shouldStop)
+                        // ⚠ 情绪只在**今天**的池子今天落库时才算：回看补漏（`backfilled`）时
+                        //   池子是历史日 D 的，而行情取到的是**今天**的 —— 两者一配就是日期错位
+                        //   且不报错。补漏日直接跳过。
+                        if json["status"] as? String == "ok",
+                           json["backfilled"] as? Bool != true,
+                           let day = json["date"] as? String {
+                            let (sent, _) = ZtSentimentJob.runQuietly(today: day)
+                            if let s = sent {
+                                json["zt_sentiment"] = [
+                                    "sample": s.sample, "missing": s.missing,
+                                    "avg_pct": s.avgPct, "median_pct": s.medianPct,
+                                    "promoted": s.promoted, "loss_count": s.lossCount,
+                                ]
+                            }
+                        }
+                        return (json, nil)
+                    } catch { return (nil, (error as? LocalizedError)?.errorDescription
+                                    ?? String(describing: error)) }
+                }()
+                await MainActor.run {
+                    guard let json = outcome.0 else {
+                        self?.finish(task: task, ok: false, json: nil,
+                                     errorMessage: "涨停统计失败：\(outcome.1 ?? "未知")")
+                        return
+                    }
+                    self?.finish(task: task, ok: true, json: JSONValue(json), errorMessage: nil)
+                }
+            }
+            return
+        }
+
         // 收盘后指标快照
         //
         // ⚠ 同样**独立任务**（理由见 `IndicatorSnapshotJob` 类注释）：收盘后派生数据，

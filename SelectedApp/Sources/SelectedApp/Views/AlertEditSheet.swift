@@ -11,8 +11,8 @@ struct AlertEditTarget: Identifiable {
 // MARK: - 「修改提醒」弹窗（自选列表铃铛图标打开）
 //
 // 布局与参数编辑器统一：头部 → 内容 → 底部操作栏。
-// 6 行规则：价格上涨到 / 价格下跌到 / 当日涨额达 / 当日跌额达 / 当日涨幅达 / 当日跌幅达，
-// 每行各带「单次 / 每日重复」，底部是取消 + 确认。
+// 8 行规则：价格上涨到 / 价格下跌到 / 当日涨额达 / 当日跌额达 / 当日涨幅达 / 当日跌幅达
+// / 涨停提醒 / 跌停提醒，每行各带「单次 / 每日重复」，底部是取消 + 确认。
 //
 // ⚠ 行序与文案全由 `AlertKind.allCases` / 各属性决定，本文件不自带
 //   "哪种类型该怎么显示"的判断 —— 本地留一份族别判断，新增一族就会判错。
@@ -31,9 +31,15 @@ struct AlertEditSheet: View {
     private let store = Store.shared
     @Environment(\.dismiss) private var dismiss
 
-    /// 六行的输入文本（多值逗号分隔）
+    /// 全球标的（美股 / 美股 ETF / 港股 ETF / 期货）：无涨跌停价，按各自市场时段评估。
+    private var globalInstrument: GlobalInstrument? {
+        GlobalMarketCatalog.instrument(forWatchCode: code)
+    }
+    private var isGlobal: Bool { globalInstrument != nil }
+
+    /// 八行的输入文本（多值逗号分隔；涨跌停用 "1" / "" 表示开关）
     @State private var texts: [AlertKind: String]
-    /// 六行的重复方式
+    /// 八行的重复方式
     @State private var repeats: [AlertKind: AlertRepeat]
     /// 校验错误（按行；确认时填，改动即清）
     @State private var errors: [AlertKind: String] = [:]
@@ -68,11 +74,9 @@ struct AlertEditSheet: View {
             Divider()
             footer
         }
-        // ⚠ 6 行规则后内容高度约 515–540pt —— 高度设小了内容会滚动，用户看不到底部行
+        // ⚠ 8 行规则后内容高度约 580pt —— 高度设小了内容会滚动，用户看不到底部行
         //   （界面不报错、不崩，只是"少了两个选项"）。
-        //   ⚠ 这个数字只能靠真开一次确认：`swift build` 与回归测试验不了"有没有被截断/要滚动"。
-        //   长期可改成自适应高度，但那需要能真看一次界面才敢动。
-        .frame(width: 480, height: 540)
+        .frame(width: 480, height: 620)
         // 构造期不查库（见 init）→ 呈现后异步加载当前规则与时间窗（草稿态不变）。
         // ⚠ 读 `Store` 的缓存（`alertRulesByCode` / `alertWindowsByCode`），不直接调 `AlertStore`：
         //   View 里逐行调它就是主线程同步 I/O（每行一次 SQLite 查询）。
@@ -87,8 +91,12 @@ struct AlertEditSheet: View {
             var r: [AlertKind: AlertRepeat] = [:]
             for kind in AlertKind.allCases {
                 let mine = rules.filter { $0.kind == kind }
-                t[kind] = AlertInput.format(mine.map(\.threshold),
-                                digits: StockFmt.priceDigits(code: code))
+                if kind.family == .limit {
+                    t[kind] = mine.isEmpty ? "" : "1"
+                } else {
+                    t[kind] = AlertInput.format(mine.map(\.threshold),
+                                    digits: StockFmt.priceDigits(code: code))
+                }
                 // ⚠ 默认值也走 Core（`AlertKind.defaultRepeat`）——本文件不自带"哪种类型默认怎么重复"
                 //   的判断，否则就是第二份口径。
                 r[kind] = mine.first?.repeatMode ?? kind.defaultRepeat
@@ -110,7 +118,7 @@ struct AlertEditSheet: View {
                     .foregroundStyle(Sem.warn)
                 Text("修改提醒").font(.headline)
             }
-            Text("\(name) (\(StockQuotes.fullCode(code).uppercased()))")
+            Text("\(name) (\(StockQuotes.marketInfo(code).display))")
                 .font(.callout.bold())
             quoteLine
         }
@@ -134,7 +142,7 @@ struct AlertEditSheet: View {
         }
     }
 
-    // MARK: 六行规则
+    // MARK: 八行规则
 
     private func ruleRow(_ kind: AlertKind) -> some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -142,16 +150,29 @@ struct AlertEditSheet: View {
                 Text(kind.title)
                     .font(.callout)
                     .frame(width: 88, alignment: .trailing)
-                // 占位符按族别给（价格 `如 5.20` / 涨跌额 `如 0.50,1.00` / 百分比 `如 1.00,3.00,5.00`）
-                TextField(kind.placeholder, text: textBinding(kind))
-                    .textFieldStyle(.roundedBorder)
-                    .font(.callout.monospacedDigit())
-                    .onChange(of: texts[kind] ?? "") { _, _ in
-                        // 内容变了（含「填入引擎价」那条路径）→ 清掉这一行的旧错误，
-                        // 不要让用户改完还看着红字。
-                        // ⚠ 只改 `errors` 不改 `texts`，不会自激（反过来就会）
-                        if errors[kind] != nil { errors[kind] = nil }
-                    }
+                if kind.family == .limit {
+                    Toggle("", isOn: limitBinding(kind))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .disabled(isGlobal)
+                    Text(isGlobal ? "全球标的无涨跌停价，不适用" : kind.placeholder)
+                        .font(.caption)
+                        .foregroundStyle(Tok.labelSecondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                } else {
+                    // 占位符按族别给（价格 `如 5.20` / 涨跌额 `如 0.50,1.00` / 百分比 `如 1.00,3.00,5.00`）
+                    TextField(kind.placeholder, text: textBinding(kind))
+                        .textFieldStyle(.roundedBorder)
+                        .font(.callout.monospacedDigit())
+                        .onChange(of: texts[kind] ?? "") { _, _ in
+                            // 内容变了（含「填入引擎价」那条路径）→ 清掉这一行的旧错误，
+                            // 不要让用户改完还看着红字。
+                            // ⚠ 只改 `errors` 不改 `texts`，不会自激（反过来就会）
+                            if errors[kind] != nil { errors[kind] = nil }
+                        }
+                }
                 Picker("", selection: repeatBinding(kind)) {
                     ForEach(AlertRepeat.allCases, id: \.self) { r in
                         Text(r.title).tag(r)
@@ -174,6 +195,14 @@ struct AlertEditSheet: View {
         Binding(get: { texts[kind] ?? "" }, set: { texts[kind] = $0 })
     }
 
+    /// 涨跌停开关：草稿文本 "1" = 开，"" = 关。
+    private func limitBinding(_ kind: AlertKind) -> Binding<Bool> {
+        Binding(get: { (texts[kind] ?? "") == "1" }, set: { on in
+            texts[kind] = on ? "1" : ""
+            if errors[kind] != nil { errors[kind] = nil }
+        })
+    }
+
     private func repeatBinding(_ kind: AlertKind) -> Binding<AlertRepeat> {
         Binding(get: { repeats[kind] ?? kind.defaultRepeat },
                 set: { repeats[kind] = $0 })
@@ -186,7 +215,8 @@ struct AlertEditSheet: View {
     /// 否则他会以为是两个独立的信号在互相印证。
     private var sameScaleNote: some View {
         Text("涨额与涨幅是同一个数的两种刻度（1 元 = 多少% 取决于昨收）——"
-             + "同一只票两个都设，若刚好对上会在同一刻各响一条")
+             + "同一只票两个都设，若刚好对上会在同一刻各响一条。"
+             + "涨跌停提醒按行情源给的板块涨跌停价判定，无涨跌停价的标的不触发")
             .font(.caption).foregroundStyle(.secondary)
             .padding(.leading, 96)
             .fixedSize(horizontal: false, vertical: true)
@@ -210,10 +240,14 @@ struct AlertEditSheet: View {
                 .frame(width: 140)
                 Spacer(minLength: 0)
             }
-            // 「口径写在界面上」：窗口与交易日的关系必须让用户看得见
-            Text("三种时间都只在交易日评估 —— 否则「每日重复」会在周末拿周五收盘价重复提醒")
+            // 「口径写在界面上」：窗口与交易日 / 市场时段的关系必须让用户看得见
+            Text(isGlobal
+                 ? "全球标的按所在市场时段评估：美股按美东交易时段（开盘 / 尾盘按美东时间），"
+                    + "港股 ETF 按港股时段，期货按北京时间全天；周末不评估，涨跌停提醒不适用"
+                 : "三种时间都只在交易日评估 —— 否则「每日重复」会在周末拿周五收盘价重复提醒")
                 .font(.caption).foregroundStyle(.secondary)
                 .padding(.leading, 96)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
