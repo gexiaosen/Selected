@@ -205,6 +205,8 @@ final class SeventhWaveCoreTests: XCTestCase {
         XCTAssertEqual(o.metrics.first(where: { $0.id == "revenue" })?.sub, "同比 9.08")
         XCTAssertEqual(o.metrics.first(where: { $0.id == "revenue" })?.subPositive, true)
         XCTAssertEqual(o.shareStructure.map(\.label), ["总股本", "流通股本", "股东户数", "人均持股"])
+        XCTAssertEqual(o.shareStructure.first(where: { $0.id == "gdrs" })?.sub, "较上期减少 3.21%",
+                       "负变动必须显出「减少」，不能只写百分比")
         XCTAssertEqual(o.mainBusiness.count, 1)
         XCTAssertEqual(o.mainBusiness.first?.groups.map(\.title), ["分行业", "分产品"])
         XCTAssertEqual(o.mainBusiness.first?.groups.first?.items.first?.name, "茅台酒")
@@ -235,6 +237,15 @@ final class SeventhWaveCoreTests: XCTestCase {
         XCTAssertEqual(o.executives.first?.name, "张德芹")
         XCTAssertEqual(o.conceptGroups.map(\.label), ["涨停 15", "涨停 8"], "标签归一化并按数量降序")
         XCTAssertEqual(o.conceptGroups.first?.names, ["融资融券", "沪股通"])
+    }
+
+    func testOverviewShareholderIncreaseText() throws {
+        let positiveJK = overviewJK.replacingOccurrences(of: #""gdrshb":"-3.21""#,
+                                                         with: #""gdrshb":"12.09""#)
+        let o = try XCTUnwrap(StockOverviewSource.parse(
+            jiankuangText: positiveJK, gudongText: nil,
+            financeMainText: nil, code: "600519"))
+        XCTAssertEqual(o.shareStructure.first(where: { $0.id == "gdrs" })?.sub, "较上期增加 12.09%")
     }
 
     func testOverviewRejectsMalformedAndURLs() {

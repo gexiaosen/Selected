@@ -5,8 +5,10 @@ import SelectedCore
 // MARK: - 全球标的详情弹窗（从自选 / 持仓行点击打开）
 //
 // 六批起全球行情不再有独立页面：美股 / 美股 ETF / 港股 ETF / 期货全部并入自选与提醒，
-// 行点击后由本弹窗按东财 push2delay2 展示快照与资料，并补日 / 周 / 月 K 线
+// 行点击后由本弹窗按东财 push2delay2 展示快照与资料，并补日 / 周 / 月 / 年 K 线
 // （东财 push2his kline/get，前复权；分时暂不接入，口径与 A 股详情隔离）。
+// 2026-12 详情页统一：顶部改为「行情走势 + 概览」两个页签，复用 DetailTabBar / StockKLineChart /
+// GlobalOverviewSection。
 // 主行情由自选轮询写入 `Store.liveQuotes`，这里只在打开时补一次列表快照与资料字段。
 
 struct GlobalStockDetailSheet: View {
@@ -23,8 +25,21 @@ struct GlobalStockDetailSheet: View {
     @State private var detailLoading = true
     @State private var detailFailed = false
 
-    // 全球 K 线（日 / 周 / 月）：走东财 push2his kline/get，与 A 股腾讯 K 线隔离
-    private static let chartPeriods: [KLinePeriod] = [.daily, .weekly, .monthly]
+    private enum DetailTab: String, CaseIterable {
+        case quote, overview
+        var title: String {
+            switch self {
+            case .quote: return "行情走势"
+            case .overview: return "概览"
+            }
+        }
+    }
+    @State private var tab: DetailTab = .quote
+
+    // 全球 K 线（日 / 周 / 月 / 年）：走东财 push2his kline/get，与 A 股腾讯 K 线隔离
+    private static let chartPeriods: [KLinePeriod] = [.daily, .weekly, .monthly, .yearly]
+    @State private var showBoll = false
+    @State private var selectedMAs: [KLineMA] = KLineMA.loadSelection()
     @State private var chartPeriod: KLinePeriod = .daily
     @State private var kline: [KLineItem] = []
     @State private var klineLoading = true
@@ -44,11 +59,33 @@ struct GlobalStockDetailSheet: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    chartCard
-                    detailContent
+                    DetailTabBar(tabs: DetailTab.allCases, selection: tab, title: \.title) { t in
+                        tab = t
+                    }
+                    switch tab {
+                    case .quote:
+                        chartCard
+                    case .overview:
+                        GlobalOverviewSection(
+                            detail: detail,
+                            fallbackMarketCap: quote?.marketCap,
+                            fallbackFloatMarketCap: quote?.floatMarketCap,
+                            fallbackPE: quote?.peRatio,
+                            fallbackPB: quote?.pbRatio,
+                            code: instrument.watchCode,
+                            note: instrument.note,
+                            loading: detailLoading,
+                            failed: detailFailed
+                        ) {
+                            Task { await loadDetail(force: true) }
+                        }
+                    }
                 }
+                // 与 A 股详情一致：内容宽度固定（640 - 左右各 16），切页签不抖动。
+                .frame(width: SheetMetrics.globalDetail.width - 32, alignment: .leading)
                 .padding(16)
             }
+            .scrollIndicators(.hidden)
             Divider()
             footer
         }
@@ -162,7 +199,7 @@ struct GlobalStockDetailSheet: View {
         }
     }
 
-    // MARK: K 线（日 / 周 / 月，东财前复权）
+    // MARK: K 线（日 / 周 / 月 / 年，东财前复权）
 
     private var chartStatusText: String {
         if klineLoading { return "加载中…" }
@@ -197,6 +234,41 @@ struct GlobalStockDetailSheet: View {
                     Spacer()
                     Text(chartStatusText)
                         .font(.caption2).foregroundStyle(Tok.labelSecondary)
+                }
+                HStack(spacing: 6) {
+                    Button {
+                        showBoll.toggle()
+                    } label: {
+                        Text("BOLL")
+                            .font(AppFont.detail.weight(.medium))
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(showBoll ? AnyShapeStyle(Sem.brand) : AnyShapeStyle(Tok.chip),
+                                        in: RoundedRectangle(cornerRadius: 6))
+                            .foregroundStyle(showBoll ? Tok.onAccent : .secondary)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(showBoll ? "关闭 BOLL(20,2) 布林带" : "叠加 BOLL(20,2) 布林带")
+                    Text("均线")
+                        .font(AppFont.detail)
+                        .foregroundStyle(.secondary)
+                    ForEach(KLineMA.allCases) { ma in
+                        let on = selectedMAs.contains(ma)
+                        Button {
+                            toggleMA(ma)
+                        } label: {
+                            Text(ma.title)
+                                .font(AppFont.detail.weight(.medium))
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(on ? AnyShapeStyle(Sem.brand) : AnyShapeStyle(Tok.chip),
+                                            in: RoundedRectangle(cornerRadius: 6))
+                                .foregroundStyle(on ? Tok.onAccent : .secondary)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(on ? "点击隐藏 \(ma.title) 均线" : "点击显示 \(ma.title) 均线")
+                    }
+                    Spacer(minLength: 0)
                 }
                 chartBody
                     .frame(maxWidth: .infinity)
@@ -238,119 +310,13 @@ struct GlobalStockDetailSheet: View {
             GlobalChartFirstFrameMask {
                 StockKLineChart(items: kline, minute: [], period: chartPeriod,
                                 code: instrument.watchCode,
-                                chartWidth: chartWidth)
+                                chartWidth: chartWidth,
+                                showBoll: showBoll,
+                                selectedMAs: selectedMAs)
                     .frame(height: 260)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
             }
             .id(chartPeriod)
-        }
-    }
-
-    // MARK: 资料与关键数据
-
-    @ViewBuilder
-    private var detailContent: some View {
-        if let d = detail {
-            metricsGrid(d)
-            infoSection(d)
-        } else if detailFailed {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("详细资料未取到")
-                    .font(AppFont.detail.weight(.medium))
-                    .foregroundStyle(Tok.labelSecondary)
-                Text("上方行情仍可查看；点右上角刷新重试资料字段")
-                    .font(AppFont.detailSmall)
-                    .foregroundStyle(Tok.labelSecondary)
-            }
-        } else {
-            detailSkeleton
-        }
-    }
-
-    private func metricsGrid(_ d: GlobalDetail) -> some View {
-        let metrics: [(String, String)] = [
-            ("今开", StockFmt.price(d.open, code: instrument.watchCode)),
-            ("最高", StockFmt.price(d.high, code: instrument.watchCode)),
-            ("最低", StockFmt.price(d.low, code: instrument.watchCode)),
-            ("昨收", StockFmt.price(d.previousClose, code: instrument.watchCode)),
-            ("振幅", percentText(d.amplitude)),
-            ("换手率", percentText(d.turnoverRate)),
-            ("成交额", compactOrDash(d.amount)),
-            ("成交量", compactOrDash(d.volume)),
-            ("总市值", compactOrDash(d.marketCap ?? quote?.marketCap)),
-            ("流通市值", compactOrDash(d.floatMarketCap ?? quote?.floatMarketCap)),
-            ("市盈率", ratioText(d.peRatio ?? quote?.peRatio)),
-            ("市净率", ratioText(d.pbRatio ?? quote?.pbRatio)),
-        ]
-        return VStack(alignment: .leading, spacing: 8) {
-            Text("关键数据")
-                .font(AppFont.detail.weight(.semibold))
-                .foregroundStyle(Tok.label)
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8),
-                                GridItem(.flexible(), spacing: 8)],
-                      spacing: 6) {
-                ForEach(metrics.indices, id: \.self) { i in
-                    metricCell(metrics[i].0, metrics[i].1)
-                }
-            }
-        }
-    }
-
-    private func infoSection(_ d: GlobalDetail) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("资料")
-                .font(AppFont.detail.weight(.semibold))
-                .foregroundStyle(Tok.label)
-            infoRow("行业", d.industry.isEmpty ? "—" : d.industry)
-            infoRow("地区", d.region.isEmpty ? "—" : d.region)
-            infoRow("每股净资产", ratioText(d.bps))
-            infoRow("总股本", compactOrDash(d.totalShares))
-            infoRow("流通股本", compactOrDash(d.floatShares))
-            if !instrument.note.isEmpty {
-                infoRow("品种说明", instrument.note)
-            }
-        }
-    }
-
-    private func metricCell(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(title)
-                .font(AppFont.detailSmall)
-                .foregroundStyle(Tok.labelSecondary)
-            Text(value)
-                .font(AppFont.numeric(TableMetrics.rowFont.weight(.medium)))
-                .foregroundStyle(Tok.label)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 8).padding(.vertical, 5)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Tok.chip, in: RoundedRectangle(cornerRadius: Radius.tile, style: .continuous))
-    }
-
-    private func infoRow(_ title: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(title)
-                .font(AppFont.detailSmall)
-                .foregroundStyle(Tok.labelSecondary)
-                .frame(width: 64, alignment: .leading)
-            Text(value)
-                .font(AppFont.detail)
-                .foregroundStyle(Tok.label)
-                .lineLimit(1)
-                .help(value)
-            Spacer(minLength: 0)
-        }
-    }
-
-    private var detailSkeleton: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            RoundedRectangle(cornerRadius: 4).fill(Tok.skeleton).frame(width: 64, height: 12)
-            ForEach(0..<3, id: \.self) { _ in
-                HStack(spacing: 8) {
-                    RoundedRectangle(cornerRadius: 4).fill(Tok.skeleton).frame(width: 120, height: 34)
-                    RoundedRectangle(cornerRadius: 4).fill(Tok.skeleton).frame(width: 120, height: 34)
-                }
-            }
         }
     }
 
@@ -434,20 +400,13 @@ struct GlobalStockDetailSheet: View {
 
     // MARK: 格式化
 
-    private func percentText(_ v: Double?) -> String {
-        guard let v, v.isFinite else { return "—" }
-        return String(format: "%.2f%%", v)
-    }
-
-    /// 全球源里期货 / 外汇的量额与部分股本是 0（字段缺失），展示为「—」而不是 0.00。
-    private func compactOrDash(_ v: Double?) -> String {
-        guard let v, v.isFinite, v > 0 else { return "—" }
-        return StockFmt.compact(v)
-    }
-
-    private func ratioText(_ v: Double?) -> String {
-        guard let v, v.isFinite, v != 0 else { return "—" }
-        return String(format: "%.2f", v)
+    private func toggleMA(_ ma: KLineMA) {
+        if let idx = selectedMAs.firstIndex(of: ma) {
+            selectedMAs.remove(at: idx)
+        } else {
+            selectedMAs = KLineMA.normalize(selectedMAs.map(\.rawValue) + [ma.rawValue])
+        }
+        UserDefaults.standard.set(selectedMAs.map(\.rawValue), forKey: KLineMA.defaultsKey)
     }
 }
 

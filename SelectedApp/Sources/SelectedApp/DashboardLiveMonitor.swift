@@ -14,7 +14,7 @@ import SelectedCore
 /// | 四指数 | 09:15–15:05 | 60s |
 /// | 昨涨停盘中 | 09:30–15:05 | 60s |
 /// | 领涨板块 TopN | 09:00–15:00 | 60s |
-/// | 市场宽度 | 09:15–15:05 | 60s |
+/// | 市场宽度 | 09:15–15:40 | 60s |
 ///
 /// ⚠ 只在"查看日 == 今天"时跑情绪/板块/指数/宽度；历史日不拿实时值冒充。
 /// ⚠ 回放/预览/周末全部短路；写库只发生在"补昨日涨停池"且调度器空闲时；
@@ -53,8 +53,9 @@ final class DashboardLiveMonitor {
     private static let ztMinutes: [ClosedRange<Int>] = [570...690, 780...905]
     /// 09:00–11:30 / 13:00–15:00（板块聚合在集合竞价阶段已有值）
     private static let boardMinutes: [ClosedRange<Int>] = [540...690, 780...900]
-    /// 09:15–11:30 / 13:00–15:05（与四指数同窗口：快照取自同一套指数行情）
-    private static let breadthMinutes: [ClosedRange<Int>] = [555...690, 780...905]
+    /// 09:15–11:30 / 13:00–15:40（收盘后继续 60s 轮询，等东财把收盘集合竞价成交额定稿；
+    /// 实测 15:00 刚过的快照可能还是初值，十几分钟后才变成最终全天额）
+    private static let breadthMinutes: [ClosedRange<Int>] = [555...690, 780...MarketCloseFinalize.pollUntilMinute]
 
     func start() {
         guard loop == nil else { return }

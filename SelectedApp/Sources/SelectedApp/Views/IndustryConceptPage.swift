@@ -5,6 +5,7 @@ import SelectedCore
 @MainActor
 enum ConceptBoardCache {
     static var date = ""
+    static var updatedAt: Date?
     static var rows: [BoardHeatPoint] = []
 }
 
@@ -36,6 +37,7 @@ struct IndustryConceptView: View {
     @State private var conceptRows: [BoardHeatPoint] = []
     @State private var conceptLoading = false
     @State private var conceptFailed = false
+    @State private var conceptUpdatedAt: Date?
     @State private var query = ""
     @State private var sortMode: SortMode = .pct
     @State private var selectedCode: String?
@@ -121,6 +123,10 @@ struct IndustryConceptView: View {
                 (value: Scope.concept, label: "概念板块"),
             ])
             .fixedSize()
+            if scope == .concept {
+                RealtimeChip(updatedAt: conceptUpdatedAt,
+                             helpText: "概念板块来自东财实时截面，不随全局日期切换")
+            }
             GlassSegmented(selection: $sortMode, options: SortMode.allCases.map {
                 (value: $0, label: $0.title)
             })
@@ -202,6 +208,14 @@ struct IndustryConceptView: View {
     @ViewBuilder
     private var tableCard: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if scope == .concept && !store.isDashboardToday {
+                HStack(spacing: 5) {
+                    Image(systemName: "info.circle")
+                    Text("概念板块仅提供实时数据，不随所选日期（\(store.viewDate)）切换")
+                }
+                .font(AppFont.detailSmall)
+                .foregroundStyle(Tok.labelSecondary)
+            }
             if scope == .industry && store.boardHeatRows.isEmpty && store.busy.contains("boardheat") {
                 loadingRow("加载行业板块行情…")
             } else if scope == .concept && conceptLoading && conceptRows.isEmpty {
@@ -345,6 +359,7 @@ struct IndustryConceptView: View {
             loadConcept(force: false)
         } else if !ConceptBoardCache.rows.isEmpty, ConceptBoardCache.date == ChinaTime.day() {
             conceptRows = ConceptBoardCache.rows
+            conceptUpdatedAt = ConceptBoardCache.updatedAt
         }
         loadedOnce = true
     }
@@ -353,6 +368,7 @@ struct IndustryConceptView: View {
         let today = ChinaTime.day()
         if !force, ConceptBoardCache.date == today, !ConceptBoardCache.rows.isEmpty {
             conceptRows = ConceptBoardCache.rows
+            conceptUpdatedAt = ConceptBoardCache.updatedAt
             conceptFailed = false
             if selectedCode == nil { selectedCode = conceptRows.first?.boardCode }
             return
@@ -365,9 +381,12 @@ struct IndustryConceptView: View {
             await MainActor.run {
                 conceptLoading = false
                 if let rows, !rows.isEmpty {
+                    let now = Date()
                     ConceptBoardCache.date = today
+                    ConceptBoardCache.updatedAt = now
                     ConceptBoardCache.rows = rows
                     conceptRows = rows
+                    conceptUpdatedAt = now
                     conceptFailed = false
                     if selectedCode == nil || !rows.contains(where: { $0.boardCode == selectedCode }) {
                         selectedCode = rows.first?.boardCode

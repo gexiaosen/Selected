@@ -11,7 +11,11 @@ extension Store {
     func loadBreadthTurnoverIfNeeded(force: Bool = false) {
         guard !previewMode else { return }
         let key = isDashboardToday ? today : viewDate
-        if !force, breadthTurnoverAttemptKey == key { return }
+        // 与市场宽度同一纪律：收盘后定稿前抓到的分时曲线（末点可能是初值）不能锁死一天，
+        // 15:05 之后且抓取时刻早于 15:40 → 允许补抓一次，拿到定稿后的全天成交额。
+        let needsFinal = isDashboardToday && MarketCloseFinalize.needsFinalRefresh(
+            fetchedAt: breadthTurnover?.fetchedAt, day: key)
+        if !force, !needsFinal, breadthTurnoverAttemptKey == key { return }
         guard !breadthTurnoverFetching else { return }
         breadthTurnoverAttemptKey = key
         breadthTurnoverFetching = true

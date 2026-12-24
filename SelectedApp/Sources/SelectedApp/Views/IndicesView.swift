@@ -14,6 +14,7 @@ struct IndicesView: View {
     @State private var loading = true
     @State private var failed = false
     @State private var refreshToken = 0
+    @State private var updatedAt: Date?
     @State private var intradayTarget: MarketIndex?
     /// 网格实测宽度：用于按窗口宽度计算列数（窄窗口自动减少列数，不挤压文字）。
     @State private var stripWidth: CGFloat = 0
@@ -21,7 +22,7 @@ struct IndicesView: View {
     var body: some View {
         VStack(spacing: 0) {
             PageActionBar {
-                DateChip()
+                RealtimeChip(updatedAt: updatedAt)
                 RefreshButton(isBusy: loading) {
                     refreshToken += 1
                 }
@@ -51,9 +52,9 @@ struct IndicesView: View {
         }
         .task(id: refreshToken) { await load() }
         .sheet(item: $intradayTarget) { item in
-            IndexIntradaySheet(index: item,
-                               initialDate: store.isDashboardToday ? nil : store.viewDate)
-                .id(item.symbol + "|" + (store.isDashboardToday ? "today" : store.viewDate))
+            // 指数卡片是本页实时数据；分时弹窗自带近 5 日切换，默认从最新一日打开
+            IndexIntradaySheet(index: item)
+                .id(item.symbol)
                 .toastOverlay()
         }
     }
@@ -235,6 +236,7 @@ struct IndicesView: View {
         let g = await gTask.value
         aQuotes = a
         globalQuotes = g
+        if !a.isEmpty || !g.isEmpty { updatedAt = Date() }
         loading = false
         failed = a.isEmpty && g.isEmpty
     }

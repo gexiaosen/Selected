@@ -78,6 +78,117 @@ public struct BreadthTurnoverEstimate: Sendable, Equatable {
     }
 }
 
+/// 成交额分时图的坐标轴口径（纯值，便于单测）。
+///
+/// X 轴按**实际交易分钟**铺满 0…240：09:30=0、11:30=120、13:00=120、15:00=240，
+/// 午休 11:30–13:00 不占宽度（11:30 与 13:00 落在同一刻度，用 `11:30/13:00` 标注）。
+/// Y 轴按最大值留少量余量后取整到「干净」的上下界，并同时供左右两侧刻度使用。
+public struct BreadthTurnoverTimeTick: Equatable, Sendable {
+    public let axisMinute: Double
+    public let label: String
+
+    public init(axisMinute: Double, label: String) {
+        self.axisMinute = axisMinute
+        self.label = label
+    }
+}
+
+public struct BreadthTurnoverValueTick: Equatable, Sendable {
+    /// 自下而上的位置比例：0 = 底部，0.5 = 中部，1 = 顶部。
+    public let fraction: Double
+    public let amount: Double
+    public let label: String
+
+    public init(fraction: Double, amount: Double, label: String) {
+        self.fraction = fraction
+        self.amount = amount
+        self.label = label
+    }
+}
+
+public enum BreadthTurnoverAxis {
+    /// 全天交易分钟数（上午 120 + 下午 120）。
+    public static let totalAxisMinutes: Double = 240
+    /// 11:30 与 13:00 共用的午休压缩刻度。
+    public static let lunchAxisMinute: Double = 120
+
+    /// X 轴刻度：09:30 / 10:30 / 11:30/13:00 / 14:00 / 15:00。
+    public static let timeTicks: [BreadthTurnoverTimeTick] = [
+        BreadthTurnoverTimeTick(axisMinute: 0, label: "09:30"),
+        BreadthTurnoverTimeTick(axisMinute: 60, label: "10:30"),
+        BreadthTurnoverTimeTick(axisMinute: 120, label: "11:30/13:00"),
+        BreadthTurnoverTimeTick(axisMinute: 180, label: "14:00"),
+        BreadthTurnoverTimeTick(axisMinute: 240, label: "15:00"),
+    ]
+
+    /// 当日分钟数 → 交易轴分钟数（0…240）；非交易时段返回 nil，午休内部压到 120。
+    public static func axisMinute(minuteOfDay minute: Int) -> Double? {
+        guard minute >= 570, minute <= 900 else { return nil }
+        if minute <= 690 { return Double(minute - 570) }
+        if minute < 780 { return lunchAxisMinute }
+        return lunchAxisMinute + Double(minute - 780)
+    }
+
+    /// "HH:mm" → 交易轴分钟数（0…240）。
+    public static func axisMinute(for time: String) -> Double? {
+        let parts = time.split(separator: ":")
+        guard parts.count >= 2, let h = Int(parts[0]), let m = Int(parts[1]) else { return nil }
+        return axisMinute(minuteOfDay: h * 60 + m)
+    }
+
+    /// 交易轴分钟数 → 下方刻度文案；11:30/13:00 合并显示。
+    public static func displayTime(axisMinute: Double) -> String {
+        let clamped = min(max(axisMinute, 0), totalAxisMinutes)
+        if abs(clamped - lunchAxisMinute) < 0.01 { return "11:30/13:00" }
+        let wall = clamped < lunchAxisMinute ? 570 + clamped : 780 + (clamped - lunchAxisMinute)
+        let rounded = Int(wall.rounded())
+        return String(format: "%02d:%02d", rounded / 60, rounded % 60)
+    }
+
+    /// Y 轴上界：在最大值之上留约 6% 余量，再向上取整到干净的步长 × 2，
+    /// 让顶部与中部刻度都好读（例如 1.31 万亿 → 1.6 万亿，中部 0.8 万亿）。
+    public static func niceUpperBound(maxAmount: Double) -> Double {
+        guard maxAmount.isFinite, maxAmount > 0 else { return 1 }
+        let half = maxAmount * 1.06 / 2
+        let base = pow(10, floor(log10(half)))
+        let frac = half / base
+        let candidates: [Double] = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]
+        let step = (candidates.first { $0 >= frac - 1e-9 } ?? 10) * base
+        return step * 2
+    }
+
+    /// Y 轴三条刻度（底 0 / 中 / 顶），左右两侧共用；量级统一为「亿」或「万亿」。
+    public static func valueTicks(maxAmount: Double) -> [BreadthTurnoverValueTick] {
+        let upper = niceUpperBound(maxAmount: maxAmount)
+        let useWanYi = upper >= 1_0000_0000_0000
+        return [0.0, 0.5, 1.0].map { fraction in
+            let amount = upper * fraction
+            return BreadthTurnoverValueTick(
+                fraction: fraction,
+                amount: amount,
+                label: fraction == 0 ? "0" : compactAmount(amount, useWanYi: useWanYi))
+        }
+    }
+
+    /// 坐标轴金额：紧凑、无空格；同一根轴统一单位（万亿 或 亿）。
+    private static func compactAmount(_ amount: Double, useWanYi: Bool) -> String {
+        if useWanYi {
+            return trimmed(amount / 1_0000_0000_0000, digits: 2) + "万亿"
+        }
+        let yi = amount / 1_0000_0000
+        return trimmed(yi, digits: abs(yi) >= 10 ? 0 : 1) + "亿"
+    }
+
+    private static func trimmed(_ value: Double, digits: Int) -> String {
+        var s = String(format: "%.\(digits)f", value)
+        if s.contains(".") {
+            while s.hasSuffix("0") { s.removeLast() }
+            if s.hasSuffix(".") { s.removeLast() }
+        }
+        return s
+    }
+}
+
 public enum BreadthTurnoverSource {
     /// 上证指数（沪市）
     public static let shCode = "sh000001"

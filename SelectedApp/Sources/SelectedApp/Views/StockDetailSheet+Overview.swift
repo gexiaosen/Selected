@@ -80,7 +80,17 @@ extension StockDetailSheet {
                             .foregroundStyle(Tok.label)
                             .lineLimit(overviewExpanded ? nil : 4)
                             .fixedSize(horizontal: false, vertical: true)
-                        if o.businessText.count > 90 {
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { businessVisibleHeight = $0 }
+                            .background {
+                                // 同宽隐藏副本量完整高度：只有完整高度 > 折叠 4 行高度才需要「展开全文」，
+                                // 不再按字数猜（恒瑞这段 4 行就放得下，之前误显示按钮且点了没变化）。
+                                Text(o.businessText)
+                                    .font(AppFont.detail)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .hidden()
+                                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { businessFullHeight = $0 }
+                            }
+                        if overviewExpanded || businessFullHeight > businessVisibleHeight + 0.5 {
                             Button(overviewExpanded ? "收起" : "展开全文") {
                                 overviewExpanded.toggle()
                             }
@@ -407,6 +417,12 @@ extension StockDetailSheet {
 
     // MARK: - 股东户数
 
+    private func shareholderChangeText(_ pct: Double) -> String {
+        if pct > 0 { return String(format: "增加 %.2f%%", pct) }
+        if pct < 0 { return String(format: "减少 %.2f%%", abs(pct)) }
+        return "持平"
+    }
+
     @ViewBuilder
     private func overviewShareholderCountCard(_ o: StockOverview) -> some View {
         let rows = o.shareholderCounts
@@ -427,7 +443,7 @@ extension StockDetailSheet {
                             Text("较上期")
                                 .font(AppFont.micro)
                                 .foregroundStyle(Tok.labelSecondary)
-                            Text(latest.changePct.map { String(format: "%+.2f%%", $0) } ?? "—")
+                            Text(latest.changePct.map(shareholderChangeText) ?? "—")
                                 .font(AppFont.detailSmall.monospacedDigit().weight(.medium))
                                 .foregroundStyle(Sem.pnl(latest.changePct))
                         }

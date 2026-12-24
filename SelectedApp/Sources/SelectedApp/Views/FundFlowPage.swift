@@ -12,6 +12,7 @@ struct FundFlowView: View {
     @State private var loading = true
     @State private var failed = false
     @State private var refreshToken = 0
+    @State private var updatedAt: Date?
 
     private static let columns: [DataTableColumn] = [
         DataTableColumn("rank", "#", width: 30, alignment: .trailing, isNumeric: true),
@@ -29,7 +30,7 @@ struct FundFlowView: View {
     var body: some View {
         VStack(spacing: 0) {
             PageActionBar {
-                DateChip()
+                RealtimeChip(updatedAt: updatedAt)
                 RefreshButton(isBusy: loading) {
                     refreshToken += 1
                 }
@@ -212,6 +213,7 @@ struct FundFlowView: View {
         if let result {
             rows = result
             failed = false
+            updatedAt = Date()
         } else {
             rows = []
             failed = true

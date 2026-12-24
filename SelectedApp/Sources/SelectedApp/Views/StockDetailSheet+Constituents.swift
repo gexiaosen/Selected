@@ -27,26 +27,26 @@ extension StockDetailSheet {
     @ViewBuilder
     var constituentsTab: some View {
         if constituentsLoading && stockConstituents == nil {
-            Card("成分股", subtitle: "加载中") { researchSkeleton }
-            if isFundLikeDetail { fundInfoCard }
+            Card(constituentsCardTitle, subtitle: "加载中") { researchSkeleton }
         } else if constituentsFailed && stockConstituents == nil {
-            Card("成分股", subtitle: "指数成份 / 基金季报重仓股") {
+            Card(constituentsCardTitle, subtitle: "指数成份 / 基金季报重仓股") {
                 researchFailure("成分股未取到", hint: constituentsFailureHint) {
                     Task { await loadConstituents(force: true) }
                 }
             }
-            if isFundLikeDetail { fundInfoCard }
         } else if let data = stockConstituents, !data.items.isEmpty {
             constituentsTableCard(data)
-            if isFundLikeDetail { fundInfoCard }
         } else {
-            Card("成分股", subtitle: "指数成份 / 基金季报重仓股") {
+            Card(constituentsCardTitle, subtitle: "指数成份 / 基金季报重仓股") {
                 Text(isIndexDetail ? "该指数暂无成份股数据" : "该 ETF 暂无最新季报重仓股数据")
                     .font(AppFont.detail)
                     .foregroundStyle(Tok.labelSecondary)
             }
-            if isFundLikeDetail { fundInfoCard }
         }
+    }
+
+    private var constituentsCardTitle: String {
+        isFundLikeDetail ? "持仓成分" : "成分股"
     }
 
     private var constituentsFailureHint: String {
@@ -57,7 +57,7 @@ extension StockDetailSheet {
     @ViewBuilder
     private func constituentsTableCard(_ data: StockConstituents) -> some View {
         let cols = data.isQuarterHoldings ? Self.constituentETFColumns : Self.constituentIndexColumns
-        Card("成分股", subtitle: data.sourceText) {
+        Card(constituentsCardTitle, subtitle: data.sourceText) {
             VStack(alignment: .leading, spacing: 8) {
                 SharedDataTable(columns: cols, rows: data.items) { item, col in
                     constituentCell(item, col)

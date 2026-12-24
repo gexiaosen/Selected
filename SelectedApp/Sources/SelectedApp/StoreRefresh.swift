@@ -50,10 +50,7 @@ extension Store {
         // 先刷新数据日期集合，供跨午夜跟随与状态条使用
         dayMeta = reader.availableDays()
         // 数据源新鲜度（⑲）：参照系取 `dayMeta` 观察到的交易日，**必须在 dayMeta 之后**算
-        let observedDays = DataFreshness.observedDays(dayMeta)
-        let ref = DataFreshness.reference(observedDays)
-        sourceFreshness = DataFreshness.derive(rows: reader.dataSourceLogs(),
-                                               latest: ref.latest, previous: ref.previous)
+        refreshSourceFreshness()
         // 未手动选日期：看板进入过 → 跟随当天（周末回落最近数据日），否则跟随最新交易日
         if !userPinnedDate {
             viewDate = dashboardFollowsToday ? dashboardDefaultDate : latestDataDate
@@ -76,6 +73,14 @@ extension Store {
         }
         // 实时灯：已有实时涨跌时刷新（未拉取完成时由 fetch 成功后兜底）
         computeRealtimeLight()
+    }
+
+    /// 只重算数据源新鲜度（盘中行情池写入成功心跳后调用，轻量直读）。
+    func refreshSourceFreshness() {
+        let observedDays = DataFreshness.observedDays(dayMeta)
+        let ref = DataFreshness.reference(observedDays)
+        sourceFreshness = DataFreshness.derive(rows: reader.dataSourceLogs(),
+                                               latest: ref.latest, previous: ref.previous)
     }
 
     /// 后台拉取看板四指数（一次腾讯批量请求）。拉到才覆盖，失败保留旧值不闪空。
@@ -108,6 +113,7 @@ extension Store {
                     ])
                 }
                 self.liveIndexFetchedAt = Date()
+                self.refreshSourceFreshness()
                 self.computeRealtimeLight(force: true)
             }
         }

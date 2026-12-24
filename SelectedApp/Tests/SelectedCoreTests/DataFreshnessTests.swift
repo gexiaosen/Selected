@@ -86,6 +86,16 @@ final class DataFreshnessTests: XCTestCase {
         XCTAssertEqual(t?.level, .fresh)
     }
 
+    func testTencentLiveQuoteSuccessIsAlsoHeartbeat() {
+        // 盘中实时行情成功也算当天正常；full_scan 只在收盘后跑，不能作为盘中唯一心跳。
+        let items = DataFreshness.derive(
+            rows: [row("2026-12-24T10:01:42", "tencent", "quote_ok")],
+            latest: "2026-12-24", previous: "2026-12-23")
+        let t = items.first { $0.key == "tencent" }
+        XCTAssertEqual(t?.asOf, "2026-12-24")
+        XCTAssertEqual(t?.level, .fresh)
+    }
+
     /// **本组最关键的一条**：列表刷新的成功事件记在 `sina` 名下，
     /// `fund_list` 这个 source 只在降级时出现 —— 把降级当成功，徽章就会常年假绿。
     func testListRefreshSuccessIsOnSinaNotOnOwnSource() {

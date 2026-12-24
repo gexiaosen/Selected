@@ -461,8 +461,10 @@ extension StockDetailSheet {
     @ViewBuilder
     private func financialTrendBody(_ trend: StockFinancialTrend) -> some View {
         let metric = financialMetric
-        let plotted = trend.periods.filter { $0.value(for: metric) != nil }
-        let values = plotted.compactMap { $0.value(for: metric) }
+        let plotted: [(label: String, value: Double)] = trend.periods.compactMap { p in
+            guard let v = p.value(for: metric) else { return nil }
+            return (p.label, v)
+        }
         let latest = trend.latest
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -482,17 +484,12 @@ extension StockDetailSheet {
                     .font(AppFont.detailSmall)
                     .foregroundStyle(Tok.labelSecondary)
             }
-            if values.count >= 2 {
-                SignedBarsCanvas(values: values)
-                    .frame(height: 56)
-                    .background(Tok.sunken, in: RoundedRectangle(cornerRadius: 8))
-                HStack {
-                    Text(plotted.first?.label ?? "")
-                    Spacer()
-                    Text(plotted.last?.label ?? "")
-                }
-                .font(AppFont.micro.monospacedDigit())
-                .foregroundStyle(Tok.labelSecondary)
+            if plotted.count >= 2 {
+                FinancialBarChart(
+                    points: plotted,
+                    valueText: { financialValueText($0, metric: metric) },
+                    axisText: { financialAxisText($0, metric: metric) }
+                )
             } else {
                 Text("可用的单季度报告期不足两期，暂不画走势")
                     .font(AppFont.detailSmall)
@@ -524,6 +521,29 @@ extension StockDetailSheet {
         if metric.isMoney { return "元" }
         if metric == .eps { return "元/股" }
         return "%"
+    }
+
+    /// 财务柱状图 Y 轴刻度文字：紧凑显示（500亿 / 25% / 20），避免轴标签占太多宽度。
+    private func financialAxisText(_ v: Double, metric: StockFinancialMetric) -> String {
+        guard abs(v) >= 0.0001 else { return "0" }
+        let sign = v < 0 ? "-" : ""
+        let a = abs(v)
+        if metric.isMoney {
+            if a >= 1_0000_0000 { return sign + trimmedAxisNumber(a / 1_0000_0000) + "亿" }
+            if a >= 1_0000 { return sign + trimmedAxisNumber(a / 1_0000) + "万" }
+            return sign + trimmedAxisNumber(a)
+        }
+        if metric == .eps { return sign + trimmedAxisNumber(a, digits: 2) }
+        return sign + trimmedAxisNumber(a, digits: 1) + "%"
+    }
+
+    private func trimmedAxisNumber(_ value: Double, digits: Int = 1) -> String {
+        var s = String(format: "%.\(digits)f", value)
+        if s.contains(".") {
+            while s.hasSuffix("0") { s.removeLast() }
+            if s.hasSuffix(".") { s.removeLast() }
+        }
+        return s
     }
 
     // MARK: 公告
@@ -1148,34 +1168,144 @@ private struct IntradayFlowChart: View {
 }
 
 /// 带正负方向的柱状图（主力净流入 / 融资净买入 / 单季财务指标通用）。
-private struct SignedBarsCanvas: View {
-    let values: [Double]
+/// 财务趋势单季度柱状图：带 Y 轴刻度 / 网格线、每根柱子上方数值、按槽位对齐的 X 轴标签。
+/// 柱子使用图形档实色（`Sem.upGraph / downGraph`），比浅色 tint 在浅/深底上都更清楚。
+private struct FinancialBarChart: View {
+    let points: [(label: String, value: Double)]
+    let valueText: (Double) -> String
+    let axisText: (Double) -> String
+
+    private static let axisWidth: CGFloat = 46
+    private static let plotGap: CGFloat = 6
+    private static let chartHeight: CGFloat = 96
 
     var body: some View {
-        Canvas { context, size in
-            guard !values.isEmpty, size.width > 0, size.height > 0 else { return }
-            let maxAbs = max(values.map { abs($0) }.max() ?? 1, 1)
-            let hasNegative = values.contains { $0 < 0 }
-            let mid: CGFloat = hasNegative ? size.height / 2 : size.height - 0.5
-            let half: CGFloat = hasNegative ? size.height / 2 : size.height - 2
-            let slot = size.width / CGFloat(values.count)
-            let barW = max(2, min(9, slot * 0.56))
-            for (i, v) in values.enumerated() {
-                let h = max(1, CGFloat(abs(v) / maxAbs) * (half - 1))
-                let x = slot * CGFloat(i) + (slot - barW) / 2
-                let rect = v >= 0
-                    ? CGRect(x: x, y: mid - h, width: barW, height: h)
-                    : CGRect(x: x, y: mid, width: barW, height: h)
-                let color = v >= 0 ? Tok.tint(Sem.up, .strong) : Tok.tint(Sem.down, .strong)
-                context.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .color(color))
+        let values = points.map(\.value)
+        let rawMax = max(values.max() ?? 0, 0)
+        let rawMin = min(values.min() ?? 0, 0)
+        let topBound = Self.niceBound(rawMax)
+        let bottom = -Self.niceBound(-rawMin)
+        let top = topBound == bottom ? bottom + 1 : topBound
+        let span = max(top - bottom, 1e-9)
+        let hasPos = rawMax > 0
+        let hasNeg = rawMin < 0
+        let ticks = Self.axisTicks(top: top, bottom: bottom)
+
+        VStack(alignment: .leading, spacing: 3) {
+            GeometryReader { geo in
+                let totalH = Self.chartHeight
+                let axisW = Self.axisWidth
+                let topReserve: CGFloat = hasPos ? 16 : 6
+                let bottomReserve: CGFloat = max(hasNeg ? 16 : 0, 8)
+                let plotX = axisW + Self.plotGap
+                let plotW = max(geo.size.width - plotX, 1)
+                let plotH = max(totalH - topReserve - bottomReserve, 1)
+                let plotRect = CGRect(x: plotX, y: topReserve, width: plotW, height: plotH)
+                let slot = plotW / CGFloat(max(points.count, 1))
+                let yFor: (Double) -> CGFloat = { v in
+                    plotRect.maxY - CGFloat((v - bottom) / span) * plotRect.height
+                }
+                let yZero = yFor(0)
+
+                ZStack(alignment: .topLeading) {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Tok.sunken)
+                        .frame(width: plotRect.width, height: plotRect.height)
+                        .position(x: plotRect.midX, y: plotRect.midY)
+
+                    Canvas { context, _ in
+                        // 横向刻度线
+                        for t in ticks {
+                            let y = min(max(yFor(t), plotRect.minY), plotRect.maxY)
+                            var line = Path()
+                            line.move(to: CGPoint(x: plotRect.minX, y: y))
+                            line.addLine(to: CGPoint(x: plotRect.maxX, y: y))
+                            let isZero = abs(t) < 0.0001
+                            context.stroke(line,
+                                           with: .color(isZero ? Tok.stroke : Tok.hairline),
+                                           lineWidth: isZero ? 0.7 : 0.5)
+                        }
+                        // 柱子
+                        let barW = min(28, max(10, slot * 0.32))
+                        for (i, p) in points.enumerated() {
+                            let yV = yFor(p.value)
+                            let topY = min(yV, yZero)
+                            let h = abs(yV - yZero)
+                            guard h >= 0.5 else { continue }
+                            let cx = plotRect.minX + slot * (CGFloat(i) + 0.5)
+                            let rect = CGRect(x: cx - barW / 2, y: topY, width: barW, height: h)
+                            let color: Color = p.value > 0 ? Sem.upGraph
+                                : (p.value < 0 ? Sem.downGraph : Tok.stroke)
+                            context.fill(Path(roundedRect: rect, cornerRadius: 3, style: .continuous),
+                                         with: .color(color))
+                        }
+                    }
+                    .frame(width: geo.size.width, height: totalH)
+
+                    // Y 轴刻度
+                    ForEach(Array(ticks.enumerated()), id: \.offset) { _, t in
+                        Text(axisText(t))
+                            .font(AppFont.micro.monospacedDigit())
+                            .foregroundStyle(Tok.labelSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .frame(width: axisW, alignment: .trailing)
+                            .position(x: axisW / 2, y: min(max(yFor(t), 8), totalH - 8))
+                    }
+
+                    // 每根柱子上方数值
+                    ForEach(Array(points.enumerated()), id: \.offset) { idx, p in
+                        let yV = yFor(p.value)
+                        let rawY = p.value >= 0 ? min(yV, yZero) - 9 : max(yV, yZero) + 9
+                        Text(valueText(p.value))
+                            .font(AppFont.micro.monospacedDigit()
+                                .weight(idx == points.count - 1 ? .semibold : .regular))
+                            .foregroundStyle(Tok.label)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .frame(width: max(slot - 4, 24))
+                            .position(x: plotRect.minX + slot * (CGFloat(idx) + 0.5),
+                                      y: min(max(rawY, 8), totalH - 8))
+                    }
+                }
+                .frame(width: geo.size.width, height: totalH, alignment: .topLeading)
             }
-            var zero = Path()
-            zero.move(to: CGPoint(x: 0, y: mid))
-            zero.addLine(to: CGPoint(x: size.width, y: mid))
-            context.stroke(zero, with: .color(Tok.hairline), lineWidth: 0.5)
+            .frame(height: Self.chartHeight)
+
+            // X 轴：每个报告期一个标签，与上方柱槽严格对齐
+            HStack(spacing: 0) {
+                Color.clear.frame(width: Self.axisWidth + Self.plotGap)
+                ForEach(Array(points.enumerated()), id: \.offset) { _, p in
+                    Text(p.label)
+                        .font(AppFont.micro.monospacedDigit())
+                        .foregroundStyle(Tok.labelSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                }
+            }
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 3)
+    }
+
+    /// 把最大值向上取到 1 / 2 / 2.5 / 5 / 10 × 10^n，保证刻度是整数好读的。
+    private static func niceBound(_ v: Double) -> Double {
+        guard v > 0, v.isFinite else { return 0 }
+        let exp = floor(log10(v))
+        let base = pow(10, exp)
+        let frac = v / base
+        let nice: Double
+        if frac <= 1 { nice = 1 }
+        else if frac <= 2 { nice = 2 }
+        else if frac <= 2.5 { nice = 2.5 }
+        else if frac <= 5 { nice = 5 }
+        else { nice = 10 }
+        return nice * base
+    }
+
+    private static func axisTicks(top: Double, bottom: Double) -> [Double] {
+        if bottom >= 0 { return top > 0 ? [top, top / 2, 0] : [0] }
+        if top <= 0 { return [0, bottom / 2, bottom] }
+        return [top, 0, bottom]
     }
 }
 

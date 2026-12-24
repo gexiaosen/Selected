@@ -352,3 +352,32 @@ struct CascadeDatePicker: View {
         .buttonStyle(.plain)
     }
 }
+
+// MARK: - 实时页标识（仅有当前截面、不支持历史回看的页面）
+
+/// 替代 DateChip：明确告诉用户本页只有实时数据，避免切了全局日期却看到同一份榜单。
+struct RealtimeChip: View {
+    /// 最近一次成功取数时间（nil = 不展示时刻，仅显示「实时」）
+    var updatedAt: Date? = nil
+    var helpText: String = "本页数据源仅提供当前实时数据，不支持按日期回看"
+
+    private static let timeFmt = ChinaTime.formatter("HH:mm")
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Label("实时", systemImage: "dot.radiowaves.left.and.right")
+                .font(.caption.bold())
+                .foregroundStyle(Sem.info)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Tok.tint(Sem.info), in: Capsule())
+            if let updatedAt {
+                Text("更新 \(Self.timeFmt.string(from: updatedAt))")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+        }
+        .help(helpText)
+    }
+}

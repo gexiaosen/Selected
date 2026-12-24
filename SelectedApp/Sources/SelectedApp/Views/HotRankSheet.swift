@@ -22,13 +22,18 @@ struct HotRankSheet: View {
     let initialTab: HotTab
     /// 顶栏刷新令牌：自增触发当前页签重抓
     let refreshToken: Int
+    /// 取数成功回调（供嵌入页顶部显示「实时 · 更新 HH:mm」）
+    let onUpdated: ((Date) -> Void)?
     let onBusyChange: ((Bool) -> Void)?
 
     init(embedded: Bool = false, initialTab: HotTab = .stock,
-         refreshToken: Int = 0, onBusyChange: ((Bool) -> Void)? = nil) {
+         refreshToken: Int = 0,
+         onUpdated: ((Date) -> Void)? = nil,
+         onBusyChange: ((Bool) -> Void)? = nil) {
         self.embedded = embedded
         self.initialTab = initialTab
         self.refreshToken = refreshToken
+        self.onUpdated = onUpdated
         self.onBusyChange = onBusyChange
         _tab = State(initialValue: initialTab)
     }
@@ -536,10 +541,13 @@ struct HotRankSheet: View {
         }.value
         stockLoading.remove(p)
         guard !Task.isCancelled else { return }
-        if let res, !res.isEmpty {
-            stockCache[p] = res
-        } else if res != nil {
-            stockCache[p] = []
+        if let res {
+            onUpdated?(Date())
+            if !res.isEmpty {
+                stockCache[p] = res
+            } else {
+                stockCache[p] = []
+            }
         } else {
             stockFailed.insert(p)
         }
@@ -556,10 +564,13 @@ struct HotRankSheet: View {
         }.value
         etfLoading.remove(p)
         guard !Task.isCancelled else { return }
-        if let res, !res.isEmpty {
-            etfCache[p] = res
-        } else if res != nil {
-            etfCache[p] = []
+        if let res {
+            onUpdated?(Date())
+            if !res.isEmpty {
+                etfCache[p] = res
+            } else {
+                etfCache[p] = []
+            }
         } else {
             etfFailed.insert(p)
         }
@@ -579,6 +590,7 @@ struct HotRankSheet: View {
         t0Loaded = true
         if let res {
             t0All = res
+            onUpdated?(Date())
         } else {
             t0Failed = true
         }

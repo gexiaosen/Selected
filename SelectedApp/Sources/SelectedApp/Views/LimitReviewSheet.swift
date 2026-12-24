@@ -66,6 +66,8 @@ struct LimitReviewSheet: View {
     @State private var downFailed = false
 
     @State private var loaded = false
+    /// 涨停池本地库里没有该日、由接口按所选日期现抓（未落库；当日盘中即实时数据）
+    @State private var limitUpFetchedLive = false
 
     // MARK: 布局
 
@@ -149,6 +151,15 @@ struct LimitReviewSheet: View {
                                 (value: .table, label: "表格"),
                                 (value: .ladder, label: "涨停天梯"),
                             ])
+                        }
+                        if limitUpFetchedLive {
+                            Text("实时抓取 · 未落库")
+                                .font(.caption2.bold())
+                                .foregroundStyle(Sem.info)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(Tok.tint(Sem.info), in: Capsule())
+                                .help("本地库暂无该日涨停池，当前为接口按所选日期现抓（不落库；当日盘中为实时数据）")
                         }
                         Spacer(minLength: 8)
                     }
@@ -476,6 +487,7 @@ struct LimitReviewSheet: View {
         loadingReasons = true
         brokenFailed = false
         downFailed = false
+        limitUpFetchedLive = false
         await load()
     }
 
@@ -489,6 +501,7 @@ struct LimitReviewSheet: View {
         let cached = LimitUpPoolStore.dayRecords(d)
         if !cached.isEmpty {
             limitUpRows = cached
+            limitUpFetchedLive = false
             loadingUp = false
         } else {
             let fetched = await Task.detached(priority: .userInitiated) {
@@ -496,6 +509,7 @@ struct LimitReviewSheet: View {
             }.value
             guard !Task.isCancelled else { return }
             limitUpRows = fetched ?? []
+            limitUpFetchedLive = !limitUpRows.isEmpty
             loadingUp = false
         }
 

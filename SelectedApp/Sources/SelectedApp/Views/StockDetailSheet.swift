@@ -103,10 +103,17 @@ struct StockDetailSheet: View {
     @State var stockConstituents: StockConstituents? = nil
     @State var constituentsLoading = false
     @State var constituentsFailed = false
+    /// 港股个股概览（复用东财 stock/get，走 GlobalOverviewSection）。
+    @State var globalDetail: GlobalDetail? = nil
+    @State var globalDetailLoading = false
+    @State var globalDetailFailed = false
     @State var overview: StockOverview? = nil
     @State var overviewLoading = false
     @State var overviewFailed = false
     @State var overviewExpanded = false
+    /// 主营业务正文「展开全文」判据：折叠 4 行高度 vs 完整高度（只有确实被截断才显示按钮）。
+    @State var businessVisibleHeight: CGFloat = 0
+    @State var businessFullHeight: CGFloat = 0
     @State var overviewMainPeriodIndex = 0
     @State var overviewMainGroupKind = "product"
     @State var overviewHolderGroupKind = "top"
@@ -265,14 +272,17 @@ struct StockDetailSheet: View {
 
     /// 详情页页签（对齐爱盯盘 8 项：行情走势 / 成分股 / 板块分析 / 资金分析 / 龙虎榜 / 热度排名 / 涨停分析 / 概览）。
     /// - A 股个股：行情走势（含原技术面卡片）+ 板块 / 资金 / 龙虎榜 / 热度 / 涨停 / 概览
-    /// - 指数 / ETF：行情走势 + 成分股（含基金资料）
+    /// - 指数：行情走势 + 成分股
+    /// - 场内基金 / ETF：行情走势 + 基金资料 + 持仓成分
+    /// - 港股个股：行情走势 + 概览（复用全球概览）
     enum DetailTab: String, CaseIterable, Identifiable {
-        case quote, constituents, plate, fund, lhb, hot, limit, overview
+        case quote, constituents, fundInfo, plate, fund, lhb, hot, limit, overview
         var id: String { rawValue }
         var title: String {
             switch self {
             case .quote: return "行情走势"
             case .constituents: return "成分股"
+            case .fundInfo: return "基金资料"
             case .plate: return "板块分析"
             case .fund: return "资金分析"
             case .lhb: return "龙虎榜"
@@ -287,11 +297,18 @@ struct StockDetailSheet: View {
     /// 当前标的已成功加载过数据的页签（切页签只按需取数，来回切不重复打接口；换标的清空）。
     @State var detailTabsLoaded: Set<DetailTab> = []
 
-    /// 场内基金（ETF/LOF）走成分股 + 基金资料页签。
+    /// 场内基金（ETF/LOF）走基金资料 + 持仓成分页签。
     var isFundLikeDetail: Bool { StockQuotes.isFundCode(code) }
 
     /// 指数走成分股页签（按行情返回的权威 fullCode 判断）。
     var isIndexDetail: Bool { QuoteSymbol.isIndex(fullCode) }
+
+    /// 港股个股（5 位数字代码，仅行情 + 概览；区别于 A 股 6 位与基金/指数）。
+    var isHKStockDetail: Bool {
+        guard !isFundLikeDetail, !isIndexDetail else { return false }
+        let d = StockQuotes.digits(code)
+        return d.count == 5 && d.allSatisfy({ $0.isASCII && $0.isNumber })
+    }
 
     /// 是否展示成分股页签：指数 / ETF 才有。
     var showsConstituentsTab: Bool { isFundLikeDetail || isIndexDetail }
@@ -307,38 +324,24 @@ struct StockDetailSheet: View {
 
     /// 当前标的可见页签（按爱盯盘口径裁剪）。
     var visibleDetailTabs: [DetailTab] {
-        if showsConstituentsTab { return [.quote, .constituents] }
+        if isFundLikeDetail { return [.quote, .fundInfo, .constituents] }
+        if isIndexDetail { return [.quote, .constituents] }
+        if isHKStockDetail { return [.quote, .overview] }
         if isAnalysisStock { return [.quote, .plate, .fund, .lhb, .hot, .limit, .overview] }
         return [.quote]
+    }
+
+    private func tabTitle(_ tab: DetailTab) -> String {
+        if tab == .constituents && isFundLikeDetail { return "持仓成分" }
+        return tab.title
     }
 
     @ViewBuilder
     private var detailTabBar: some View {
         // 所有页签等宽铺满：标签宽度不再随字数变化，选中胶囊与下方卡片左右边对齐。
-        HStack(spacing: 3) {
-            ForEach(visibleDetailTabs) { tab in
-                Button {
-                    detailTab = tab
-                } label: {
-                    Text(tab.title)
-                        .font(AppFont.detailSmall.weight(detailTab == tab ? .semibold : .medium))
-                        .foregroundStyle(detailTab == tab ? Tok.onAccent : Tok.labelSecondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .background(detailTab == tab ? Sem.brand : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 7))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(tab.title)
-            }
+        DetailTabBar(tabs: visibleDetailTabs, selection: detailTab, title: tabTitle) { tab in
+            detailTab = tab
         }
-        .padding(3)
-        .background(Tok.chip, in: RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Tok.hairline, lineWidth: 0.6))
-        .frame(maxWidth: .infinity)
     }
 
     var body: some View {
@@ -369,7 +372,9 @@ struct StockDetailSheet: View {
                         drawdownCard    // 回撤风险
                         oscillatorCard  // 超买超卖
                     case .constituents:
-                        constituentsTab // 指数成分 / ETF 季报重仓股 + 基金资料
+                        constituentsTab // 指数成分 / ETF 季报重仓股
+                    case .fundInfo:
+                        fundInfoCard    // 基金资料（概况 / 季报持仓 / 净值估值）
                     case .plate:
                         boardAnalysisCard // 板块分析（行业 / 概念 / 地域 + 板块行情）
                     case .fund:
@@ -384,13 +389,20 @@ struct StockDetailSheet: View {
                     case .limit:
                         limitAnalysisTab // 涨停分析（同花顺涨停池 20/40/60 日）
                     case .overview:
-                        overviewTab     // 概览（公司资料 / 主营 / 行业对比 / 财务 / 股东 / 公告）
+                        if isHKStockDetail {
+                            hkOverviewTab // 港股个股概览（关键数据 + 资料，复用全球组件）
+                        } else {
+                            overviewTab   // A 股概览（公司资料 / 主营 / 行业对比 / 财务 / 股东 / 公告）
+                        }
                     }
                 }
+                // 页签内容宽度钉死（640 - 左右各 14），不随各页签内在宽度 / 滚动条出现与否变化。
+                .frame(width: SheetMetrics.stockDetail.width - 28, alignment: .leading)
                 .padding(14)
             }
-            // macOS 浮层滚动条默认只在滚动时出现；分组后仍可能滚动，常显滚动条提示下方有内容。
-            .scrollIndicators(.visible)
+            // 隐藏滚动条：避免某些页签内容不足一屏时滚动条消失、内容区宽度跟着抖动；
+            // macOS 触控板 / 滚轮仍可正常滚动。
+            .scrollIndicators(.hidden)
         }
         .frame(width: SheetMetrics.stockDetail.width)
         // 宽度固定 640（分时 240 槽按这个宽度算），高度可从 720 往下拖到 600。
@@ -443,6 +455,12 @@ struct StockDetailSheet: View {
             detailTab = .quote
             detailTabsLoaded = []
             overview = nil
+            overviewExpanded = false
+            businessVisibleHeight = 0
+            businessFullHeight = 0
+            globalDetail = nil
+            globalDetailFailed = false
+            globalDetailLoading = false
             stockConstituents = nil
             limitHistoryPoints = []
             limitHistoryDays = 20
@@ -468,13 +486,9 @@ struct StockDetailSheet: View {
             case .quote:
                 await loadForecast()
             case .constituents:
-                if isFundLikeDetail {
-                    async let info: Void = loadFundInfo()
-                    async let list: Void = loadConstituents()
-                    _ = await (info, list)
-                } else {
-                    await loadConstituents()
-                }
+                await loadConstituents()
+            case .fundInfo:
+                await loadFundInfo()
             case .plate:
                 await loadBoardAnalysis()
             case .fund:
@@ -489,10 +503,14 @@ struct StockDetailSheet: View {
             case .limit:
                 await loadLimitHistory()
             case .overview:
-                async let ann: Void = loadAnnouncements()
-                async let fin: Void = loadStockFinancials()
-                async let ov: Void = loadOverview()
-                _ = await (ann, fin, ov)
+                if isHKStockDetail {
+                    await loadHKGlobalDetail()
+                } else {
+                    async let ann: Void = loadAnnouncements()
+                    async let fin: Void = loadStockFinancials()
+                    async let ov: Void = loadOverview()
+                    _ = await (ann, fin, ov)
+                }
             }
             guard !Task.isCancelled, code == targetCode, detailTab == tab else { return }
             detailTabsLoaded.insert(tab)

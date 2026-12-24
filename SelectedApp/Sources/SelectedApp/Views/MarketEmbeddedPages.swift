@@ -5,15 +5,17 @@ import SelectedCore
 struct HotRankView: View {
     @State private var refreshToken = 0
     @State private var loading = false
+    @State private var updatedAt: Date?
 
     var body: some View {
         VStack(spacing: 0) {
             PageActionBar {
-                DateChip()
+                RealtimeChip(updatedAt: updatedAt)
                 RefreshButton(isBusy: loading) { refreshToken += 1 }
             }
             HotRankSheet(embedded: true, initialTab: .stock,
-                         refreshToken: refreshToken) { loading = $0 }
+                         refreshToken: refreshToken,
+                         onUpdated: { updatedAt = $0 }) { loading = $0 }
         }
     }
 }
@@ -22,15 +24,17 @@ struct HotRankView: View {
 struct TZeroEtfView: View {
     @State private var refreshToken = 0
     @State private var loading = false
+    @State private var updatedAt: Date?
 
     var body: some View {
         VStack(spacing: 0) {
             PageActionBar {
-                DateChip()
+                RealtimeChip(updatedAt: updatedAt)
                 RefreshButton(isBusy: loading) { refreshToken += 1 }
             }
             HotRankSheet(embedded: true, initialTab: .t0,
-                         refreshToken: refreshToken) { loading = $0 }
+                         refreshToken: refreshToken,
+                         onUpdated: { updatedAt = $0 }) { loading = $0 }
         }
     }
 }
@@ -41,8 +45,6 @@ struct LimitRankView: View {
     @State private var refreshToken = 0
     @State private var loading = false
 
-    private var date: String { store.limitUpSummary?.date ?? store.viewDate }
-
     var body: some View {
         VStack(spacing: 0) {
             PageActionBar {
@@ -52,9 +54,10 @@ struct LimitRankView: View {
                     refreshToken += 1
                 }
             }
-            LimitReviewSheet(date: date, embedded: true,
+            // 严格跟随所选日期：库里没有该日数据时由 LimitReviewSheet 现抓该日，不回退到上一交易日
+            LimitReviewSheet(date: store.viewDate, embedded: true,
                              refreshToken: refreshToken) { loading = $0 }
-                .id(date)
+                .id(store.viewDate)
         }
         .task(id: store.viewDate) {
             store.loadBoardHeat()
@@ -63,7 +66,7 @@ struct LimitRankView: View {
 }
 
 /// 龙虎榜页：复用上榜榜单 / 营业部查询 / 席位明细，点个股详情定位「龙虎榜」页签。
-/// 日期直接跟随右上角全局 DateChip；无榜单自动向前找最近一期。
+/// 日期直接跟随右上角全局 DateChip；所选日无榜单时显示空态，并提供「查看上一交易日」按钮。
 struct LongHuView: View {
     let store = Store.shared
     @State private var refreshToken = 0

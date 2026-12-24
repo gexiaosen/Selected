@@ -82,8 +82,10 @@ public enum DataFreshness {
     ///     列进来会让徽章常年显示一个死源
     ///   · `http` / `params` / `review` / `db` —— 不是数据源（传输层错误 / 参数 / 复盘 / 建库）
     public static let specs: [SourceSpec] = [
+        // 腾讯行情：除收盘全量扫描外，行情池实时取数成功也算当日成功心跳
+        // （full_scan 只在收盘后跑，盘中若只认它会让实时行情被误报成落后一整天）。
         SourceSpec(key: "tencent", label: "腾讯行情", ownSources: ["tencent"],
-                   pairs: [("tencent", "full_scan")]),
+                   pairs: [("tencent", "full_scan"), ("tencent", "quote_ok")]),
         // `stock_list|refreshed` 是缓存写入成功，与 `sina|stock_list_refreshed` 属同一次刷新，
         // 两者任一先到即可，故都算心跳
         SourceSpec(key: "stock_list", label: "证券列表", ownSources: ["stock_list"],

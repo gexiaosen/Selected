@@ -50,6 +50,8 @@ public actor QuotePool {
     private var preferred: [String: String] = [:]
     private var lastProbeAt: Date?
     private var probing = false
+    /// 各源当日是否已写实时行情成功心跳（每个源每天一条，避免轮询刷屏）。
+    private var heartbeatDays: [String: String] = [:]
 
     /// 探针间隔：5 分钟（三家 × 1 只票 = 3 次请求，成本可忽略）
     public static let probeInterval: TimeInterval = 300
@@ -99,6 +101,7 @@ public actor QuotePool {
                 guard !q.isEmpty else { throw QuoteProviderError.empty }
                 let latency = Date().timeIntervalSince(started)
                 health[p.id]?.recordSuccess(latency: latency, lag: medianLag(q), now: Date())
+                recordHeartbeatIfNeeded(providerID: p.id, count: symbols.count, latency: latency)
                 let previous = preferred[key]
                 preferred[key] = p.id
                 if let previous = previous, previous != p.id {
@@ -177,6 +180,20 @@ public actor QuotePool {
         return lags[lags.count / 2]
     }
 
+    // MARK: - 实时行情成功心跳
+
+    /// 腾讯实时行情成功 → 每个自然日补一条 `tencent|quote_ok` 心跳。
+    /// 新鲜度里的腾讯此前只认收盘后的 `full_scan`，盘中会被误报「落后 1 个交易日」。
+    private func recordHeartbeatIfNeeded(providerID: String, count: Int, latency: TimeInterval) {
+        guard providerID == "tencent" else { return }
+        let today = ChinaTime.day()
+        guard heartbeatDays[providerID] != today else { return }
+        heartbeatDays[providerID] = today
+        DataSources.logDataSource(
+            providerID, "quote_ok",
+            "实时行情成功 \(count) 只（\(String(format: "%.0fms", latency * 1000))）")
+    }
+
     // MARK: - 探针
 
     /// 交易时段每 `probeInterval` 秒探一次所有源。调用方负责"是否在时段内"的门控。
@@ -194,8 +211,10 @@ public actor QuotePool {
             do {
                 let q = try await p.fetchQuotes(["sh000001"])
                 guard !q.isEmpty else { throw QuoteProviderError.empty }
-                health[p.id]?.recordSuccess(latency: Date().timeIntervalSince(started),
+                let latency = Date().timeIntervalSince(started)
+                health[p.id]?.recordSuccess(latency: latency,
                                             lag: medianLag(q), now: Date())
+                recordHeartbeatIfNeeded(providerID: p.id, count: 1, latency: latency)
             } catch {
                 health[p.id]?.recordFailure(String(describing: error), now: Date())
             }

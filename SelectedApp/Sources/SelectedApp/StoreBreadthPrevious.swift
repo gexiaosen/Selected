@@ -42,7 +42,11 @@ extension Store {
     func loadMarketBreadthIfNeeded(force: Bool = false) {
         guard !previewMode, isDashboardToday else { return }
         let day = today
-        if !force, marketBreadthAttemptDay == day { return }
+        // 收盘后定稿前抓过的值（例如 15:00 刚过抓到 1.15 万亿）不能缓存一整天：
+        // 再次进入看板 / 休眠唤醒后若仍早于定稿截止（15:40），允许绕过当日缓存补抓一次。
+        let needsFinal = MarketCloseFinalize.needsFinalRefresh(
+            fetchedAt: marketBreadth?.fetchedAt, day: day)
+        if !force, !needsFinal, marketBreadthAttemptDay == day { return }
         guard !marketBreadthFetching else { return }
         marketBreadthAttemptDay = day
         marketBreadthFetching = true

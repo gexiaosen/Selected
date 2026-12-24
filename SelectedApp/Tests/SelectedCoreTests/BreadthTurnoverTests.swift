@@ -106,6 +106,98 @@ final class BreadthTurnoverTests: XCTestCase {
         XCTAssertEqual(BreadthTurnoverSource.elapsedMinutes(minute: 930), 240, "收盘后封顶 240")
     }
 
+    // MARK: - 图表坐标轴：午休压缩 / 刻度 / 金额量级
+
+    func testAxisMinuteCompressesLunchBreak() {
+        XCTAssertEqual(BreadthTurnoverAxis.axisMinute(for: "09:30"), 0)
+        XCTAssertEqual(BreadthTurnoverAxis.axisMinute(for: "10:30"), 60)
+        XCTAssertEqual(BreadthTurnoverAxis.axisMinute(for: "11:30"), 120)
+        XCTAssertEqual(BreadthTurnoverAxis.axisMinute(for: "12:00"), 120, "午休压到同一刻度，不占宽度")
+        XCTAssertEqual(BreadthTurnoverAxis.axisMinute(for: "13:00"), 120)
+        XCTAssertEqual(BreadthTurnoverAxis.axisMinute(for: "13:01"), 121)
+        XCTAssertEqual(BreadthTurnoverAxis.axisMinute(for: "15:00"), 240)
+        XCTAssertNil(BreadthTurnoverAxis.axisMinute(for: "09:29"))
+        XCTAssertNil(BreadthTurnoverAxis.axisMinute(for: "15:01"))
+    }
+
+    func testAxisDisplayTimeAndTicks() {
+        XCTAssertEqual(BreadthTurnoverAxis.timeTicks.map(\.axisMinute), [0, 60, 120, 180, 240])
+        XCTAssertEqual(BreadthTurnoverAxis.timeTicks[2].label, "11:30/13:00")
+        XCTAssertEqual(BreadthTurnoverAxis.displayTime(axisMinute: 0), "09:30")
+        XCTAssertEqual(BreadthTurnoverAxis.displayTime(axisMinute: 60), "10:30")
+        XCTAssertEqual(BreadthTurnoverAxis.displayTime(axisMinute: 120), "11:30/13:00")
+        XCTAssertEqual(BreadthTurnoverAxis.displayTime(axisMinute: 180), "14:00")
+        XCTAssertEqual(BreadthTurnoverAxis.displayTime(axisMinute: 240), "15:00")
+    }
+
+    func testValueTicksUseCleanUpperBoundAndCompactUnit() {
+        // 1.31 万亿 → 上界 1.6 万亿，中部 0.8 万亿（统一用万亿）
+        let big = BreadthTurnoverAxis.valueTicks(maxAmount: 1.31e12)
+        XCTAssertEqual(big.map(\.fraction), [0, 0.5, 1])
+        XCTAssertEqual(big.map(\.label), ["0", "0.8万亿", "1.6万亿"])
+        XCTAssertEqual(big[2].amount, 1.6e12, accuracy: 1)
+
+        // 85 亿 → 上界 100 亿，中部 50 亿（统一用亿）
+        let small = BreadthTurnoverAxis.valueTicks(maxAmount: 85e8)
+        XCTAssertEqual(small.map(\.label), ["0", "50亿", "100亿"])
+        XCTAssertEqual(small[2].amount, 100e8, accuracy: 1)
+
+        // 2000 亿 → 上界 2400 亿，中部 1200 亿（统一用亿）
+        let mid = BreadthTurnoverAxis.valueTicks(maxAmount: 2000e8)
+        XCTAssertEqual(mid.map(\.label), ["0", "1200亿", "2400亿"])
+        XCTAssertGreaterThanOrEqual(mid.last?.amount ?? 0, 2000e8 * 1.06)
+    }
+
+    // MARK: - 收盘后成交额定稿
+
+    private static let finalizeDay = "2026-12-23"
+
+    func testCloseFinalizeNeedsRefreshAfterSettleForPreCloseSnapshot() {
+        let now = beijingDate("15:10")
+        let day = Self.finalizeDay
+        // 15:00 刚过抓的初值：15:05 之后再次进入看板必须补抓。
+        XCTAssertTrue(MarketCloseFinalize.needsFinalRefresh(
+            fetchedAt: "\(day) 15:00:07", day: day, now: now))
+        // 兼容 T 分隔的落库格式。
+        XCTAssertTrue(MarketCloseFinalize.needsFinalRefresh(
+            fetchedAt: "\(day)T15:00:07", day: day, now: now))
+    }
+
+    func testCloseFinalizeSkipsRefreshBeforeSettleAndAfterFinalCutoff() {
+        let day = Self.finalizeDay
+        XCTAssertFalse(MarketCloseFinalize.needsFinalRefresh(
+            fetchedAt: "\(day) 14:59:00", day: day, now: beijingDate("15:04")),
+            "15:05 前盘中轮询会继续刷新，不再额外绕过缓存")
+        // 15:40 之后抓到的快照视为定稿，不再重复补抓。
+        XCTAssertFalse(MarketCloseFinalize.needsFinalRefresh(
+            fetchedAt: "\(day) 15:41:00", day: day, now: beijingDate("16:00")))
+        // 15:24 抓到的快照若在 15:40 后再次进看板，仍允许补抓一次（防止之前抓到的是初值）。
+        XCTAssertTrue(MarketCloseFinalize.needsFinalRefresh(
+            fetchedAt: "\(day) 15:24:00", day: day, now: beijingDate("16:00")))
+    }
+
+    func testCloseFinalizeRejectsOtherDayWeekendAndMissingFetchTime() {
+        let now = beijingDate("15:20")
+        let day = Self.finalizeDay
+        XCTAssertTrue(MarketCloseFinalize.needsFinalRefresh(
+            fetchedAt: "2026-12-22 17:50:00", day: day, now: now),
+            "昨天的快照不能当成今天的定稿值 → 需要补抓")
+        XCTAssertTrue(MarketCloseFinalize.needsFinalRefresh(
+            fetchedAt: nil as String?, day: day, now: now), "今天还没抓过快照 → 视为需要补抓")
+        XCTAssertFalse(MarketCloseFinalize.needsFinalRefresh(
+            fetchedAt: nil as String?, day: "2026-12-22", now: now), "非今日查看不补抓")
+        let saturday = ChinaTime.formatter("yyyy-MM-dd HH:mm").date(from: "2026-12-26 15:20") ?? Date()
+        XCTAssertFalse(MarketCloseFinalize.needsFinalRefresh(
+            fetchedAt: "2026-12-26 15:00:00", day: "2026-12-26", now: saturday),
+            "周末不触发")
+        // Date 形式（分时 bundle 的 fetchedAt）同样遵守定稿截止。
+        let pre = beijingDate("15:00")
+        XCTAssertTrue(MarketCloseFinalize.needsFinalRefresh(
+            fetchedAt: pre, day: day, now: now))
+        XCTAssertFalse(MarketCloseFinalize.isBeforeFinalCutoff(
+            fetchedAt: beijingDate("15:40"), day: day))
+    }
+
     // MARK: - 辅助
 
     private func day(_ date: String, _ amounts: [(String, Double)]) -> BreadthTurnoverDay {

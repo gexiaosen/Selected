@@ -376,8 +376,19 @@ public enum StockOverviewSource {
         var out: [StockOverviewMetric] = []
         if !str(g["zgb"]).isEmpty { out.append(.init(id: "zgb", label: "总股本", value: dash(g["zgb"]), sub: "")) }
         if !str(g["ltgb"]).isEmpty { out.append(.init(id: "ltgb", label: "流通股本", value: dash(g["ltgb"]), sub: "")) }
-        if !str(g["gdrs"]).isEmpty { out.append(.init(id: "gdrs", label: "股东户数", value: dash(g["gdrs"]),
-                                                       sub: str(g["gdrshb"]).isEmpty ? "" : "较上期 \(str(g["gdrshb"]))%")) }
+        if !str(g["gdrs"]).isEmpty {
+            // 源字段 gdrshb 是「百分比数值」：正数不带 + 号（如 12.09），负数带 - 号（如 -3.21）。
+            // 直接拼「较上期 12.09%」看不出增减，这里显式转成「增加 / 减少 / 持平」。
+            let changeText: String
+            if let v = num(g["gdrshb"]) {
+                if v > 0 { changeText = String(format: "较上期增加 %.2f%%", v) }
+                else if v < 0 { changeText = String(format: "较上期减少 %.2f%%", abs(v)) }
+                else { changeText = "较上期持平" }
+            } else {
+                changeText = ""
+            }
+            out.append(.init(id: "gdrs", label: "股东户数", value: dash(g["gdrs"]), sub: changeText))
+        }
         if !str(g["rjcg"]).isEmpty { out.append(.init(id: "rjcg", label: "人均持股", value: dash(g["rjcg"]), sub: "")) }
         return out
     }

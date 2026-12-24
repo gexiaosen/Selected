@@ -176,7 +176,10 @@ struct SharedDataTable<Row, Cell: View>: View {
     }
 
     var body: some View {
-        let L = layout(for: max(tableWidth, 600))
+        // 详情页卡片内宽只有 584（640 - 页边距 28 - 卡内边距 28）：
+        // 之前用 `max(tableWidth, 600)` 会把表锁在 600 宽，超出卡内宽 16pt，
+        // 导致龙虎榜 / 概览等含表格的页签整体被撑宽并右移。初值取 320，首帧量到真实容器宽后再回摊。
+        let L = layout(for: tableWidth > 0 ? tableWidth : 320)
         let widths = L.widths
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: L.gap) {

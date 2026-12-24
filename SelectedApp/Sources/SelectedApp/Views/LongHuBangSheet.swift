@@ -28,7 +28,8 @@ struct FollowedBranch: Codable, Identifiable, Hashable {
 /// ## 数据来自哪
 /// · 榜单 / 席位 / 历史上榜：同花顺 dataapi（游资标签、机构净额、概念一步到位）；
 /// · 营业部搜索 / 基本信息 / 操作记录：同花顺 fuyao 营业部接口；
-/// · 目标日无榜单（如当日尚未发布 / 周末）→ 自动往前找最近一期，最多回退 10 个自然日；
+/// · 严格按所选日期取数：目标日无榜单（如当日尚未发布 / 周末）→ 显示空态，并提供「查看上一交易日」按钮，
+///   **不再静默回退**（否则全局日期显示 12-24、内容却是 12-23，用户会以为两天数据一样）；
 /// · 席位明细与营业部详情在同一弹窗内下钻（不 sheet 叠 sheet），点「个股详情」才关本弹窗再开详情。
 ///
 /// ## 口径
@@ -38,7 +39,7 @@ struct LongHuBangSheet: View {
 
     private enum RootTab: Hashable { case list, branch }
 
-    /// 目标日（直接跟随页面右上角统一日期控件 viewDate；无榜单时自动向前找最近一期）
+    /// 目标日（直接跟随页面右上角统一日期控件 viewDate；无榜单时显示空态，不静默回退）
     let targetDate: String
     /// 是否嵌入独立页面（隐藏页内头部/关闭按钮、去掉弹窗固定尺寸；由页面顶栏承载日期与刷新）
     let embedded: Bool
@@ -59,6 +60,8 @@ struct LongHuBangSheet: View {
     @State private var loading = true
     @State private var failed = false
     @State private var notFound = false
+    /// 所选日无榜单时，往前探测到的最近一期有数据日期（供空态按钮一键跳转；不自动展示其内容）
+    @State private var previousAvailableDate: String?
     @State private var loaded = false
     @State private var atLatest = false
     @State private var navigating = false
@@ -292,10 +295,21 @@ struct LongHuBangSheet: View {
                     .btnSecondary()
             }
         } else if notFound {
+            let shownDate = date.isEmpty ? targetDate : date
             EmptyStateView(icon: "tray",
-                           title: "近 10 个自然日没有龙虎榜数据",
-                           hint: "可能是长假或数据源尚未发布；可换日期再看",
+                           title: "\(shownDate) 龙虎榜尚未发布",
+                           hint: "当日榜单通常收盘后由交易所披露；可稍后点「刷新」重试，或查看上一交易日",
                            compact: true)
+            if let prev = previousAvailableDate {
+                HStack {
+                    Spacer()
+                    Button("查看上一交易日 \(prev)") {
+                        Store.shared.jump(toDate: prev)
+                        if !embedded { dismiss() }
+                    }
+                    .btnSecondary()
+                }
+            }
         } else {
             summaryBar
                 .revealIn(0)
@@ -306,7 +320,7 @@ struct LongHuBangSheet: View {
             CaliberTip(text: "龙虎榜来自同花顺 dataapi（当日榜单 + 个股席位明细 + 游资标签）。"
                        + "净额 / 买入 / 卖出为榜单口径的营业部合计；机构净额为机构专用席位净额（未披露显示「—」）；"
                        + "游资标签为同花顺标注的知名游资 / 量化席位。当日榜单通常收盘后由交易所披露，"
-                       + "未发布时会自动往前找最近一期。",
+                       + "未发布时本页显示空态，可点「查看上一交易日」查看最近一期。",
                        title: "龙虎榜口径")
         }
     }
@@ -1029,48 +1043,35 @@ struct LongHuBangSheet: View {
 
     // MARK: 取数
 
-    /// 首次进入：从目标日往前找最近一期有数据的龙虎榜（最多 10 个自然日）
+/// 首次进入：严格按目标日取数；当日无榜单时显示空态，并探测上一有数据日供按钮跳转。
     @MainActor
     private func resolveAndLoad(start: String) async {
         loading = true
         failed = false
         notFound = false
+        previousAvailableDate = nil
         selected = nil
         detail = nil
         let today = ChinaTime.day()
-        var cursor = min(start, today)
-        var foundDate = ""
-        var foundRows: [LhbStock] = []
-        var networkFailed = false
-        for _ in 0..<10 {
-            let d = cursor
-            let res = await Task.detached(priority: .userInitiated) {
-                LhbSource.fetchDay(date: d)
-            }.value
-            guard !Task.isCancelled else { return }
-            if let list = res {
-                if !list.isEmpty {
-                    foundDate = d
-                    foundRows = list
-                    break
-                }
-            } else {
-                networkFailed = true
-                break
-            }
-            guard let prev = Store.shiftDate(d, by: -1) else { break }
-            cursor = prev
-        }
+        let d = min(start, today)
+        let res = await Task.detached(priority: .userInitiated) {
+            LhbSource.fetchDay(date: d)
+        }.value
+        guard !Task.isCancelled else { return }
         loading = false
-        if !foundDate.isEmpty {
-            date = foundDate
-            rows = foundRows
-            atLatest = foundDate >= today
+        date = d
+        atLatest = d >= today
+        if let list = res {
+            if list.isEmpty {
+                rows = []
+                notFound = true
+                previousAvailableDate = await findPreviousAvailableDate(before: d)
+            } else {
+                rows = list
+            }
         } else {
-            date = min(start, today)
             rows = []
-            failed = networkFailed
-            notFound = !networkFailed
+            failed = true
         }
     }
 
@@ -1090,12 +1091,37 @@ struct LongHuBangSheet: View {
             rows = list
             notFound = list.isEmpty
             failed = false
+            if list.isEmpty {
+                if previousAvailableDate == nil {
+                    previousAvailableDate = await findPreviousAvailableDate(before: d)
+                }
+            } else {
+                previousAvailableDate = nil
+            }
         } else {
             failed = true
         }
     }
 
-    /// 前后切换交易日：跳过周末 / 无数据日；往后最多到今天
+    /// 往前探测最近一期有数据的日期（最多 10 个自然日；只用于空态按钮提示，不自动加载）
+    @MainActor
+    private func findPreviousAvailableDate(before start: String) async -> String? {
+        var cursor = start
+        for _ in 0..<10 {
+            guard let prev = Store.shiftDate(cursor, by: -1) else { return nil }
+            cursor = prev
+            let d = cursor
+            let res = await Task.detached(priority: .userInitiated) {
+                LhbSource.fetchDay(date: d)
+            }.value
+            guard !Task.isCancelled else { return nil }
+            guard let list = res else { return nil }
+            if !list.isEmpty { return d }
+        }
+        return nil
+    }
+
+    /// 前后切换交易日：跳过周末 / 无数据日；往后最多到今天（今天无榜单时停在今天并显示空态）
     @MainActor
     private func navigate(_ delta: Int) async {
         guard !loading, !navigating, !date.isEmpty else { return }
@@ -1105,11 +1131,11 @@ struct LongHuBangSheet: View {
         var cursor = date
         for _ in 0..<14 {
             guard let next = Store.shiftDate(cursor, by: delta) else { break }
-            cursor = next
-            if delta > 0 && cursor > today {
+            if delta > 0 && next > today {
                 atLatest = true
                 return
             }
+            cursor = next
             let d = cursor
             let res = await Task.detached(priority: .userInitiated) {
                 LhbSource.fetchDay(date: d)
@@ -1117,13 +1143,25 @@ struct LongHuBangSheet: View {
             guard !Task.isCancelled else { return }
             if let list = res {
                 if !list.isEmpty {
-                    date = cursor
+                    date = d
                     rows = list
-                    atLatest = cursor >= today
+                    atLatest = d >= today
                     failed = false
                     notFound = false
+                    previousAvailableDate = nil
                     selected = nil
                     detail = nil
+                    return
+                }
+                if d == today {
+                    date = d
+                    rows = []
+                    atLatest = true
+                    failed = false
+                    notFound = true
+                    selected = nil
+                    detail = nil
+                    previousAvailableDate = await findPreviousAvailableDate(before: d)
                     return
                 }
             } else {
