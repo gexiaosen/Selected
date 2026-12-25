@@ -5,7 +5,7 @@ text{font-family:"PingFang SC","Hiragino Sans GB",sans-serif}
 .gb{fill:none;stroke:#334155;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
 </style>
 <rect width="1800" height="760" fill="#EEF2F7"/>
-<text x="48" y="64" font-size="32" font-weight="700" fill="#0F172A">方寸 Selected · 侧栏图标定稿（版本 A 极简线性 · 按中文含义优化）</text>
+<text x="48" y="64" font-size="32" font-weight="700" fill="#0F172A">Selected · 侧栏图标定稿（版本 A 极简线性 · 按中文含义优化）</text>
 <text x="48" y="98" font-size="18" fill="#64748B">切换页面时，选中图标以 0.3s 描线生长；以下为 44px 放大与实际栏位尺寸（17px 框）</text>
 <rect x="66.0" y="140" width="108" height="210" rx="18" fill="#fff" stroke="#E2E8F0"/>
 <g class="g" transform="translate(98.0,168) scale(1.8333)"><rect x="3.2" y="3.6" width="7.6" height="7" rx="1.6"/><rect x="13.2" y="3.6" width="7.6" height="4.4" rx="1.4"/><rect x="13.2" y="10.2" width="7.6" height="10.2" rx="1.7"/><rect x="3.2" y="12.8" width="7.6" height="7.6" rx="1.7"/></g>

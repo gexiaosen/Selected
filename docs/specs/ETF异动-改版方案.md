@@ -1,6 +1,6 @@
 # ETF 异动页改版方案
 
-状态：**待评审，未动代码**
+状态：**已实施**（2026-12-15 方案，后续实现以此为基础迭代）
 日期：2026-12-15
 范围：`EtfView.swift` / `EtfSheets.swift` / `EtfMonitor.swift` / `EtfRules.swift` / `EtfModel.swift` / 设置窗口
 
