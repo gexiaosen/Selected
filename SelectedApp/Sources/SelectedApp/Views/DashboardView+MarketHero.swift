@@ -28,7 +28,7 @@ extension DashboardView {
                                 .background(Tok.sunken, in: RoundedRectangle(cornerRadius: Radius.tile, style: .continuous))
                                 .quotePulse(value: quote?.currentPrice ?? 0,
                                             color: Sem.pnl(quote?.change),
-                                            isEnabled: quote != nil)
+                                            isEnabled: quote != nil && quotePulseArmed)
                                 .contentShape(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous))
                         }
                         .buttonStyle(ClickableTileButtonStyle())

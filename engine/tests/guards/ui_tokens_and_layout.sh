@@ -166,8 +166,14 @@ elif [ ! -f "$SRC_VIEWS/StockDetailSheet+Load.swift" ] \
 elif ! grep -q 'public struct MinutePoint: Equatable, Sendable' "$SRC_CORE/KLineService.swift"; then
     echo "❌ minute_volume_open  MinutePoint 失去 Equatable，分时快照无法做值比较"
     FAILED+=("minute_volume_open")
+elif ! grep -q '@State var quotePulseArmed = false' "$SRC_VIEWS/DashboardView.swift" \
+     || ! grep -q '.task(id: store.liveIndexFetching)' "$SRC_VIEWS/DashboardView.swift" \
+     || ! grep -q 'isEnabled: quote != nil && quotePulseArmed' "$SRC_VIEWS/DashboardView+MarketHero.swift" \
+     || ! grep -q 'QuotePulseGate.shouldPulse' "$SRC_VIEWS/Components.swift"; then
+    echo "❌ minute_volume_open  看板进入/切日补数未与真实报价脉冲隔离"
+    FAILED+=("minute_volume_open")
 else
-    echo "✅ minute_volume_open  分时着色正确，且相同行情/分时快照不重复发布"
+    echo "✅ minute_volume_open  分时着色与快照去重在位；看板入场补数不触发报价脉冲"
 fi
 
 # 静态护栏：涨跌数字**恒带 `+/-`**（设计文档 D2-5，"现状已对，不许回退"那类）。
@@ -711,8 +717,10 @@ fi
 
 # 静态护栏：页面清单三处必须数齐（枚举 / ⌘ 菜单 / 详情分派），且旧策略页面不再回来。
 _PM_APP="$SRC_APP/SelectedApp.swift"
+_PM_DASH="$SRC_VIEWS/DashboardView+HoldingsAndMood.swift"
 _pm_missing=""
 [ -f "$_PM_APP" ] || _pm_missing="${_pm_missing}${_PM_APP}"$'\n'
+[ -f "$_PM_DASH" ] || _pm_missing="${_pm_missing}${_PM_DASH}"$'\n'
 _pm_cases=$(sed -n '/^enum Page: /,/^    var id: String/p' "$_PM_APP" \
             | grep -E '^    case ' | sed 's/^    case //' | tr ',' '\n' \
             | sed 's/^ *//;s/ *$//' | grep -c .)
@@ -741,8 +749,12 @@ elif [ -e "$SRC_VIEWS/ResultsView.swift" ] || [ -e "$SRC_VIEWS/CompareView.swift
 elif grep -rn 'PipelineStatusBar' "$SRC_APP" "$SRC_CORE" | strip_comments | grep -q .; then
     echo "❌ page_merge      链路状态条回潮"
     FAILED+=("page_merge")
+elif ! grep -q 'Button("查看") { Page.select(.rotation) }' "$_PM_DASH" \
+     || grep -q 'Button("查看") { Page.select(.etf) }' "$_PM_DASH"; then
+    echo "❌ page_merge      看板 ETF 轮动卡片的查看入口未指向 .rotation"
+    FAILED+=("page_merge")
 else
-    echo "✅ page_merge      ${_pm_cases} 页三处数齐 · 旧尾盘策略页面已彻底下线 · 链路状态条已下线"
+    echo "✅ page_merge      ${_pm_cases} 页三处数齐 · 轮动查看到轮动页 · 旧尾盘策略页面与链路条已下线"
 fi
 
 # 静态护栏：窗口 chrome 的两条**非显然**约束（删掉不会让任何测试变红，2026-10-19 老板两连问逼出来的）。

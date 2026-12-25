@@ -336,9 +336,10 @@ extension DashboardView {
                             .font(.caption2)
                             .foregroundStyle(Tok.labelSecondary)
                         Spacer(minLength: 8)
-                        Button("查看") { Page.select(.etf) }
+                        Button("查看") { Page.select(.rotation) }
                             .btnSecondary()
                             .controlSize(.mini)
+                            .help("查看 ETF 轮动")
                     }
                     Text(rotationHeadline(sig))
                         .font(.title3.bold())

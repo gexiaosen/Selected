@@ -659,6 +659,13 @@ struct ClickableTileButtonStyle: ButtonStyle {
     }
 }
 
+enum QuotePulseGate {
+    static func shouldPulse(isEnabled: Bool, reduceMotion: Bool,
+                            oldValue: Double, newValue: Double) -> Bool {
+        isEnabled && !reduceMotion && oldValue > 0 && newValue > 0 && oldValue != newValue
+    }
+}
+
 private struct QuotePulseModifier: ViewModifier {
     let value: Double
     let color: Color
@@ -677,7 +684,9 @@ private struct QuotePulseModifier: ViewModifier {
             }
             .motionAware(Mot.value, value: flashing)
             .onChange(of: value) { oldValue, newValue in
-                guard isEnabled, !reduceMotion, oldValue > 0, newValue > 0 else { return }
+                guard QuotePulseGate.shouldPulse(isEnabled: isEnabled,
+                                                 reduceMotion: reduceMotion,
+                                                 oldValue: oldValue, newValue: newValue) else { return }
                 flashing = true
                 flashTask?.cancel()
                 flashTask = Task {

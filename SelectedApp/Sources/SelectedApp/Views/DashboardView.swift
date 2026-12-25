@@ -15,6 +15,8 @@ struct DashboardView: View {
 
     /// 指数历史分时弹窗目标（点大盘 Hero 的指数格打开）
     @State var indexIntradayTarget: MarketIndex?
+    /// 进入看板/切日补数期间不触发报价脉冲；刷新落定后，才接受后续真实行情变化。
+    @State var quotePulseArmed = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -35,6 +37,7 @@ struct DashboardView: View {
         // 每次进入看板：默认落到当天；补自选/持仓数据；拉四指数与 3 日趋势；
         // 盘中情绪/板块/指数交给常驻 `DashboardLiveMonitor`（切页不取消）
         .task {
+            quotePulseArmed = false
             store.applyDashboardDefaultDate()
             store.prepareDashboard()
             store.forceRefreshLiveIndex()
@@ -44,11 +47,20 @@ struct DashboardView: View {
             store.loadMarketBreadthIfNeeded()
             store.loadBreadthTurnoverIfNeeded()
         }
+        // 进入看板/切日会先补一轮快照：这一轮只建立价格基线，不闪红绿底。
+        // liveIndexFetching 完成与报价写在同一 MainActor 事务里；这里等它落定后再武装，
+        // 后续的常驻盘中轮询和手动刷新仍有完整报价脉冲。
+        .task(id: store.liveIndexFetching) {
+            if !store.liveIndexFetching && store.isDashboardToday {
+                quotePulseArmed = true
+            }
+        }
         .task(id: store.marketBreadth?.date ?? "") {
             store.loadPreviousBreadthIfNeeded()
         }
         // 设置里改了指数的选择/顺序 → 今天补拉实时，历史日作废缓存并按新列表回填
         .onChange(of: DashboardPrefs.shared.displayedSymbols) { _, _ in
+            quotePulseArmed = false
             if store.isDashboardToday {
                 store.forceRefreshLiveIndex()
             } else {
@@ -58,6 +70,7 @@ struct DashboardView: View {
         }
         // 切日：回到今天拉实时；历史日按该日收盘回填四指数
         .onChange(of: store.viewDate) { _, _ in
+            quotePulseArmed = false
             if store.isDashboardToday {
                 store.forceRefreshLiveIndex()
                 DashboardLiveMonitor.shared.kick()
