@@ -48,7 +48,7 @@
 ## 分发
 
 - **仅 macOS 26+、Apple Silicon**：换取删除旧系统分支和统一工具链，代价是放弃 Intel 与旧系统用户。
-- **DMG + Sparkle 自动更新**：正式 Release 必须通过 Developer ID Application 签名、App 与 DMG 苹果公证及 stapler 校验；Sparkle EdDSA 另负责更新包完整性。本机 dev 包仍可 ad-hoc，不得进入 Release。
+- **DMG + Sparkle 自动更新**：免费 CI Release 使用 ad-hoc 签名，不做 Apple 公证；Release 与 appcast 必须明确提示首次打开需手动允许。Sparkle EdDSA 独立保证更新包完整性。若未来购买 Developer Program，可再恢复 Developer ID 与双公证流程。
 - **tag 触发发布**：只有 `v*.*.*` tag 才出包，普通提交只跑回归，避免 Release 列表被日常构建污染。
 
 ## 边界

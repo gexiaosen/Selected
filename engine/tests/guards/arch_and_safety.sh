@@ -259,22 +259,24 @@ else
         echo "❌ install_signed  安装段缺**落盘后**的 codesign --verify（只在 /tmp 验过 = 静默失效）"
         FAILED+=("install_signed")
     elif [ ! -f "$RELEASE_SRC" ]; then
-        echo "❌ install_signed  找不到 Release 工作流（公开发布门禁失去检查对象）"
+        echo "❌ install_signed  找不到 Release 工作流（免费发布门禁失去检查对象）"
         FAILED+=("install_signed")
-    elif grep -q '回退 ad-hoc' "$RELEASE_SRC"; then
-        echo "❌ install_signed  正式 Release 仍允许回退 ad-hoc"
+    elif ! grep -q 'SELECTED_SIGN_IDENTITY: "-"' "$RELEASE_SRC" \
+         || ! grep -q "grep -q '^Signature=adhoc'" "$RELEASE_SRC"; then
+        echo "❌ install_signed  免费 Release 未显式使用并校验 ad-hoc 签名"
         FAILED+=("install_signed")
-    elif ! grep -q '公开 Release 必须配置 Developer ID Application 证书' "$RELEASE_SRC"; then
-        echo "❌ install_signed  缺证书时未明确终止正式 Release"
+    elif grep -qE 'notarytool submit|stapler validate|SELECTED_NOTARIZATION_' "$RELEASE_SRC"; then
+        echo "❌ install_signed  免费 Release 不应再依赖付费公证步骤"
         FAILED+=("install_signed")
-    elif [ "$(grep -cE '^[[:space:]]*xcrun notarytool submit ' "$RELEASE_SRC")" -ne 2 ]; then
-        echo "❌ install_signed  App 与 DMG 必须各有一次公证提交"
+    elif ! grep -q '/tmp/bin/sign_update' "$RELEASE_SRC" \
+         || ! grep -q 'gh release create' "$RELEASE_SRC"; then
+        echo "❌ install_signed  Sparkle EdDSA 签名或 Release 创建步骤缺失"
         FAILED+=("install_signed")
-    elif [ "$(grep -cE '^[[:space:]]*xcrun stapler validate ' "$RELEASE_SRC")" -ne 2 ]; then
-        echo "❌ install_signed  App 与 DMG 必须各有一次 stapler validate"
+    elif ! grep -q '未经 Apple 公证' "$ROOT/CHANGELOG.md"; then
+        echo "❌ install_signed  更新说明未明确告知用户包未经 Apple 公证"
         FAILED+=("install_signed")
     else
-        echo "✅ install_signed  落盘验签 + Release 双证门禁（Developer ID / App 与 DMG 公证）"
+        echo "✅ install_signed  落盘验签 + 免费 Release 门禁（ad-hoc / 无公证 / Sparkle EdDSA）"
     fi
 fi
 

@@ -1,5 +1,7 @@
 #!/bin/bash
-# 把签名证书写进 GitHub Secrets，供 .github/workflows/release.yml 在 CI 里复用。
+# 可选付费升级工具：把 Developer ID 证书写进 GitHub Secrets。
+# 当前 release.yml 是 ad-hoc 免费分发，不读取这些 secrets；只有未来恢复
+# Developer ID + Apple 公证流程时才需要运行本脚本。
 #
 # 为什么需要它：ad-hoc 包的 designated requirement 就是 cdhash，而版本号写在
 # Info.plist 里被 CodeDirectory 哈希覆盖 ⇒ 每发一版身份必变 ⇒ TCC 的文件夹授权
@@ -80,9 +82,9 @@ echo
 echo "✓ 已写入："
 gh secret list --repo "$REPO_SLUG" | grep -E "SELECTED_SIGNING_CERT" || true
 echo
-echo "下一步：配置 SELECTED_NOTARIZATION_APPLE_ID / SELECTED_NOTARIZATION_PASSWORD /"
-echo "        SELECTED_NOTARIZATION_TEAM_ID，然后打 tag；CI 会核对 Developer ID、"
-echo "        完成 App 与 DMG 公证，任何一步失败都不会创建 Release。"
+echo "下一步（仅未来付费分发）：配置 SELECTED_NOTARIZATION_APPLE_ID / PASSWORD / TEAM_ID，"
+echo "        并在 release.yml 恢复 Developer ID 与公证步骤后再打 tag。"
+echo "        当前免费 CI 使用 ad-hoc，不需要本脚本，也不会读取上述 secrets。"
 echo "  · 换身份那一次，文件夹权限与钥匙串授权会**再问一轮**，点「始终允许」；"
 echo "  · 之后任何版本都不再问。"
 echo "  · 证书到期前重跑本脚本上传新证书；公证密码使用 Apple ID 的 App 专用密码。"
