@@ -313,7 +313,7 @@ cp "$ROOT/LICENSE" "$TMPAPP/Contents/Resources/LICENSE.txt" || {
     exit 1
 }
 
-# 随包资源：**只装运行期需要的参数 JSON**（出厂参数版本 + schema 元数据 + 证券列表基线）
+# 随包资源：**只装运行期需要的参数 JSON**（出厂指标参数 + schema 元数据 + 证券列表基线）
 #
 # 原生化第 13 批（2026-09-18）：不再内嵌 Python 运行时与 selected_engine 源码 ——
 # 全部业务逻辑已原生实现并与引擎逐字段对账（15 模块 + 15 对账），CLI 回落路径连同
@@ -332,7 +332,7 @@ mkdir -p "$TMPAPP/Contents/Resources/engine/params"
 rsync -a --include '*/' --include '*.json' --exclude '*' \
     "$ROOT/engine/params/" "$TMPAPP/Contents/Resources/engine/params/"
 
-# 随包参数一致性复核：参数文件是"参数中心"的兜底来源，必须是源码里的那一份
+# 随包参数一致性复核：参数文件是运行期兜底来源，必须是源码里的那一份
 ENGINE_MISMATCH=0
 while read -r rel; do
     [ -n "$rel" ] || continue
@@ -355,7 +355,7 @@ echo "  随包参数一致性校验: 通过"
 # 每次装新版都要重新授权；自签证书的 DR 同样绑在证书根上、重建后仍会失效。
 # **只有 Apple 签发的身份**（Apple Development / Developer ID）推导出的
 # `identifier + anchor apple generic + leaf CN` 与 cdhash 无关，一次授权跨版本有效。
-# （MiscKit 2026-10-21 实测记录：换 Apple Development 后连改两次代码重建，钥匙串读取不再弹框。）
+# （2026-10-21 实测记录：换 Apple Development 后连改两次代码重建，钥匙串读取不再弹框。）
 #
 # ⚠ 证书一年到期：到期后本机与 GitHub Actions 的 p12 secret 都要重导一次
 #   （`SelectedApp/Scripts/upload-signing-cert.sh`）；缺失/过期时**自动回落 ad-hoc**，
@@ -566,7 +566,7 @@ echo "运行: open $BUNDLE"
 
 # ⚠ 数据归档放在 **git 提交/推送之前**（2026-10-16 审查 B1）：原先它是全脚本最后一步，
 #   于是推送失败或 `--install` 中断都会让「唯一不可再生资产」这一轮根本没备；
-#   而失败只降格成一行「不影响打包」。选股库没了是**不可逆**的，比推送失败严重得多。
+#   而失败只降格成一行「不影响打包」。本地库没了是**不可逆**的，比推送失败严重得多。
 #   （归档失败仍不阻断打包 —— 包本身是可再生的，数据不是。）
 if [ -x "$ROOT/scripts/backup_data.sh" ]; then
     bash "$ROOT/scripts/backup_data.sh" || echo "⚠️ 数据归档失败（不影响打包，但请立即手动备份）" >&2

@@ -28,18 +28,4 @@ enum Terms {
     ///
     /// ⚠ 用「回到最新」而不是「回最新」：完整动宾结构在按钮里读起来更自然。
     static let backToLatest = "回到最新"
-
-    // MARK: 指标（三个"率"是不同的量，**刻意不统一**，理由见各成员注释）
-
-    /// 四层胜率 —— 选股**质量**指标（`reviews.four_layer_json` 的四层判定）。
-    /// 本项目的核心指标，**不要**改成「命中率」。
-    static let winRateFourLayer = "四层胜率"
-
-    /// 窗口命中率 —— **准确度**指标（`acc.windowHitRate`，预判方向是否命中）。
-    /// ⚠ 与 `winRateFourLayer` 是**两个不同的指标**，**不要**为了"统一术语"把两者合并。
-    static let windowHitRate = "窗口命中率"
-
-    /// 区间预测的滚动回测命中率（`ForecastSheet`，衡量次日区间估计方法的历史表现）。
-    /// ⚠ 同上，**第三个**不同的量。
-    static let forecastBacktestHitRate = "逐日滚动回测命中率"
 }

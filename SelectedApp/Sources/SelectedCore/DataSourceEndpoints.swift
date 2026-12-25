@@ -82,7 +82,7 @@ enum DataSourceEndpoints {
     ///   而同族的 `push2delay2` 稳定 200（27ms）—— 所以行情池把它排在第一位。
     static let eastmoneyPush2Delay = "https://push2delay.eastmoney.com"
     static let eastmoneyPush2Delay2 = "https://push2delay2.eastmoney.com"
-    /// 东财编号行情主机（爱盯盘同款兜底链；同一份数据、同一套字段）
+    /// 东财编号行情主机（兜底链；同一份数据、同一套字段）
     static let eastmoneyPush2Numbered = [
         "https://1.push2.eastmoney.com",
         "https://7.push2.eastmoney.com",
@@ -130,7 +130,7 @@ enum DataSourceEndpoints {
     /// 与 `qt.gtimg.cn` 同族但**是另一个 host**，实测 200 / 0.15s / 2.8KB（单页约 150 笔）。
     static let tencentDetail = "https://stock.gtimg.cn/data/index.php"
     /// 历史分时（任意交易日的 1 分钟走势）：`?date=yyyyMMdd&stockCode=sh600519&sign=md5(...)`。
-    /// 签名 = MD5("date=yyyyMMdd&stockCode=<fullCode>") 小写（爱盯盘同款公开接口）。
+    /// 签名 = MD5("date=yyyyMMdd&stockCode=<fullCode>") 小写（公开接口口径）。
     static let tencentHistoryMinute = "https://proxy.finance.qq.com/cgi/cgi-bin/generalminute/history/minute"
     /// 个股资金分析（主力 / 散户实时统计 + 分时资金 + 近 20 日主力净流入与股价）
     static let tencentStockFundFlow = "https://proxy.finance.qq.com/cgi/cgi-bin/fundflow/hsfundtab"

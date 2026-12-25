@@ -51,7 +51,7 @@ extension DataSources {
         if let barsFx = fixture("daily_kline/\(code).json") as? [[String: Any]] {
             return pyTail(barsFx, span).map(klineBar)
         }
-        // 同一交易日内日K恒定（新浪盘中不含当日 bar）→ 三轮扫描 / 自选判定 / 复盘共享
+        // 同一交易日内日K恒定（新浪盘中不含当日 bar）→ 自选判定、详情与任务共享
         let cacheKey = "daily|\(code)|\(span)|\(dayFormatter.string(from: Date()))"
         if let hit: [KLineBar] = cacheGet(cacheKey, ttl: nil) { return hit }
         defer { throttleAfterNetwork() }        // 真的走了网络才限速
@@ -76,7 +76,7 @@ extension DataSources {
         if let barsFx = fixture("index_daily_kline.json") as? [[String: Any]] {
             return barsFx.map(klineBar)
         }
-        // 同一交易日内恒定 → 三轮扫描（每轮一次）+ 预判 + 复盘共享
+        // 同一交易日内恒定 → 多处读取共享
         let cacheKey = "idx|\(symbol)|\(datalen)|\(dayFormatter.string(from: Date()))"
         if let hit: [KLineBar] = cacheGet(cacheKey, ttl: nil) { return hit }
         defer { throttleAfterNetwork() }
@@ -105,7 +105,7 @@ extension DataSources {
         if let barsFx = fixture("m5/\(code).json") as? [[String: Any]] {
             return barsFx.map { MinuteBar(json: $0) }
         }
-        // 盘中在变 → 只做短 TTL 复用（一轮扫描 / 一次判定内够用；三轮之间也会过期重取）
+        // 盘中在变 → 只做短 TTL 复用（一次判定 / 刷新内够用，过期自动重取）
         let cacheKey = "m5|\(code)"
         if let hit: [MinuteBar] = cacheGet(cacheKey, ttl: kline5minTTL) { return hit }
         defer { throttleAfterNetwork() }        // 注册在 httpGet 之前，覆盖其后的所有 return

@@ -8,7 +8,7 @@ import Foundation
 /// **尽力而为**（best-effort）：情绪算失败**不影响**涨停池本身的落库结果与任务状态。
 ///
 /// ## 口径
-/// · 「昨日」= 交易日历上的**前一交易日**（`TradingCalendar.prevTradingDay`，与复盘同源），
+/// · 「昨日」= 交易日历上的**前一交易日**（`TradingCalendar.prevTradingDay`），
 ///   不是自然日昨天 —— 周一的情绪对应的是上周五的池子。
 /// · 「今日涨跌幅」= 收盘后腾讯行情终态（`fetchTencentQuotes`，15:15 抓到的是收盘价）。
 /// · 停牌/取不到行情 → 计入 `missing`，**不参与均值**（否则停牌 0% 会把情绪拉平）。
@@ -67,7 +67,7 @@ public enum ZtSentimentJob {
 
     /// 纯取数 + 计算（不落库；自检可单独调）。
     public static func compute(today: String) -> Outcome {
-        // ① 前一交易日：与复盘同源（指数日K构造日历）。日历为空 → 不猜"昨天"。
+        // ① 前一交易日：由指数日K构造日历。日历为空 → 不猜"昨天"。
         let bars = DataSources.fetchIndexDailyKline(symbol: "sh000001", datalen: 260)
         guard !bars.isEmpty else { return .skipped(.noCalendar) }
         let prevDay = TradingCalendar(indexBars: bars).prevTradingDay(today)

@@ -83,12 +83,12 @@ public struct LimitDownRecord: Equatable, Sendable, Identifiable {
     }
 }
 
-/// 涨停 / 炸板 / 跌停三池的合并读取（涨停复盘弹窗的数据层）。
+/// 涨停 / 炸板 / 跌停三池的合并读取（涨跌停榜的数据层）。
 ///
 /// ## 为什么与 `LimitUpPoolSource` 分文件
 /// · 涨停池（`LimitUpPoolSource`）是**收盘后落库**的（`LimitUpPoolJob` 15:15 写 `limit_up_pool`），
 ///   有"只覆盖最近约 10 余个交易日"的硬约束与库里历史；
-/// · 炸板 / 跌停池是**复盘时按需现抓**（源同样只覆盖最近约 10 余个交易日），不落库
+/// · 炸板 / 跌停池是**按需现抓**（源同样只覆盖最近约 10 余个交易日），不落库
 ///   —— 它们与涨停池共用同一份 `push2ex` 接口族，失败策略一致（宁可 nil 也不给半截）。
 ///
 /// ## ⚠ 失败与完整性（与 `LimitUpPoolSource` 同一条纪律）

@@ -23,7 +23,7 @@ extension Store {
     }
 
     /// 看板的「回到当日」：清掉手动锁日期，重新跟随当天（周末落最近数据日）。
-    /// 与 `backToLatest` 的区别：后者回"最近有数据日"，在尾盘扫描前可能是昨天。
+    /// 与 `backToLatest` 的区别：后者回"最近有数据日"，在当日收盘数据生成前可能是昨天。
     func backToDashboardToday() {
         userPinnedDate = false
         dashboardFollowsToday = true

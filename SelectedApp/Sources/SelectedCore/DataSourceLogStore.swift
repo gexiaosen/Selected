@@ -3,7 +3,7 @@ import Foundation
 /// 数据源诊断 —— `data_source_logs` 的**读取侧**。
 ///
 /// ## 为什么需要它
-/// `data_source_logs` 一直在被写（`DataSources.logDataSource` / `ParamStore`），
+/// `data_source_logs` 一直在被写（`DataSources.logDataSource` 等处），
 /// `DBBootstrap` 还给它设了 30 天保留期 ⇒ 数据一直在攒，但长期**没有读取方** ——
 /// 界面只写「抓取失败（源无响应或返回不完整）」，真因（如
 /// `The network connection was lost.`）藏在**这张表里**。

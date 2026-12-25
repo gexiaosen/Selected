@@ -184,7 +184,7 @@ public enum StockBoardSource {
         }
 
         // 腾讯板块排行兜底：F10 名称映射漏掉的行业/概念/地域，以及东财行情缺失的条目，
-        // 用全量板块排行按名称补齐涨跌幅 / 涨跌家数 / 主力净额（对齐爱盯盘）。
+        // 用全量板块排行按名称补齐涨跌幅 / 涨跌家数 / 主力净额。
         var rankFallback: [String: BoardQuoteLite] = [:]
         let missIndustry = industries.contains { quotes[$0.code] == nil }
         let missConcept = concepts.contains { quotes[$0.code] == nil }
@@ -393,7 +393,7 @@ public enum StockBoardSource {
         return nil
     }
 
-    /// 风格 / 指数类「伪概念」：不是题材，滤掉（对齐爱盯盘的黑名单口径 + 实测补充）。
+    /// 风格 / 指数类「伪概念」：不是题材，滤掉（黑名单口径 + 实测补充）。
     static let hiddenConcepts: Set<String> = [
         "融资融券", "转融券标的", "转融通", "深股通", "沪股通", "港股通", "AH股",
         "大盘股", "中盘股", "小盘股", "高价股", "低价股", "百元股", "破净股",

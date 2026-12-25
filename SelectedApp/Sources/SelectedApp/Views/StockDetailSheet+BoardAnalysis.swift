@@ -1,9 +1,9 @@
 import SwiftUI
 import SelectedCore
 
-// MARK: - 详情页：板块分析（对齐爱盯盘：行业 hero / 涨跌家数环图 / 概念前10条形图 / 概念网格 / 地域胶囊）
+// MARK: - 详情页：板块分析（行业 hero / 涨跌家数环图 / 概念前10条形图 / 概念网格 / 地域胶囊）
 
-/// 概念默认折叠阈值（对齐爱盯盘 E=12；超过后显示「展开全部」）
+/// 概念默认折叠阈值（E=12；超过后显示「展开全部」）
 private let boardConceptCollapsedLimit = 12
 
 extension StockDetailSheet {
@@ -395,7 +395,7 @@ private struct BoardQuoteCell: View {
         .contentShape(RoundedRectangle(cornerRadius: 8))
     }
 
-    /// 标签对齐爱盯盘：`涨停15` → `涨停 15`
+    /// 涨停标签排版：`涨停15` → `涨停 15`
     private var formattedTag: String {
         if item.tag.hasPrefix("涨停"), item.tag.count > 2 {
             return "涨停 " + item.tag.dropFirst(2)

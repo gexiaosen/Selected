@@ -31,7 +31,7 @@ struct SettingsView: View {
     // ⚠ 必须是 module-internal（读写方在 `SettingsCategories.swift` 这个**跨文件** extension 里，
     //   Swift 的 `private` 只对同文件可见）。
     // ⚠ 老用户存过的 "params"/"tune" 坏值自动回落第一个分类（这两个分类已删；
-    //   参数版本编辑与参数调优都在主窗口侧栏「参数中心」，单一入口纪律）。
+    //   旧参数与调优入口已随旧策略一并下线）。
     @AppStorage("settings.category") var categoryRaw = SettingsCategory.dashboard.rawValue
     /// 设置窗口自己的选中胶囊命名空间，不与主窗口共享。
     @Namespace var settingsSelection
@@ -97,7 +97,7 @@ struct SettingsView: View {
     private var mainShell: some View {
         // 设置窗口是「左分类 + 右内容」，壳用与主窗口**同一个** `FixedTwoColumnShell`
         // 固定两列骨架（0.5.37 起；原生 `NavigationSplitView` 的分隔条光标/拖拽/收起整族
-        // 问题三轮 AppKit 补丁全失败，结构性拆除 —— 整窗一层玻璃铺到窗口顶，红绿灯坐其上，
+        // 问题多次 AppKit 补丁全失败，结构性拆除 —— 整窗一层玻璃铺到窗口顶，红绿灯坐其上，
         // 右侧内容面板坐在玻璃上）。
         FixedTwoColumnShell(sidebarWidth: 144) {
             settingsCategoryList

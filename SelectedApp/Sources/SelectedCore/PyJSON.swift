@@ -25,7 +25,7 @@ public enum PyJSON {
     /// `json.dumps(obj, ensure_ascii=False)` 等价。
     ///
     /// ⚠ 不用 `JSONSerialization`：它把 Double 3.0 写成 `3`（整数形态），落库后再读回
-    /// 就变成 int —— 参数中心的文案（"振幅上限(15.0)%"）与库内口径都会跟着漂，
+    /// 就变成 int —— 参数文案（如"振幅上限(15.0)%"）与库内口径都会跟着漂，
     /// 这里显式保留浮点形态。键序按字典序（语义等价）。
     public static func encode(_ v: Any) -> String {
         if let d = v as? [String: Any] {

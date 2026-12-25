@@ -8,7 +8,7 @@ import Foundation
 //
 // 归档策略（与采样频率挂钩，必须显式）：
 //   · `etf_ticks` 只留最近 20 分钟（每次采样顺手清理）
-//   · `etf_quotes` 按分钟唯一，长期保留（按日复盘与 CSV 导出依赖它）
+//   · `etf_quotes` 按分钟唯一，长期保留（按日回看与 CSV 导出依赖它）
 //   · `etf_events` 只存**新**信号状态变化，长期保留
 //   · `etf_baselines` 每只一行（放最新一份）
 

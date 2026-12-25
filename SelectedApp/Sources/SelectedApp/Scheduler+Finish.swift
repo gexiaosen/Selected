@@ -61,7 +61,7 @@ extension Scheduler {
         lastError = "\(task.label): \(msg)"
 
         // 窗口判定（审查 #18）：必须与 `ScheduleEngine.disposition` **同一口径** ——
-        // 盘中任务的补跑窗口被收回到当段收盘（第三轮 14:50 的窗口是 15:00，不是 14:50+25=15:15）。
+        // 盘中任务的补跑窗口被收回到当段收盘（例如 14:50 的计划最迟补到 15:00，不是 14:50+25=15:15）。
         // 原先这里用未截断的 `dueDate + catchUpMinutes`：15:05 失败时判"窗口未过"、
         // 通知承诺"将自动重试"，而引擎下一次评估即 `outOfWindow` → 永不重试（谎报）。
         let close = ScheduleEngine.effectiveWindowClose(task.spec, on: now, policy: Self.policy)
@@ -106,14 +106,14 @@ extension Scheduler {
     /// 任务完成通知点击后的落点：页面 +（可选）页内段落 + 报告所属日期。与 ``notifyBody(task:json:)``
     /// 放在一起，新增任务时两张表在同一段代码里，不会一个改了另一个忘。
     ///
-    /// 轮次一律由 `RoundPlan` 判定：写死 `case "round1","round2","round3"` 的话，
-    /// 加第 4 轮后那一轮的通知**点了不跳转**（落进 `default`），且没有任何报错。
+    /// 任务完成通知点击后的落点：页面 +（可选）页内段落 + 报告所属日期，
+    /// 与 ``notifyBody(task:json:)`` 放在同一段代码里维护，新增任务时不会一个改了另一个忘。
     ///
-    /// ⚠ 段落标记不能省：三轮对比已并入结果页（2026-10-29 M1），只跳页会把人放在**页面顶部**，
-    ///   而通知正文写的是对比结论 —— 没有 `section` 就等于入口指错了地方。
-    /// ⚠ 日期同理不能省（2026-11-09 审查 #2）：预判/验证/复盘挂在**选股日**下（T+1 产出），
+    /// ⚠ 段落标记不能省：只跳页会把人放在**页面顶部**，而通知正文写的是具体段落，
+    ///   没有 `section` 就等于入口指错了地方。
+    /// ⚠ 日期同理不能省（2026-11-09 审查 #2）：按历史交易日落库的结果，
     ///   落地不带日期会停在「今天」的空态（通知说就绪、页面说没生成）。
-    /// 返回 `page = nil` = 该任务没有对应页面（如收盘后的抓取类），点击只把 App 带到前台。
+    /// 返回 `page = nil` = 该任务没有对应页面，点击只把 App 带到前台。
     private static func notifyTarget(task: Task, json: JSONValue) -> (page: Page?, date: String?) {
         switch task.id {
         case "watch":      return (.watch, nil)

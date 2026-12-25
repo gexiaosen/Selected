@@ -11,7 +11,7 @@ macOS 26 把「钥匙串访问」挪进了 /System/Library/CoreServices/Applicat
     python3 Scripts/export-identity-p12.py "<CN 关键字>" <输出.p12> [输出密码]
 
 例:
-    python3 Scripts/export-identity-p12.py "Apple Development: " ~/Desktop/MiscKitSign.p12
+    python3 Scripts/export-identity-p12.py "Apple Development: " ~/Desktop/SelectedSign.p12
 
 ⚠ 中间产物（含**所有**身份的私钥）写在 0700 临时目录里，用完立即删除；
   但要知道它确实短暂落过盘 —— 不接受这一点就还是走 GUI 导出单条。
@@ -111,7 +111,7 @@ def main() -> int:
     out_pass = sys.argv[3] if len(sys.argv) == 4 else secrets.token_urlsafe(24)
     scratch_pass = secrets.token_urlsafe(24)
 
-    work = tempfile.mkdtemp(prefix="misckit-identity-")
+    work = tempfile.mkdtemp(prefix="selected-identity-")
     os.chmod(work, 0o700)
     try:
         all_p12 = os.path.join(work, "all.p12")

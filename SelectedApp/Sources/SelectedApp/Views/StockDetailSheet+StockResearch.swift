@@ -1,7 +1,7 @@
 import SwiftUI
 import SelectedCore
 
-// MARK: - 详情页卡片（三）：个股资金分析 / 个股两融（第三轮吸收爱盯盘）
+// MARK: - 详情页卡片（三）：个股资金分析 / 个股两融
 
 /// 基金资料卡三分段：概况 / 季报持仓 / 净值与估值
 enum FundInfoTab: String, Hashable {

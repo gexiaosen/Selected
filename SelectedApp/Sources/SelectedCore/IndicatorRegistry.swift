@@ -8,7 +8,7 @@ import Foundation
 ///
 /// ## ⚠ 这里是"目录"，不是"判据"
 /// 只登记 数学上已实现 的指标与其默认参数；**筛选规则/阈值不在本表**
-/// （那要走参数中心版本化流程，见 `ParamStore`）。`caliber` 一句话写明
+/// （见 `IndicatorScreener` 与 `IndicatorParamSpec`）。`caliber` 一句话写明
 /// 口径分裂点（Wilder/SMA、0–100 等），消费方不许靠 id 猜口径。
 public enum IndicatorRegistry {
 

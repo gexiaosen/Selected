@@ -15,7 +15,7 @@ import SelectedCore
 ///   · 无匹配且输入像代码（5~6 位数字，含港股 5 位）→ 「直接添加」（实时行情取名称）
 ///
 /// 数据来源：`Store.stockList`（securities 表）+ `Store.fundList`（funds 表，懒加载）。
-/// 两者独立成池 —— 基金不进选股扫描池（见 FundCache 注释）。
+/// 两者独立成池 —— 基金不进 A 股列表池（见 FundCache 注释）。
 ///
 /// ⚠ 两条交互约束（实测踩坑后定稿，勿回退）：
 ///   1. 结果面板**不用系统 popover**：popover 是独立窗口，首次点击会被"激活窗口"吞掉，

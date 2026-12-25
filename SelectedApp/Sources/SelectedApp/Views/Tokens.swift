@@ -121,7 +121,7 @@ enum Sem {
     static let brand = ThemeColors.base(.brand).color
     /// 选中高亮（列表/日期选中底色，与品牌色一致但语义独立）
     static let selection = ThemeColors.base(.selection).color
-    /// 尾盘强化（末轮新增信号，区别于持续蓝与脉冲橙的青绿色系）
+    /// 强化信号（区别于持续蓝与脉冲橙的青绿色系）
     static let tailEnhance = ThemeColors.base(.tailEnhance).color
 
     /// **填充位**：只给"系统自己配白字"的控件（`btnPrimary` / `btnDangerFilled`）用。
@@ -132,7 +132,7 @@ enum Sem {
     static let brandFill = ThemeColors.base(.brand).fillColor
 
     /// **图形档**：给"两色相邻、要靠颜色分辨谁是谁"的**色块**用
-    /// （消费者：BreadthBar、对比页迷你涨跌条/区间条、参数中心 delta 条）。
+    /// （两色相邻、需要靠颜色分辨的色块用）。
     /// 与 text 位的差别是**明度分梯**（同色相同彩度，只挪 OKLab L）——
     /// text 档两支明度齐平，二色觉下 ΔE 只有 0.030–0.082（不可分）；图形档拉到 ≥0.115。
     /// ⚠ 别把它们用到文字或图标上 —— 那是 `Sem.up` / `Sem.down` 的活。
@@ -142,9 +142,9 @@ enum Sem {
     static let downGraph = dualColor(light: ThemeColors.bar(.down).light,
                                      dark: ThemeColors.bar(.down).dark)
 
-    /// **系列档**：多序列图表的线条/色块用（消费者：复盘页四层胜率走势）。
+    /// **系列档**：多序列图表的线条/色块用。
     /// 四支当一个集合解出明度阶梯（6 对 deutan ΔE 全 ≥0.115）；
-    /// 与 `*Graph` 分开 —— 比例条那对已定稿，不为四序列重解。
+    /// 与 `*Graph` 分开 —— 比例条那对已定稿，不为多序列重解。
     /// ⚠ 线尾标签是文字，仍走 text 档（本档只保图形 3:1，不保文字 4.5:1）。
     static let upSeries = dualColor(light: ThemeColors.series(.up).light,
                                     dark: ThemeColors.series(.up).dark)
@@ -165,23 +165,14 @@ enum Sem {
         return .secondary
     }
 
-    /// 得分徽章配色 —— **唯一口径**（选股结果 / 自选 / 个股详情共用）。
-    ///
-    /// ⚠ 门槛**没有缺省值**：编译器强制每个调用点显式传
-    ///   `Store.shared.tier1Min/tier2Min`，防止某处悄悄用别的门槛判定。
+    /// 得分档位配色 —— 供主题自检与评分展示复用，门槛由调用点显式传入。
     static func scoreColor(_ score: Int, tier1: Int, tier2: Int) -> Color {
         if score >= tier1 { return up }      // 入档（A股：红=可买）
         if score >= tier2 { return warn }    // 观察
         return down                          // 回避
     }
 
-    /// 按**落库档位**取色（M6 的正解，老板 2026-10-22 拍板）。
-    ///
-    /// 与上面那个重载的区别：上面按"当前生效门槛"重算，下面按"这批票当时被分到哪一档"。
-    /// 选股结果页的**分组**读的是落库 tier，若颜色仍按当前门槛算，就会出现
-    /// 「二档候选卡里 58/53 分被画成回避绿」—— 同一行里"它属于二档"和"按今天的尺子它不够"打架。
-    /// ⇒ 卡内颜色与分组同源（都是落库那一刻的口径）；要看新参数的判法请去参数中心重跑。
-    /// tier 取值与 `ScanResult.tier1/tier2/tier3` 三个数组一一对应（1/2/3）。
+    /// 按落库档位（1/2/3）取色：与当时的分组同源。
     static func scoreColor(tier: Int) -> Color {
         switch tier {
         case 1: return up        // 一档 = 当时已达标可买
@@ -249,7 +240,7 @@ enum Tok {
     /// 实际渲染时乘 0.74/0.80 透明度（见 `windowBacking`）。
     /// ⚠ 不许给它加彩度（判据见 `theme` 自检第 8 组）——
     ///   它存在的唯一理由是不让白桌面把玻璃洗成纯白、把卡面与玻璃的分界抹平。
-    /// 整窗玻璃的**半透明底衬**（MiscKit 做法：浅 0.74 / 深 0.80）。
+    /// 整窗玻璃的**半透明底衬**（浅 0.74 / 深 0.80）。
     /// 它只决定“透多少 + 白不白”，玻璃本身由 `WindowGlass` 的原生 `.glassEffect` 承担。
     static let windowBacking = Color.adaptive(
         light: Color(hex: ThemeColors.neutral(dark: false).glass).opacity(0.74),

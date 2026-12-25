@@ -5,9 +5,9 @@ import SelectedCore
 
 /// 筛选页齿轮入口的全量设置面板：三段（判据阈值 / 指标周期 / 超买超卖线）。
 ///
-/// ## 为什么在这里而不是参数中心
-/// 这些参数**不进打分**（域纪律见 `IndicatorParamSpec` 头注）：改它们不产生选股
-/// 参数版本、不进调优空间。放在筛选页里"就地改、就地看效果"，与选股参数彻底解耦。
+/// ## 为什么放在筛选页里
+/// 这些参数**不进打分**（域纪律见 `IndicatorParamSpec` 头注），也不进任何策略评分。
+/// 放在筛选页里"就地改、就地看效果"，与策略规则彻底解耦。
 ///
 /// ## 交互
 ///   · 每行 = 中文名 + 数值控件（spec 的 min/max/step）+ 「默认」灰字标注 + 恢复默认；
@@ -31,7 +31,7 @@ struct IndicatorSettingsSheet: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Text("指标筛选设置").font(.title3.weight(.medium))
-                Text("判据阈值即时生效 · 周期改动需重算快照 · 不进选股参数版本")
+                Text("判据阈值即时生效 · 周期改动需重算快照 · 与策略规则独立")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("完成") { close() }

@@ -32,7 +32,7 @@ struct StockKLineChart: View {
     /// 调用方实测到的**图表区宽度**（pt）。分时用它现算 240 槽的槽宽。
     /// 0 = 还没量到 ⇒ 回落到旧常量那一档（调用方本来就在 `chartWidth == 0` 时走骨架屏）。
     var chartWidth: CGFloat = 0
-    /// 叠加 BOLL(20,2) 布林带（对齐爱盯盘；仅 K 线周期可用）
+    /// 叠加 BOLL(20,2) 布林带（仅 K 线周期可用）
     var showBoll: Bool = false
     /// 当前勾选显示的均线（市面常用 MA5 / MA10 / MA20 / MA60 / MA120 / MA250）。
     /// 未勾选的不创建指标 → 不画线、不参与图例、不参与 Y 轴范围。

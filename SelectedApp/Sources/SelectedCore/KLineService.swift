@@ -59,7 +59,7 @@ public enum KLineSource: String, Sendable, Equatable {
     case sina = "新浪"
 }
 
-/// 复权口径（对齐爱盯盘：不复权 / 前复权 / 后复权）
+/// 复权口径（不复权 / 前复权 / 后复权）
 public enum KLineAdjust: String, CaseIterable, Sendable, Hashable, Identifiable {
     case none = "0"
     case qfq = "1"
@@ -99,7 +99,7 @@ public struct MinuteResult: Sendable {
     }
 }
 
-/// 行情周期（与爱盯盘一致：分时 / 五日 / 日K / 周K / 月K / 年K / 120/60/30/15/5/1 分）
+/// 行情周期（分时 / 五日 / 日K / 周K / 月K / 年K / 120/60/30/15/5/1 分）
 public enum KLinePeriod: String, CaseIterable, Sendable, Hashable {
     case minute, fiveDay, daily, weekly, monthly, yearly
     case m120, m60, m30, m15, m5, m1
@@ -427,7 +427,7 @@ public enum KLineService {
         return DataSourceEndpoints.thsKLine + "hs_\(digits)/01/last.js"
     }
 
-    // MARK: - 东方财富 K 线 / 五日分时（对齐爱盯盘全周期与复权）
+    // MARK: - 东方财富 K 线 / 五日分时（全周期与复权）
 
     /// fullCode（sh/sz/bj + 6 位）→ 东财 secid（沪 1 / 深·北 0）。
     static func eastmoneySecid(_ fullCode: String) -> String? {

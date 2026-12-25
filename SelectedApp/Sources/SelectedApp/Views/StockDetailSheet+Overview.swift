@@ -1,7 +1,7 @@
 import SwiftUI
 import SelectedCore
 
-// MARK: - 详情页：概览（对齐爱盯盘 overview：业绩脉搏 / 主营构成 / 行业对比 / 财务指标 / 分红 / 股东户数 / 股东 / 高管 / 概念分组 / 公告）
+// MARK: - 详情页：概览（业绩脉搏 / 主营构成 / 行业对比 / 财务指标 / 分红 / 股东户数 / 股东 / 高管 / 概念分组 / 公告）
 
 extension StockDetailSheet {
 

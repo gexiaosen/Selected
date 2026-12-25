@@ -1,6 +1,6 @@
 import Foundation
 
-/// 指数 / ETF 成分股（对齐爱盯盘 constituents）。
+/// 指数 / ETF 成分股。
 ///
 /// - 指数：腾讯 `cgi/cgi-bin/rank/constituent_stock/getList`（按涨跌幅降序，`total` 分页）
 /// - ETF：天天基金最新季报前十大重仓股（`FundHoldingsSource`），并批量补齐腾讯实时行情；

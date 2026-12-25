@@ -80,7 +80,7 @@ public enum DataFreshness {
     /// **刻意不列入**（写在这里免得后人以为是漏了）：
     ///   · `mootdx` —— 当前实现不再产出该 source，日志里的行都是**历史遗留**；
     ///     列进来会让徽章常年显示一个死源
-    ///   · `http` / `params` / `review` / `db` —— 不是数据源（传输层错误 / 参数 / 复盘 / 建库）
+    ///   · `http` / `params` / `db` —— 不是数据源（传输层错误 / 参数 / 建库）
     public static let specs: [SourceSpec] = [
         // 腾讯行情：除收盘全量扫描外，行情池实时取数成功也算当日成功心跳
         // （full_scan 只在收盘后跑，盘中若只认它会让实时行情被误报成落后一整天）。

@@ -40,7 +40,7 @@ struct SelectedApp: App {
             }
             // ⚠ 页面级快捷键此前**一个都没有**（全 App 只有 14 处 `keyboardShortcut`，
             //   且全是 `.defaultAction`/`.cancelAction`）：14:50 那种分时压力下，
-            //   键盘用户没法从看板一步跳到刚跑完的第三轮，只能鼠标点侧栏（审查 B6）。
+            //   键盘用户没法从看板一步跳到刚跑完的任务页，只能鼠标点侧栏（审查 B6）。
             CommandGroup(after: .toolbar) {
                 // 快捷键必须是**字面量**（`KeyEquivalent` 不能由 `String(i)` 拼出来），
                 // 所以这里逐条列出；页名一律取 `Page.title`，不重复写一份文案。
@@ -99,7 +99,7 @@ struct SelectedApp: App {
                 // ⚠ **标题栏不画字**：窗口身份由内容区左上角的页名承载（`PageActionBar(title: "设置")`）
                 //   —— 与 macOS 自家「系统设置」同款形态。窗口内部 title 不变（窗口菜单照旧认得出）。
                 .hideWindowTitle()
-                // ⚠ 设置窗口**也要挂 toast 浮层** —— 刷新/回放/调优都在这里触发，
+                // ⚠ 设置窗口**也要挂 toast 浮层** —— 刷新/回放/诊断都在这里触发，
                 //   它是独立窗口，只挂主窗口 ⇒ 设置页里点刷新（失败）看不到提示（见 ToastOverlay 注释）。
                 .toastOverlay()
                 // 与主窗口同一个品牌 accent（设置窗口是独立 scene，需单独挂）
@@ -202,7 +202,7 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
 }
 
 /// 标准窗口内的侧边栏 + 详情区（`FixedTwoColumnShell` 固定两列骨架）
-/// ⚠ 侧栏用自绘 `SidebarTab`（MiscKit 玻璃 pill），不再用原生 `List(selection:)`：
+/// ⚠ 侧栏用自绘 `SidebarTab`（半透明玻璃 pill），不再用原生 `List(selection:)`：
 ///   系统选中胶囊在 macOS 26 上不吃 `.tint`，也做不出不上色的玻璃观感。
 ///   侧栏**固定宽 144、禁止拖拽**（没有原生拖拽手柄）。
 struct AppShellView: View {
@@ -238,7 +238,7 @@ struct AppShellView: View {
 
     var body: some View {
         // 固定两列骨架（替代 NavigationSplitView，理由见 `FixedTwoColumnShell` 注释：
-        // 原生分栏的分隔条光标/拖拽/收起整族问题三轮 AppKit 补丁全失败，结构性拆除）。
+        // 原生分栏的分隔条光标/拖拽/收起整族问题多次 AppKit 补丁全失败，结构性拆除）。
         FixedTwoColumnShell(sidebarWidth: 144) {
             sidebar
         } detail: {

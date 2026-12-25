@@ -373,7 +373,7 @@ public enum HistoryBarStore {
     /// ⚠ 与个股的 `bars(code:upTo:limit:)` 不同，这里**不设 limit**：
     /// `TradingCalendar` 靠它拿长历史，而只给最近 N 根会让历史日的
     /// `nextTradingDay` 静默退化成"下一个工作日"（`TradingCalendar.swift:53-62`），
-    /// 进而把**错误日**的收益写进 `stock_outcomes` 污染调优标签。
+    /// 进而让依赖交易日历的后续计算落到**错误日**。
     /// 与 fixture 模式下"指数日K 忽略 datalen"是同一条规则。
     public static func indexBars(symbol: String, upTo day: String) -> [HistoryBar] {
         guard !symbol.isEmpty, !day.isEmpty else { return [] }

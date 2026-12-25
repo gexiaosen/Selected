@@ -74,10 +74,9 @@ final class Scheduler {
     ///
     /// ⚠ 为什么必须有（2026-10-16 审查 B5-6）：原先 `context` 直接用
     ///   `!ChinaTime.isWeekend(now)` —— 于是**所有非周末都被当交易日**，
-    ///   国庆/春节/元旦这些工作日里，调度器照样到点唤醒、跑 6 个任务、发
-    ///   「早盘预判就绪 / 三轮对比报告就绪 / 收盘复盘完成 / 全量判定完成」，
-    ///   并把从未发生场次的 predicts/reviews/signal_classes/watch_judgments 写进库、
-    ///   推进迭代计数（`ScanRunner` 自己有 `isTradingDay` 闸门，其余任务都没有）。
+    ///   国庆/春节/元旦这些工作日里，调度器照样到点唤醒、执行任务、发完成通知，
+    ///   并把从未发生场次的数据写进库（后续各任务因此都补上了交易日判定闸门，
+    ///   但缓存仍是唯一同步入口）。
     ///   `context` 在 MainActor 上同步执行而判定要发网络请求 ⇒ **不能就地等**，
     ///   所以走缓存：与 `AlertMonitor.isTradingDay` 同一纪律
     ///   （`true` 缓存一整天；`false`/未确认每 60 秒复检 —— App 可能在指数
@@ -478,7 +477,7 @@ final class Scheduler {
             policy: Self.policy, context: context(now: now))
         if hold, activity == nil {
             // ⚠ 只用 `.userInitiated`（退出 App Nap），**不加** `.idleSystemSleepDisabled`
-            // —— 后者会阻止系统睡眠，为一个选股工具付这个代价不值得。
+            // —— 后者会阻止系统睡眠，为一个看盘工具付这个代价不值得。
             activity = ProcessInfo.processInfo.beginActivity(
                 options: [.userInitiated],
                 reason: "调度窗口内保持准时")

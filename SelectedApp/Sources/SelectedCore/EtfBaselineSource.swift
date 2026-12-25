@@ -3,7 +3,7 @@ import Foundation
 /// 历史同时段基线：新浪 5 分钟 K（`scale=5`，`datalen=1500` ≈ 最近 30 个交易日的 48 格）。
 ///
 /// ## 为什么不用现有 `DataSources.fetch5minBars`
-/// 那条路径 `datalen=240`（只够 5 个交易日），且为了尾盘分时结构把缺失当"整轮作废"。
+/// 那条路径 `datalen=240`（只够 5 个交易日），且对缺失的处理更严格。
 /// 基线需要 **20 个完整交易日**、并且缺 `amount` 时按 `close × volume` 估算（如实标 `estimated`）。
 public enum EtfBaselineSource {
 

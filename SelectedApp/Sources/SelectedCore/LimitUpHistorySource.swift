@@ -1,6 +1,6 @@
 import Foundation
 
-/// 个股涨停分析的一条（对齐爱盯盘 limit 页签：按交易日回看同花顺涨停池）。
+/// 个股涨停分析的一条（按交易日回看同花顺涨停池）。
 public struct LimitUpHistoryPoint: Identifiable, Equatable, Sendable {
     public let date: String
     public let boards: Int

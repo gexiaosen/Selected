@@ -68,7 +68,7 @@ final class MenuBarPrefs {
         let savedInterval = d.double(forKey: Self.intervalKey)
         interval = Self.intervalOptions.contains(savedInterval) ? savedInterval : 3
         pinnedID = d.string(forKey: Self.pinnedIDKey) ?? ""
-        // 旧版「固定显示」布尔键（只能停住轮播当前这只，不能选股）已废弃
+        // 旧版「固定显示」布尔键（只能停住轮播当前这只，不能固定指定标的）已废弃
         d.removeObject(forKey: "menuBarQuote.pinned")
     }
 

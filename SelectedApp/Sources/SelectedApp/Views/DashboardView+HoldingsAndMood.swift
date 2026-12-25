@@ -400,7 +400,7 @@ extension DashboardView {
                                    hint: "盘后自动生成",
                                    compact: true)
                 }
-                // 复盘入口（涨停 / 炸板 / 跌停三池）：无论库里有没有今日涨停池都放出来 ——
+                // 涨跌停榜入口（涨停 / 炸板 / 跌停三池）：无论库里有没有今日涨停池都放出来 ——
                 // 炸板 / 跌停池是弹窗里按需现抓的，不依赖 `limit_up_pool`。
                 HStack {
                     Spacer(minLength: 0)

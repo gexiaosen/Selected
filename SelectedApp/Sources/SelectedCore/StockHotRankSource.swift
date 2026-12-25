@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - 个股热度排名（东财人气榜 + 同花顺热榜兜底，对齐爱盯盘）
+// MARK: - 个股热度排名（东财人气榜 + 同花顺热榜兜底）
 
 /// 区间档位：近 30 天 / 近 90 天 / 全部（东财约 120 天，取最近 180 个交易日）
 public enum StockHotRankRange: Int, CaseIterable, Sendable, Identifiable {

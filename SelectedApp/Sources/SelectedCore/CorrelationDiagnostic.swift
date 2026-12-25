@@ -5,10 +5,9 @@ import Foundation
 /// **要回答的问题**：KD / RSI / MACD 都源自同一条价格序列、高度相关 ——
 /// 把三个相关读数当三个**独立**证据去加总，会高估可信度；
 /// 「三个指标同时看多」在三者本来就不独立时，并不代表可信度是单指标的三倍。
-/// 本项目的评分是「12 加分项 + 6 扣分项」**求和**，其中若干项的底层特征本就同源：
-/// 均线多头 / MA20 上翘 / 距低点 / 5 日累计 / 连涨天数 —— 在涨势里它们**一起**变好。
-/// 本模块在调优池上算这些特征的 **Spearman 秩相关**，把 |ρ| 超阈值的配对报出来，
-/// 让人自己判断"这几项是不是在重复计数"。
+/// 多个技术特征往往**同源**：均线多头 / MA20 上翘 / 距低点 / 5 日累计 / 连涨天数 ——
+/// 在涨势里它们**一起**变好。本模块在样本池上算这些特征的 **Spearman 秩相关**，
+/// 把 |ρ| 超阈值的配对报出来，让人自己判断"这几项是不是在重复计数"。
 ///
 /// ⚠ **只诊断、不阻断**：不自动调权重、不改评分、不参与任何判定。
 ///
@@ -20,7 +19,7 @@ import Foundation
 ///   皮尔逊会低估；秩相关只依赖次序，正合适。
 public enum CorrelationDiagnostic {
 
-    /// 参与诊断的特征（键名与调优池内 `deep` / `form_score` 一致）
+    /// 参与诊断的特征（键名与特征计算口径一致）
     public static let features: [(key: String, label: String)] = [
         ("ma_pass", "均线多头"),
         ("ma20_slope_up", "MA20上翘"),
@@ -37,12 +36,12 @@ public enum CorrelationDiagnostic {
 
     /// 默认阈值：|ρ| ≥ 0.6 视为"同源提示"。
     ///
-    /// ⚠ 按真实数据定的：生产库调优池里最高一对 ρ≈0.68，**没有任何一对达到 0.7** ——
+    /// ⚠ 按真实数据定的：生产样本池里最高一对 ρ≈0.68，**没有任何一对达到 0.7** ——
     ///   若取 0.7，本诊断在真实数据上**从不触发**，功能等于不存在（比误报更糟：
     ///   用户以为查过了）。取 0.6 命中数对，与"这些特征本就同源"的先验一致。
     ///   阈值本身是启发式，UI 必须把它显示出来，让用户自己判断。
     public static let defaultThreshold = 0.6
-    /// 默认最小样本数。少于这个数，秩相关没有意义（与调优的"建议 ≥30 只"口径一致）
+    /// 默认最小样本数。少于这个数，秩相关没有意义（统计建议 ≥30 只）。
     public static let defaultMinSamples = 30
 
     public struct Pair: Equatable, Sendable {
@@ -128,7 +127,7 @@ public enum CorrelationDiagnostic {
         return out.sorted { abs($0.rho) > abs($1.rho) }
     }
 
-    /// 诊断结果的落库/传输形态（写进调优结果的 `correlation`）
+    /// 诊断结果的传输形态。
     public static func json(pairs: [Pair], samples: Int, threshold: Double) -> [String: Any] {
         [
             "threshold": threshold,

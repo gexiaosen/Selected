@@ -5,7 +5,7 @@ import SQLite3
 ///
 /// 为什么独立成表/独立缓存（与 `FundCache` 同理）：港股是**另一个市场的股票**，
 /// 与场内基金（带 market/kind 语义）、A 股扫描池（`securities`）三者不同源；
-/// 只服务自选页搜索/加自选（行情走腾讯 `hk` 前缀），不进选股扫描池。
+/// 只服务自选页搜索/加自选（行情走腾讯 `hk` 前缀），不进 A 股列表池。
 ///
 /// 与 `FundCache` / `SecuritiesCache` 同构（读=独立只读连接、写=SQLiteWriter 事务、整表替换）：
 ///   · 读：`SELECT ... ORDER BY code`（返回顺序 = 代码升序）

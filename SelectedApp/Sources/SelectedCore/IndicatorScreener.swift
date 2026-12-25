@@ -4,9 +4,9 @@ import Foundation
 ///
 /// ## 这是什么 / 不是什么
 /// 每个指标卡片对应**一条**"符合这个指标的股票"判据。
-/// **可调阈值**（4 个）走 B 域 `indicator_params` 表（键 `screen.*`，见
-/// `IndicatorParamSpec`）：筛选页「设置」可调、留变更流水，但**不进选股参数版本、
-/// 不进调优空间**；运行时缺键/脏值 → 回落 `Rule.defaultThreshold`。
+/// **可调阈值**（4 个）走 `indicator_params` 表（键 `screen.*`，见
+/// `IndicatorParamSpec`）：筛选页「设置」可调、留变更流水；
+/// 运行时缺键/脏值 → 回落 `Rule.defaultThreshold`。
 /// 其余数值（ppo>0、ao>0、%B>1……）是**定义性判据**（零轴/上轨），不参数化。
 ///
 /// ## 规则三型
@@ -41,7 +41,7 @@ public enum IndicatorScreener {
         public let ascending: Bool
         /// 需要前一快照日（cross 型）
         public let needsPreviousDay: Bool
-        /// 参数中心的阈值键（nil = 本规则无可调阈值）
+        /// 指标筛选参数的阈值键（nil = 本规则无可调阈值）
         public let thresholdKey: String?
         /// 缺省阈值（回落与补键迁移共用的单一来源）
         public let defaultThreshold: Double

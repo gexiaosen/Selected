@@ -156,7 +156,7 @@ public enum HotRankSource {
 
 // MARK: - T+0 ETF（东财 ETF 筛选器）
 
-/// T+0 ETF 分类（对齐爱盯盘：按跟踪指数代码归类；「全部 T+0」= 筛选器全量）。
+/// T+0 ETF 分类（按跟踪指数代码归类；「全部 T+0」= 筛选器全量）。
 public enum T0ETFCategory: String, CaseIterable, Sendable, Identifiable {
     case all, nasdaq, chinaInternet, hkTech, hkMedical, hkDividend, gold, crossBorder
 

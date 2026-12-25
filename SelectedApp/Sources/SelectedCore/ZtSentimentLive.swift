@@ -87,7 +87,7 @@ public enum ZtSentimentLive {
         return (fetched, true)
     }
 
-    /// 前一交易日（交易日历来自上证日K，与复盘/收盘任务同源）。
+    /// 前一交易日（交易日历来自上证日K）。
     public static func previousTradingDay(today: String) -> String? {
         let bars = DataSources.fetchIndexDailyKline(symbol: "sh000001", datalen: 260)
         guard !bars.isEmpty else { return nil }

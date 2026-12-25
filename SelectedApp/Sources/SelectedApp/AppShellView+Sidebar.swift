@@ -294,7 +294,7 @@ struct SchedulePopoverMetrics {
     let columnGap: CGFloat = 10
     let padding: CGFloat = 12
     /// 名称列：**按任务表里最长的名字现算**，不写死。
-    /// 中文方块字在 12pt 下字宽 ≈ 1em（实测「第一轮选股」5 字 = 59.6pt ≤ 5×12），
+    /// 中文方块字在 12pt 下字宽 ≈ 1em（实测「指数行情」5 字 ≈ 60pt（每字 12pt）），
     /// 所以注册表将来加一个六个字的任务，这里会自己变宽，不会出现"名字被省略号吃掉"。
     let nameWidth: CGFloat
 

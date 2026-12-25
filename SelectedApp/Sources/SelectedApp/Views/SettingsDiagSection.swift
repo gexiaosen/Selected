@@ -4,7 +4,7 @@ import SelectedCore
 /// 「数据源诊断」卡片 —— `data_source_logs` 的**唯一界面出口**。
 ///
 /// ## 为什么要有
-/// `data_source_logs` 一直在被写（`DataSources.logDataSource` / `ParamStore` 两处，30 天保留），
+/// `data_source_logs` 一直在被写（`DataSources.logDataSource` 等处，30 天保留），
 /// 但没有读取方就是"写了没人看"。真实事故的教训：界面只有一句笼统的
 /// 「抓取失败（源无响应或返回不完整）」，真因（`The network connection was lost.`）
 /// 要在这张表里翻很久才找到。⇒ 本卡把「用户报障 → 开发者翻 Issue」变成「用户自己看得到」。

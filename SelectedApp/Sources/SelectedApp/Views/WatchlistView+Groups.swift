@@ -448,7 +448,7 @@ extension WatchlistView {
             return .handled
         }
         .contextMenu {
-            // 自选交互扩展：置顶 / 备注 / 快捷设置提醒（对齐爱盯盘右键菜单）
+            // 自选交互扩展：置顶 / 备注 / 快捷设置提醒
             Button {
                 store.setWatchPinned(code: code, pinned: !isPinned)
             } label: {

@@ -3,7 +3,7 @@ import Foundation
 /// Selected 引擎 — 交易日历（唯一事实来源：指数日K本身）
 ///
 /// **为什么不用节假日表**：A 股节假日需要每年维护，还包含调休、临时休市，漏一次就会
-/// 在错误的日期推进 T+1，进而把错误日的数据写进 `stock_outcomes` 污染调优标签。
+/// 在错误的日期推进 T+1，进而让依赖交易日历的后续计算落到错误日。
 /// 指数日K就是"真实发生过的交易记录"，直接用它推导，天然覆盖所有节假日与调休。
 ///
 /// **能力边界（不猜）**：
@@ -48,7 +48,7 @@ public struct TradingCalendar {
     ///      ② 日K里没有 且 调用方确认「本机当日就是交易日」→ today 才是真实 T+1
     ///      ③ 都不满足 → 回落下一个工作日，并置 `uncertain = true`
     ///
-    /// ⚠ 只在 ② 明确成立时才取 today：否则（回放某个历史选股日）会把 T+1 错认成今天。
+    /// ⚠ 只在 ② 明确成立时才取 today：否则（回放某个历史交易日）会把 T+1 错认成今天。
     public func nextTradingDay(_ day: String, uncertain: inout Bool,
                         today: String? = nil, todayIsTrading: Bool = false) -> String {
         guard let d = Self.parse(day) else { return "" }

@@ -67,7 +67,7 @@ enum WatchColumn: String, CaseIterable, Identifiable {
 
     /// 列宽（标题与数据行共用，右对齐）。
     /// 需要的最小宽度（文本不截断）；总宽超出可用空间时由列表统一按比例压缩
-    ///（与三轮对比段同策略：fixedSize 锁定内容 + minimumScaleFactor 防换行，
+    ///（统一策略：fixedSize 锁定内容 + minimumScaleFactor 防换行，
     /// 绝不允许压缩到换行/错位）
     var width: CGFloat {
         switch self {

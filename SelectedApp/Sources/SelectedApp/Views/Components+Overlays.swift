@@ -201,7 +201,7 @@ struct ToastBanner: View {
 ///
 /// ⚠ 位置：常规 `.success` / `.info` / `.warning` / `.loading` 顶部居中（top 56 / 宽度上限 380）；
 ///   一旦出现钉住的 `.error`（不自动消失，靠鼠标点击或 `Esc` 收起），整体右移至右上角（`.topTrailing`），
-///   避免长时间遮挡自选搜索框与对比/复盘顶部六环节链路条。
+///   避免长时间遮挡自选搜索框与页头工具栏。
 /// ⚠ 为什么必须**每个窗口都挂一份**：设置页是独立窗口，只挂主窗口时
 ///   在设置窗口里点刷新完全看不到任何提示（刷新恰恰几乎全在设置页触发）。
 /// ⚠ 但**只许 key window 画**：两窗口共用 `ToastCenter.shared.visible` 同一份数据，
@@ -248,55 +248,6 @@ extension View {
     /// 挂上全局 toast 浮层（顶部居中）。⚠ 主窗口与设置窗口**都要挂** —— 理由见 `ToastOverlay`。
     func toastOverlay() -> some View {
         overlay(alignment: .top) { ToastOverlay() }
-    }
-}
-
-// MARK: - 空仓日统一说明卡（三轮均无入档信号 → 复盘/验证/预判均无标的）
-
-/// 空仓日说明：图标 + 主说明 + 风控脚注，文案不再各页散写
-struct EmptyDayCard: View {
-    var detail: String
-    var footer: String? = nil
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label {
-                Text(detail).font(.callout)
-            } icon: {
-                // ⚠ 中性灰，不是 `Sem.warn`（2026-10-22 P5 / 设计文档 M4）：
-                //   同一个橙在这里是"今天没数据"，在别处是"黄灯 / 中风险 / 脉冲信号 / 失败重试中"
-                //   —— 一色多义，且把空态画成了危险。托盘这个符号自己就说清了"空"。
-                Image(systemName: "tray").foregroundStyle(Tok.dim)
-            }
-            if let footer {
-                Text(footer).font(.caption).foregroundStyle(.secondary)
-            }
-        }
-    }
-}
-
-// MARK: - 操作建议样式（看板与结果页对比段共用，单一实现避免分叉）
-
-/// 引擎建议类型（high_confidence/late_enhance/weakening/empty/etf_hedge）的图标与颜色
-enum SuggestionStyle {
-    static func icon(_ type: String) -> String {
-        switch type {
-        case "high_confidence": return "star.fill"
-        case "late_enhance": return "arrow.up.right.circle.fill"
-        case "weakening": return "arrow.down.right.circle"
-        case "empty": return "minus.circle"
-        case "etf_hedge": return "shield.lefthalf.filled"
-        default: return "info.circle"
-        }
-    }
-
-    static func color(_ type: String) -> Color {
-        switch type {
-        case "high_confidence": return Sem.accent
-        case "late_enhance": return Sem.info
-        case "weakening": return Sem.warn
-        default: return .secondary
-        }
     }
 }
 

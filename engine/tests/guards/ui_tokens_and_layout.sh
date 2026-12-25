@@ -733,7 +733,7 @@ if [ -n "$_pm_missing" ]; then
     printf '%s\n' "${_pm_missing%$'\n'}" | sed 's/^/     /'
     FAILED+=("page_merge")
 elif [ "$_pm_cases" -ne 14 ]; then
-    echo "❌ page_merge      Page 枚举应为 6 页（看板/ETF轮动/自选/ETF异动/指标筛选/板块热度），实际 ${_pm_cases}"
+    echo "❌ page_merge      Page 枚举应为 14 页，实际 ${_pm_cases}"
     FAILED+=("page_merge")
 elif printf '%s\n' $_pm_case_list | grep -qE '^(results|predict|review|history|params|compare)$'; then
     echo "❌ page_merge      旧策略页面回到 Page 枚举（尾盘策略已下线）"
@@ -749,9 +749,9 @@ elif [ -e "$SRC_VIEWS/ResultsView.swift" ] || [ -e "$SRC_VIEWS/CompareView.swift
 elif grep -rn 'PipelineStatusBar' "$SRC_APP" "$SRC_CORE" | strip_comments | grep -q .; then
     echo "❌ page_merge      链路状态条回潮"
     FAILED+=("page_merge")
-elif ! grep -q 'Button("查看") { Page.select(.rotation) }' "$_PM_DASH" \
-     || grep -q 'Button("查看") { Page.select(.etf) }' "$_PM_DASH"; then
-    echo "❌ page_merge      看板 ETF 轮动卡片的查看入口未指向 .rotation"
+elif ! grep -q 'Page\.select(\.rotation)' "$_PM_DASH" \
+     || grep -q 'Page\.select(\.etf)' "$_PM_DASH"; then
+    echo "❌ page_merge      看板 ETF 轮动卡片未指向轮动页（.rotation）"
     FAILED+=("page_merge")
 else
     echo "✅ page_merge      ${_pm_cases} 页三处数齐 · 轮动查看到轮动页 · 旧尾盘策略页面与链路条已下线"

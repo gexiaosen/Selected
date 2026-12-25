@@ -4,7 +4,7 @@ import Foundation
 //
 // 管两族色（同一个判据体系，分开取色）：
 //   1. 比例条图形档 `ThemeColors.bar`（BreadthBar 等红绿相邻色块）；
-//   2. 图表系列档 `ThemeColors.series`（复盘页四层胜率走势，四支当一个集合解）。
+//   2. 图表系列档 `ThemeColors.series`（多序列图表，四支当一个集合解）。
 //
 // 防的是什么：多支语义色**相邻、要靠颜色分辨谁是谁**的界面元素。
 // 2026-10-22 实测：涨/跌 **text 档**在二色觉（Viénot–Brettel deutan）下

@@ -79,7 +79,7 @@ final public class Notifier: NSObject, UNUserNotificationCenterDelegate {
     ///
     /// ⚠ 为什么必须实现（2026-10-16 审查 B6）：此前全项目只有 `willPresent`，
     ///   `didReceive response:` 一处都没有 ⇒ 点通知只等于"把 App 叫到前台"，
-    ///   停在用户上次看的那页；正文写着「第三轮完成」，他还得自己点侧栏去找结果页。
+    ///   停在用户上次看的那页；正文写着「任务完成」，他还得自己点侧栏去找结果页。
     nonisolated public func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse,
@@ -92,8 +92,8 @@ final public class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let date = (rawDate as? String) ?? ((rawDate as? NSString) as String?)
         Task { @MainActor in
             if let page, let target = Page(rawValue: page) { Page.select(target) }
-            // 报告所属选股日：预判/验证/复盘挂在**选股日**下（T+1 产出），
-            // 不带日期落地会停在「今天」的空态上（通知说就绪、页面说没生成）。
+            // 报告所属日期：按历史交易日落库的结果，不带日期落地会停在「今天」的空态上
+            // （通知说就绪、页面说没生成）。
             if let date { Store.shared.jump(toDate: date) }
             // 主窗口在的常态下就是"揭开并置前"；不在（用户从没开过）时退化成激活 App，
             // 由用户自己从菜单栏开 —— 通知不该擅自开新窗口（单窗口策略）
@@ -165,11 +165,11 @@ final public class Notifier: NSObject, UNUserNotificationCenterDelegate {
     ///
     /// - Parameter page: 点击这条通知后要跳去的页面（`Page.rawValue`）。
     ///   带上它，通知才是**入口**而不只是"有一条新消息"（审查 B6：
-    ///   原先正文写着「第三轮完成」，点下去只把 App 叫到前台、停在用户上次看的那页）。
+    ///   原先通知点下去只把 App 叫到前台、停在用户上次看的那页）。
     /// - Parameter section: 页内段落标记（`NotifySection.rawValue`）—— 页面合并后"跳到哪页"
     ///   不再等于"看到哪一段"，落点要一路指到段（见 `NotifySection`）。
     /// - Parameter date: 报告所属日期（yyyy-MM-dd）—— 落地时定位到该日，
-    ///   否则预判/复盘这类 T+1 产出的通知会落在「今天」的空态上。
+    ///   否则按历史日期落库的通知会落在「今天」的空态上。
     public func send(title: String, body: String, identifier: String? = nil,
                      page: String? = nil, section: String? = nil, date: String? = nil) {
         let id = identifier ?? "selected.\(title)"

@@ -2,7 +2,7 @@ import AppKit
 import Observation
 import Sparkle
 
-// 自动更新中枢：Sparkle 2 + 静默红点策略（与 MiscKit 同一套交互）。
+// 自动更新中枢：Sparkle 2 + 静默红点策略。
 //
 // 分工：
 //   · 每日静默检查（Sparkle 默认 24h 调度）→ 发现新版不弹窗，只点亮侧栏设置的「关于」红点；

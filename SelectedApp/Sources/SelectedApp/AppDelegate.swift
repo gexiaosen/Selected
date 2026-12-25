@@ -157,7 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // ⚠ **快照进程一条后台轮询都不启动**（判据与实测原因见 `VisualSnapshot.isRequested`）：
         //   `Scheduler.start()` 内部同步 `tick(reason: "启动")` 会当场补跑到点任务，
         //   等第 132 行的 `runIfRequested()` 再 `stop()` 已经晚了 —— 2026-10-23 实锤：
-        //   一次深色扫掠中途执行了「早盘预判」，把结果写进了快照自己的偏好域。
+        //   一次深色扫掠中途触发了到点任务，把结果写进了快照自己的偏好域。
         #if DEBUG
         let startBackgroundWork = !VisualSnapshot.isRequested
         #else

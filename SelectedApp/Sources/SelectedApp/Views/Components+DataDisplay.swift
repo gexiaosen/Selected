@@ -243,7 +243,7 @@ struct KVRow: View {
     let value: String
     var valueColor: Color = .primary
     /// 宽卡里把 key/value 拉得太开时，给整行一个上限（nil = 撑满可用宽）。
-    /// 宽松的 HStack 里用不到；复盘/历史的整页卡用它收敛关联距离。
+    /// 宽松的 HStack 里用不到；整页宽卡用它收敛关联距离。
     var maxWidth: CGFloat? = nil
 
     var body: some View {
@@ -267,8 +267,7 @@ struct KVRow: View {
 /// ⇒ 真要"统一观感"（例如把间距统一、把底统一加上）**是另一件事** ——
 ///   那属于设计改动，得单独评审 + 人工看明暗两档。
 ///
-/// ⚠ `CompareView.statCellText` / `statCellPnl`
-///   是**另一种形态**（标签在上、值在下），**不在本组**。
+/// ⚠ 标签在上、值在下的统计格是**另一种形态**，**不在本组**。
 struct MetricCell: View {
     let label: String
     let value: String

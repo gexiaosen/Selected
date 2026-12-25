@@ -198,17 +198,11 @@ public enum ScheduleEngine {
     /// 收盘后任务 = 计划时刻 + `catchUpMinutes`；盘中任务收回到**当段收盘**。
     ///
     /// ⚠ 盘中任务的补跑窗口**不得越过当段收盘**（2026-10-16 审查 B5-15）：
-    ///   三轮定在 14:00/14:30/14:50，统一 25 分钟窗口 ⇒ 第三轮最迟可在 **15:15** 自动补跑。
-    ///   而 14:57–15:00 是收盘集合竞价：那一轮扫的是**已定稿收盘价**，
-    ///   同一天的第 1/2 轮是**盘中价** —— 三轮对比的"持续信号"取交集时
-    ///   混进两种口径，库里又留不下痕迹（`Scheduler` 那边的 slot3 例外是
-    ///   **手动**补跑的刻意设计，不是自动重用来**说服自己的理由）。
-    ///   另外 `EngineIndicators.elapsedMinutesAt` 在 ≥15:00 恒返回 240，
-    ///   量比归一化 (`volMultNormalize`) 会**只在这一轮**静默失效。
+    ///   例如 14:50 的计划配 25 分钟窗口，最迟只能补到 15:00，不能跨过收盘。
     ///   收盘边界只有 `AlertWindow.sessionRanges` 一份，这里不重写。
     ///
     /// ⚠ `Scheduler.markRetry` 的窗口判定也必须走这里（审查 #18）：原先它用**未截断**的
-    ///   `dueDate + catchUpMinutes`，第三轮 15:00 后失败时被判"窗口未过"、通知承诺
+    ///   `dueDate + catchUpMinutes`，盘中任务在收盘后失败时被判"窗口未过"、通知承诺
     ///   "将自动重试"，而引擎下一次评估即 `outOfWindow` → 永不重试（谎报）。
     public static func effectiveWindowClose(_ spec: ScheduleTaskSpec, on day: Date,
                                             policy: SchedulePolicy,

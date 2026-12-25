@@ -63,7 +63,7 @@ struct StockDetailSheet: View {
     @State var chartKLineSource: KLineSource? = nil
     @State var chartKLineAdjusted = true
     @State var chartMinuteFallback = false
-    /// K 线复权口径（对齐爱盯盘：不复权 / 前复权 / 后复权）
+    /// K 线复权口径（不复权 / 前复权 / 后复权）
     @State var klineAdjust: KLineAdjust = .qfq
     /// 叠加 BOLL(20,2) 布林带
     @State var showBoll = false
@@ -206,7 +206,7 @@ struct StockDetailSheet: View {
     /// 该代码不在 `securities` 里（ETF / 指数 / 冷门代码）→ 整张卡隐藏。
     /// `stock_fund_flows` 的口径是「A 股个股」，见 `FundFlowStore.isKnownStock`。
     @State var fundFlowUnsupported = false
-    // MARK: 第三轮：腾讯个股资金分析 / 个股两融（只展示，不落库）
+    // MARK: 腾讯个股资金分析 / 个股两融（只展示，不落库）
     @State var stockFundFlow: StockFundFlowSnapshot? = nil
     @State var stockFundFlowLoading = true
     @State var stockFundFlowFailed = false
@@ -215,7 +215,7 @@ struct StockDetailSheet: View {
     @State var stockMarginLoading = true
     @State var stockMarginFailed = false
     @State var stockMarginUnsupported = false
-    // 第三轮：公告（东财）+ 财务趋势 / 业绩脉搏（腾讯 finance）
+    // 公告（东财）+ 财务趋势 / 业绩脉搏（腾讯 finance）
     @State var announcements: [StockAnnouncement] = []
     @State var announcementsLoading = true
     @State var announcementsFailed = false
@@ -262,15 +262,14 @@ struct StockDetailSheet: View {
     /// 形态的**打分配置**（`scoring.patterns` 的另一半：开关与分值）。
     ///
     /// ⚠ 同样必须缓存：详情页行情 1s/5s 轮询，若在 body 的渲染路径里现调
-    ///   `PatternScoreConfig.from(ParamStore.shared.activeParams())` = 每秒一次读库 + JSON 解析。
-    ///   与 `patternCfg` 在**同一次** `activeParams()` 里一起读（省一次查库）。
+    ///   在 `loadPatternConfigs()` 里与 `patternCfg` 一起构造一次并缓存，避免每秒重算。
     @State var patternScoreCfg = PatternScoreConfig()
 
     /// 完整代码：优先用行情返回的（权威），未到达时用归一化推断（含北交所）。
     /// 注意 fullCode 变化会触发图表重载（见下方 .task(id:)），所以推断错了也能自愈。
     var fullCode: String { quote?.fullCode ?? StockQuotes.fullCode(code) }
 
-    /// 详情页页签（对齐爱盯盘 8 项：行情走势 / 成分股 / 板块分析 / 资金分析 / 龙虎榜 / 热度排名 / 涨停分析 / 概览）。
+    /// 详情页页签（行情走势 / 成分股 / 板块分析 / 资金分析 / 龙虎榜 / 热度排名 / 涨停分析 / 概览）。
     /// - A 股个股：行情走势（含原技术面卡片）+ 板块 / 资金 / 龙虎榜 / 热度 / 涨停 / 概览
     /// - 指数：行情走势 + 成分股
     /// - 场内基金 / ETF：行情走势 + 基金资料 + 持仓成分
@@ -322,7 +321,7 @@ struct StockDetailSheet: View {
         return true
     }
 
-    /// 当前标的可见页签（按爱盯盘口径裁剪）。
+    /// 当前标的可见页签（按标的类型裁剪）。
     var visibleDetailTabs: [DetailTab] {
         if isFundLikeDetail { return [.quote, .fundInfo, .constituents] }
         if isIndexDetail { return [.quote, .constituents] }

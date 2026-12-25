@@ -51,7 +51,7 @@ public struct LimitUpLadderGroup: Identifiable, Equatable, Sendable {
     public var id: Int { boards }
 }
 
-/// 涨停天梯：按连板高度从高到低分组，组内按封单额降序（与爱盯盘同口径）。
+/// 涨停天梯：按连板高度从高到低分组，组内按封单额降序。
 public enum LimitUpLadder {
 
     public static func groups(from rows: [LimitUpRecord]) -> [LimitUpLadderGroup] {

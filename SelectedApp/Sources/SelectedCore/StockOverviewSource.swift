@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - 个股概览（对齐爱盯盘 overview：腾讯 jiankuang + gudong + finance/main）
+// MARK: - 个股概览（腾讯 jiankuang + gudong + finance/main）
 
 public struct StockOverviewMetric: Identifiable, Equatable, Sendable {
     public let id: String

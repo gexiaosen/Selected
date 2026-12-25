@@ -1,7 +1,7 @@
 import SwiftUI
 import SelectedCore
 
-// MARK: - 详情页：龙虎榜完整面板（对齐爱盯盘：历史日期翻页 / 榜单周期切换 / 营业部下钻）
+// MARK: - 详情页：龙虎榜完整面板（历史日期翻页 / 榜单周期切换 / 营业部下钻）
 
 enum LhbSeatSide: String, CaseIterable, Hashable {
     case buy, sell

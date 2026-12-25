@@ -12,7 +12,7 @@ import Foundation
 /// · 上市满 60 个交易日
 /// · 近 20 个交易日日均成交额 ≥ 5000 万
 /// 满足后写入 `rot_universe`（source=auto，added_date=当天）；条件未满足的进 `rot_candidates` 待复查。
-/// 同一指数只留流动性最好的一只由策略选股时按 20 日均额动态去重，不在这里删候选。
+/// 同一指数只留流动性最好的一只由策略筛选时按 20 日均额动态去重，不在这里删候选。
 public enum EtfRotationUniverseDiscovery {
 
     public struct ListedFund: Sendable, Equatable {

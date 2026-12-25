@@ -109,7 +109,7 @@ public enum VolatilityIndicators {
     ///
     /// ⚠ 夹具口径：ATR 周期与通道周期**同为 n**（KC(20) → Atr(20)），且 ATR 是
     ///   SMA 口径（见文件头）。Keltner 挤压（带宽 < 布林带宽）是常用判据，
-    ///   但**方向未标定**，接筛选规则前走参数中心流程。
+    ///   但**方向未标定**，接入筛选规则前须先完成标定。
     public static func keltnerChannel<B: Sequence>(_ bars: B, period: Int = 20,
                                                    multiplier: Double = 2) -> KeltnerSeries
     where B.Element: OHLCBar {

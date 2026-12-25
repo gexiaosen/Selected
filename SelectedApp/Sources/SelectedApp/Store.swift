@@ -274,9 +274,9 @@ final class Store {
     @ObservationIgnored
     let reader = SQLiteReader.shared
 
-    // MARK: - 盘中实时灯（今日未扫描时看板 hero 用）
-    // 引擎正式灯以尾盘扫描为准；盘中实时上涨/下跌也应实时反映，故按
-    // "今日实时涨跌 + 最近交易日日K" 实时判定灯级，供未扫描时段展示。
+    // MARK: - 盘中实时灯（看板 hero 用）
+    // 灯级按 "今日实时涨跌 + 最近交易日日K" 实时判定，
+    // 供盘中及当日收盘数据尚未生成时展示。
 
     /// 盘中实时灯级（`.green` / `.yellow` / `.red`；nil = 尚无实时数据）
     private(set) var realtimeLightLevel: MarketLightLevel?

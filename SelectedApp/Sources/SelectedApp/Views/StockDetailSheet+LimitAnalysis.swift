@@ -1,7 +1,7 @@
 import SwiftUI
 import SelectedCore
 
-// MARK: - 详情页：涨停分析（对齐爱盯盘 limit：同花顺涨停池按交易日回看 20 / 40 / 60 日）
+// MARK: - 详情页：涨停分析（同花顺涨停池按交易日回看 20 / 40 / 60 日）
 
 extension StockDetailSheet {
 

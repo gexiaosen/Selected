@@ -1,7 +1,7 @@
 import SwiftUI
 import SelectedCore
 
-// MARK: - 详情页：热度排名（对齐爱盯盘：区间切换 / 当前排名 / 四项统计 / 人气走势 / 同花顺兜底）
+// MARK: - 详情页：热度排名（区间切换 / 当前排名 / 四项统计 / 人气走势 / 同花顺兜底）
 
 extension StockDetailSheet {
 

@@ -11,7 +11,7 @@ import Foundation
 ///   · 平滑种子/起点口径以 `Fixtures/indicator_golden/trend/` 黄金 CSV 为准
 ///     （clean-room：公式按公开定义独立实现，夹具只做数值校验，见下载脚本头注）。
 ///   · 不取整；样本不足 / 分母为 0 → `nil`，不返回 0。
-///   · **只展示、不进评分**：方向未经本项目标定，接入选股评分体系前须走参数中心流程。
+///   · **只展示、不进评分**：方向未经本项目标定，接入评分体系前须先完成标定。
 public enum TrendIndicators {
 
     // MARK: - 输出结构

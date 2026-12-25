@@ -28,8 +28,8 @@ import ThinkingOrbs
 //     —— 体量小、非装饰，且旁边都有等价文字（"执行中：…"）
 //   · sheet / popover 的转场由系统自行响应辅助功能开关
 //
-// 事务级 API（`withAnimation`）包不进修饰器：**带位移过渡**的两处（选股结果的详情展开、
-// 调优候选的展开）在各视图内读 `accessibilityReduceMotion` 传 nil；
+// 事务级 API（`withAnimation`）包不进修饰器：**带位移过渡**的视图在各处读
+// `accessibilityReduceMotion` 传 nil；
 // 只影响不透明度的 withAnimation 不在此列 —— 同上面第一条口径。
 
 private struct MotionAwareAnimation<V: Equatable>: ViewModifier {
@@ -87,7 +87,7 @@ enum Mot {
     static let scroll: Animation = .easeOut(duration: 0.20)
     /// 列表项换位（对称曲线，两边同时进出）
     static let swap: Animation = .easeInOut(duration: 0.20)
-    /// 详情 / 调优候选展开（**事务级** `withAnimation` 专用，包不进修饰器）
+    /// 详情 / 卡片展开（**事务级** `withAnimation` 专用，包不进修饰器）
     static let expand: Animation = .snappy(duration: 0.20)
     /// 数字与价格按位滚动（`.contentTransition(.numericText)` 的搭档）
     static let value: Animation = .snappy(duration: 0.22)
@@ -140,7 +140,7 @@ extension View {
 //
 // 全部是原生样式的**薄封装**（不自绘 ButtonStyle），只有 4 个角色：
 //
-//     主操作 primary   实底品牌蓝   —— 每个界面**最多一个**（选股 / 保存 / 确定 / 生成）
+//     主操作 primary   实底品牌蓝   —— 每个界面**最多一个**（刷新 / 保存 / 确定 / 生成）
 //     次操作 secondary 系统描边（跟随品牌 accent） —— 取消 / 关闭 / 反馈 / 重看引导 / 一切"非主要"动作
 //     破坏性 danger    红字描边     —— 删除 / 移出自选 / 清仓（确认弹窗里允许实底强调）
 //     图标   icon      无边框图标   —— 行内 xmark / 星标 / 编辑
@@ -224,12 +224,12 @@ enum BtnRole { case primary, secondary, danger, dangerFilled }
 ///   （负 padding 被 List 忽略）⇒ 唯一能缩的路是弃用系统胶囊、自绘选中底色，
 ///   但有硬障碍：List 拿到键盘焦点后系统强制选中行白字，自绘底色配白字不可读。
 ///   ⇒ 保持现状（32pt 胶囊），别再在行高上折腾。
-// MARK: - 侧栏标签（MiscKit 风格：clear 玻璃 pill）
+// MARK: - 侧栏标签（clear 玻璃 pill）
 
 /// 两扇窗口共用的侧栏行：18pt 图标列 + 13pt 文字，选中 = 中性灰 pill + 0.5pt 描边。
 ///
 /// ⚠ 不用原生 `List(selection:)`：系统选中胶囊在 macOS 26 上不吃 `.tint`，
-///   也做不出 MiscKit 的「不上色玻璃 pill」观感。这里自绘按钮，点击/悬停/选中都在一处。
+///   也做不出「不上色玻璃 pill」观感。这里自绘按钮，点击/悬停/选中都在一处。
 struct SidebarTab: View {
     let title: String
     let icon: String
@@ -516,7 +516,7 @@ struct Card<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let title {
-                // MiscKit 风格：卡片标题不再压在卡片里，而是作为分组标题坐在卡面上方。
+                // 卡片标题不再压在卡片里，而是作为分组标题坐在卡面上方。
                 // 一处改、所有页面统一 —— 视图里不要再各写一套 section header。
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
@@ -832,8 +832,8 @@ struct InfoTip: View {
 /// **口径说明的收起态**（2026-10-19 老板要求：口径收进小符号，点击浮窗才出现）。
 ///
 /// ## 为什么要有这个组件（而不是每处自己写 `InfoTip`）
-/// 口径文案在详情页有 **11 处**（形态 / 技术指标 / 早盘抢筹 / 涨停池 / 回撤风险 /
-/// 策略 / 尾盘结构 / 振荡 / 基本面 / 资金流 / 龙虎榜），散在 4 个文件里。
+/// 口径文案在详情页分散多处（形态 / 技术指标 / 筹码 / 涨停统计 / 回撤风险 /
+/// 超买超卖 / 基本面 / 资金流 / 龙虎榜 …），散在多个文件里。
 /// 之前它们是**整段常显文字**（每处 3~6 行）⇒ 详情页要往下滚很久才能看完一张卡，
 /// 而这些文字**看一眼就够、偶尔才要细读**。
 /// ⇒ 统一收成「一行小问号」，点开是 `InfoTip` 的 popover（可选中复制）。
@@ -842,7 +842,7 @@ struct InfoTip: View {
 /// `Card` 的标题区只接受 `String`（`title` / `subtitle`）⇒ 要在标题旁加符号
 /// 得改 `Card` 的公开接口，**那会影响全 App 每一张卡片**（看板 / 自选 / 设置…）。
 /// ⇒ 折中：放在卡片**内容的最后一行**，位置固定、视觉统一，
-///   且改动只落在详情页这 11 个调用点。
+///   且改动只落在详情页各调用点。
 ///
 /// ## 显示什么
 /// 只显示「口径」两个字 + 一个灰问号 —— **不显示任何数值**。
@@ -869,107 +869,14 @@ struct CaliberTip: View {
     }
 }
 
-// MARK: - 分数徽章
-
-/// 得分徽章 —— **唯一口径**（看板 / 选股结果 / 自选 / 个股详情共用本组件渲染）。
-///
-/// ⚠ 颜色口径在 `Sem.scoreColor`：低分段用 `down`（A股语义 = 回避），不用灰色。
-struct ScoreBadge: View {
-    let score: Int
-    /// 生效参数的档位门槛（一档 / 二档）。
-    ///
-    /// ⚠ **由调用方从 `Store.shared.tier1Min/tier2Min`（缓存值）传入** ——
-    ///   门槛随参数版本变化，写死会把二档票误画成"达标"红胶囊。
-    /// ⚠ `nil` = 读不到参数 → **不表态**（不画达标胶囊、落中性灰），
-    ///   而不是拿一个写死的数冒充生效门槛。
-    /// ⚠ 可选参数有隐式 `nil` 缺省，漏传的后果是"不表态" —— 失效方向朝保守。
-    var tier1: Int?
-    var tier2: Int?
-    /// **落库档位**（1/2/3）。给了它，颜色与"达标"就按当时分组算，不再拿当前门槛重算 ——
-    /// 选股结果页必须传（那里的分组本来就是落库 tier，见 M6）。
-    /// `nil` = 这个分数不属于任何已落库的分组（个股详情 / 自选行内），才走当前门槛。
-    var storedTier: Int?
-    /// 该分数是否**被规则压制过**（如均线未多头 → 归入三档）。
-    /// 为 true 时用警示色，避免把"被纪律否决的高分票"显示成"达标可买"的样子。
-    var suppressed: Bool = false
-    /// 胶囊底 —— 列表行内用（与相邻列拉开层次）；看板 / 详情页用纯文字，避免抢视觉。
-    /// ⚠ 只在**达标**（`score >= tier1`）时才真的画胶囊：否则一屏三档票全是色块，
-    ///   胶囊就不再表示"达标"这件事了。
-    var pill: Bool = false
-    /// 0 分时显示 "—"（自选行内占位）；false 时由调用方决定要不要渲染
-    var zeroPlaceholder: Bool = false
-
-    /// 是否达标。⚠ 有落库档位时**以档位为准**（分组与颜色同源）；
-    /// 否则按当前门槛；门槛未知 → **一律不达标**（宁可不表态，也不拿写死的数冒充门槛）
-    private var isQualified: Bool {
-        if let t = storedTier { return t == 1 }
-        guard let t1 = tier1 else { return false }
-        return score >= t1
-    }
-
-    /// 分数本身的颜色：**一律墨色**（2026-12-15 老板拍板）。
-    ///
-    /// 早先按档位染红/橙，一屏里"分数红"和"涨跌幅红"并排出现，
-    /// 两种红含义不同（一个是达标、一个是上涨），读表时互相污染。
-    /// 达标这件事改由**一枚靛青小点**表达（见 `qualifiedDot`）——
-    /// 用形状承载状态，颜色就只剩涨跌一套语义。
-    private var color: Color {
-        suppressed ? Sem.warn : Tok.label
-    }
-
-    /// 达标标记：4.5pt 靛青圆点，贴在"分"之后
-    private var qualifiedDot: some View {
-        Circle()
-            .fill(Sem.brand)
-            .frame(width: 4.5, height: 4.5)
-            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 3.5 }
-            .padding(.leading, 4)
-    }
-
-    var body: some View {
-        if score <= 0, zeroPlaceholder {
-            Text("—").font(.callout).foregroundStyle(Tok.dim)
-        } else if pill {
-            if isQualified {
-                HStack(spacing: 0) {
-                    RollingNumber(score, font: .callout.bold(), color: color)
-                    qualifiedDot
-                }
-                .padding(.horizontal, 8).padding(.vertical, 2)
-                .background(Capsule().fill(Tok.tint(Sem.brand, .chip)))
-            } else {
-                // 非达标项用常规字重（胶囊里加粗、胶囊外常规，
-                // 让"有没有胶囊"这一件事同时承载字重差异，不必再叠一层颜色）
-                RollingNumber(score, font: .callout, color: color)
-            }
-        } else {
-            // ⚠ `Text + Text` 在 macOS 26 已废弃，且这两段样式**不同**（分数是 callout 粗圆体、
-            //   后缀是 caption2），**不能**换字符串插值 ⇒ 用 `HStack` + `.firstTextBaseline`。
-            HStack(alignment: .firstTextBaseline, spacing: 0) {
-                Text("\(score)")
-                    .font(.system(.title3, design: .rounded, weight: .bold))
-                    .monospacedDigit()
-                    .foregroundStyle(color)
-                Text(suppressed ? "分·未多头" : "分")
-                    .font(.caption2).foregroundStyle(suppressed ? Sem.warn : .secondary)
-                if isQualified && !suppressed { qualifiedDot }
-            }
-            // ⚠ 单行钉死：锁档后缀「分·未多头」是 5 个字，列宽一不够就在 32pt 的行高里
-            //   折成两行、断在「未/多头」中间（2026-11-04 深选 v2.0 后三档几乎行行带它，
-            //   整页都是半截词）。装不下时宁可截断，也不许把行撑高弄歪整张表。
-            .lineLimit(1)
-        }
-    }
-}
-
-// MARK: - 涨跌平比例条（看板 / 选股结果共用）
+// MARK: - 涨跌平比例条
 
 /// 涨跌家数比例条：**红涨 / 灰平 / 绿跌**（A 股口径），一眼看出多空力量对比。
 ///
-/// ⚠ 单一实现（2026-10-19 从看板 hero 里抽出来）：看板与选股结果的涨跌比**必须同一种画法**，
-///   两处各写一份必然漂（宽度系数、平盘是否显示、颜色取哪个 token 都会慢慢分叉）。
+/// ⚠ 单一实现（2026-10-19 从看板 hero 里抽出来）：涨跌比**必须同一种画法**，
+///   多处各写一份必然漂（宽度系数、平盘是否显示、颜色取哪个 token 都会慢慢分叉）。
 /// ⚠ 调用方负责判断"有没有数据"：全 0 时本组件会画成一条纯绿（跌），那是误导 ——
-///   看板用 `u + d > 0` 门控，选股结果同款。
+///   调用方用 `u + d > 0` 门控。
 /// ⚠ 平盘为 0 时不画灰段（省掉一条 0 宽的 Rectangle，避免 HStack 里出现 0 宽元素的取整缝）。
 /// ⚠ **段间留 2pt 缝 + 走图形档明度分梯**（2026-10-22 P5 / D2-2）：这条条只有两三种颜色相邻，
 ///   而实测涨/跌 **text 档明度几乎齐平**（ΔL 0.001–0.033，这是刻意的 —— 数字列不能
@@ -1037,8 +944,7 @@ final class ScrollProgress {
 /// 左定宽侧栏 + 右自适应内容的**纯 SwiftUI 骨架**。
 ///
 /// ## 为什么不用 `NavigationSplitView`
-/// 原生分栏的宿主是 `NSSplitView`，带来一整族摘不干净的问题（2026-10-15 三轮补丁全失败，
-/// 台账 `docs/specs/README.md`「主窗口侧栏开关删除」）：
+/// 原生分栏的宿主是 `NSSplitView`，带来一整族摘不干净的问题（2026-10-15 多次补丁全失败）：
 ///   ① 分隔条永远注册 resizeLeftRight 光标矩形（列宽钉死也照注册，纯误导）；
 ///   ② 摘光标的三条 AppKit 路全堵死：`removeTrackingArea` 是 no-op（光标矩形不走
 ///      tracking area）；换 `NSSplitView.delegate` **同步卡死主线程**（`setDelegate`
@@ -1061,10 +967,9 @@ struct FixedTwoColumnShell<Side: View, Detail: View>: View {
     @ViewBuilder var detail: () -> Detail
 
     var body: some View {
-        // 整窗**只有一种底**：MiscKit 同款的「半透明白底衬 + 原生 glass」两层，
+        // 整窗**只有一种底**：「半透明白底衬 + 原生 glass」两层，
         // 内容直接坐在它上面。窗口本身设为透明（`WindowTransparencyProbe`），桌面才能透进来。
-        // ⚠ 不再用 NSVisualEffectView 叠 .behindWindow：MiscKit 的观感来自 SwiftUI glass，
-        //   透明窗口 + 半透明底衬已经能给出同样的“透 + 白”。
+        // ⚠ 不用 NSVisualEffectView 叠 .behindWindow：SwiftUI glass 已经能给出同样的“透 + 白”。
         ZStack {
             HStack(spacing: 0) {
                 side()
@@ -1083,7 +988,7 @@ struct FixedTwoColumnShell<Side: View, Detail: View>: View {
     }
 }
 
-/// 整窗玻璃（MiscKit 同款）：半透明中性底衬 + 原生 `.glassEffect`。
+/// 整窗玻璃：半透明中性底衬 + 原生 `.glassEffect`。
 /// 底衬控制“透多少 / 白不白”，玻璃本身不上色。
 /// 空气层：四个径向渐变叠在底衬上，做出"有温度的白"。
 ///

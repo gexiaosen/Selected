@@ -71,16 +71,13 @@ public enum Num {
         return nil
     }
 
-    /// 规则层遗留口径：`Bool` → 1/0、`String` 可解析、**保留** `inf` / `nan`。
+    /// 规则层兼容口径：`Bool` → 1/0、`String` 可解析、**保留** `inf` / `nan`。
     ///
-    /// ⚠ `internal` —— **只给**遗留实现（`PredictRules.num` / `ScanRunner.num`）委托，
-    ///   **新代码一律用 ``doubleOrNil(_:)``**：保留 `inf` 会让非有限值流到下游（`Int(inf)` 是 trap）。
-    /// ⚠ 本口径不折 `nil`：40+ 调用点在打分/预判/迭代路径上，边界行为变更属独立决策，不要夹带。
+    /// ⚠ `internal` —— 只给遗留调用点委托，**新代码一律用 ``doubleOrNil(_:)``**：
+    ///   保留 `inf` 会让非有限值流到下游（`Int(inf)` 是 trap）。
     ///
     /// 其余 `Any? → Double?` 变体的分工（**都别合并、别再各写一份**）：
     /// - ``doubleOrNil(_:)``：外部数据标准口径
-    /// - `Screener.numPy`：`Bool` **不算数**
-    /// - `PhaseTune.numOrNil`：**不认** `String`（参数 JSON 里数字就是数字）
     /// - `FundamentalStore.num`：`Double` 优先（读取层给的就是 `Double`）
     /// - `FundamentalSource.num`：`NSDecimalNumber` 优先 + `isFinite` 守卫（长小数正确舍入）
     internal static func doubleOrNilKeepingNonFinite(_ v: Any?) -> Double? {

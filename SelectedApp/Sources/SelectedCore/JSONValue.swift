@@ -64,7 +64,7 @@ public struct JSONValue: @unchecked Sendable {
     // 这里集中放几个业务主键，各视图用 `id: \.codeKey` 之类即可。
     // 取不到时返回空串/1：`ForEach` 会打一条重复 id 的运行期告警，但不会崩。
     public var codeKey: String { self["code"].string ?? "" }                          // 证券 / 自选 / 个股覆盖
-    public var nameKey: String { self["name"].string ?? "" }                          // 参数版本
+    public var nameKey: String { self["name"].string ?? "" }                          // 名称
     public var groupIdKey: Int { self["id"].int ?? 1 }                                // 自选分组
     public var paramGroupKey: String { self["group"].string ?? self["title"].string ?? "" }  // 参数分组
     public var paramItemKey: String { self["key"].string ?? "" }                      // 参数项

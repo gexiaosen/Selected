@@ -4,7 +4,7 @@ import Foundation
 //
 // 本模块是**唯一**的提醒来源：用户在「修改提醒」弹窗里填的观察条件（"到价了告诉我"），
 // 落 `watch_alerts` / `watch_alert_settings` 两张表。
-// 引擎从 `watch_judgments` 算出的目标价/止损价只做**参考**（可一键填入），不会自动提醒。
+// 提醒规则完全由用户手动填写，不会自动生成或自动提醒。
 //
 // 本文件只放**纯定义与解析**，触发判据在 `AlertEval.swift`（同为纯函数，可被 `swift test` 覆盖）。
 

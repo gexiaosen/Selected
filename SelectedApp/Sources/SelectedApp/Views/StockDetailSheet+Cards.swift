@@ -228,11 +228,9 @@ extension StockDetailSheet {
 
     /// 形态的两份配置：**一次 `activeParams()`** 读出识别阈值与打分配置。
     ///
-    /// ⚠ 缓存进 `@State` 而不是在计算属性里现读 —— `ParamStore.activeParams()` 每次调用
-    /// 都会查库 + 解析 JSON，而 `patternResult` 会随行情轮询重算（详情页 1s/5s 一次）。
-    /// ⚠ **读取逻辑在 `KLinePatterns.config(from:)` / `PatternScoreConfig.from(_:)` 里，
-    /// 引擎侧调的是同一对函数** —— 两处各写一份必然漂移
-    /// （"界面显示的形态 ≠ 打分的形态"，且不报错）。
+    /// ⚠ 缓存进 `@State` 而不是在计算属性里现造 —— `patternResult` 会随行情轮询重算
+    /// （详情页 1s/5s 一次）。配置入口统一在 `KLinePatterns` / `PatternScoreConfig` 里，
+    /// 避免多处各写一份参数漂移。
     nonisolated static func loadPatternConfigs() -> (cfg: PatternConfig, scoreCfg: PatternScoreConfig) {
         (KLinePatterns.config(from: nil), PatternScoreConfig.from(nil))
     }
@@ -289,7 +287,7 @@ extension StockDetailSheet {
     }
 
     /// 口径行。⚠ 卡片上必须写清"形态**当前不参与评分**"及其原因 ——
-    /// 否则用户会以为它已经影响选股结果（反过来，等标定通过开启后也必须改这句）。
+    /// 否则用户会以为它已经影响评分（反过来，等标定通过开启后也必须改这句）。
     private func patternCaliber(_ r: PatternResult) -> String {
         // ⚠ 读**缓存值**，不在渲染路径里现读库：本函数在 `body` 里被调用，
         //   而详情页行情 1s/5s 轮询 → 现读 = 每秒一次读库 + JSON 解析。

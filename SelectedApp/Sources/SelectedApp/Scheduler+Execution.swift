@@ -18,7 +18,7 @@ extension Scheduler {
 
         // 收盘后板块热度
         //
-        // ⚠ 同样**独立任务**（理由见 `BoardHeatJob` 类注释）：收盘后时点数据，与复盘/迭代无关。
+        // ⚠ 同样**独立任务**（理由见 `BoardHeatJob` 类注释）：收盘后时点数据，与其它任务互不影响。
         if task.id == "boardheat" {
             runningTask = Swift.Task.detached(priority: .userInitiated) { [weak self] in
                 let outcome: ([String: Any]?, String?) = {
@@ -61,7 +61,7 @@ extension Scheduler {
 
         // 收盘后涨停统计
         //
-        // ⚠ 同样**独立任务**（理由见 `LimitUpPoolJob` 类注释）：收盘后时点数据，与复盘/迭代无关。
+        // ⚠ 同样**独立任务**（理由见 `LimitUpPoolJob` 类注释）：收盘后时点数据，与其它任务互不影响。
         //
         // ⚠ **顺手算昨日涨停表现（情绪）**，不另设调度项 ——
         //   输入是「昨日涨停池 + 今日收盘行情」，与本任务同时点、同数据面。
@@ -106,7 +106,7 @@ extension Scheduler {
         // 收盘后指标快照
         //
         // ⚠ 同样**独立任务**（理由见 `IndicatorSnapshotJob` 类注释）：收盘后派生数据，
-        //   失败与复盘/迭代无关。历史库滞后类失败的文案**指向"设置 › 数据 › 历史日K缓存"**
+        //   失败与其它任务互不影响。历史库滞后类失败的文案**指向"设置 › 数据 › 历史日K缓存"**
         //   （需要用户动作，自动重试补不出来 —— 见该 Job 的 Failure 注释）。
         if task.id == "indsnap" {
             runningTask = Swift.Task.detached(priority: .userInitiated) { [weak self] in
