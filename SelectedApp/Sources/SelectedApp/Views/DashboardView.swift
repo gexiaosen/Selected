@@ -76,9 +76,9 @@ struct DashboardView: View {
         }
     }
 
-    // MARK: 内容柱（自然布局，供「铺满」与「滚动」两种模式共用）
-    // ⚠ `maxHeight: .infinity` 的「拉伸」只在铺满模式（有界提案）生效；
-    //   测量叠放时提案无界 ⇒ 自动回落为内容尺寸，不影响自然高度测量。
+    // MARK: 内容柱（自然布局，由 FitScrollContentLayout 单份测量并放置）
+    // ⚠ `maxHeight: .infinity` 的「拉伸」依赖 Layout 放置时发放有界高度提案；
+    //   自然高度查询使用 nil 高度，卡片回落内容尺寸，不参与第二份视图树测量。
     private var naturalColumn: some View {
         VStack(spacing: 14) {
             marketHero

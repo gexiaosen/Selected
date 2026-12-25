@@ -39,13 +39,13 @@ extension StockDetailSheet {
                 VStack(alignment: .leading, spacing: 9) {
                     fundFlowBars(fundFlow)
                     HStack(spacing: 14) {
-                        flowCell("最近一日", StockFmt.signedFlow(s.latestMainNet),
-                                 (s.latestMainNet ?? 0) >= 0)
-                        flowCell("近 \(s.days) 日累计", StockFmt.signedFlow(s.sumMainNet), s.isNetInflow)
-                        flowCell("净流入天数", "\(s.inflowDays) / \(s.days)", s.inflowRatio >= 0.5)
+                        flowCell("最近一日", StockFmt.signedFlow(s.latestMainNet), Sem.pnl(s.latestMainNet))
+                        flowCell("近 \(s.days) 日累计", StockFmt.signedFlow(s.sumMainNet), Sem.pnl(s.sumMainNet))
+                        flowCell("净流入天数", "\(s.inflowDays) / \(s.days)",
+                                 s.inflowRatio >= 0.5 ? Sem.up : Sem.down)
                         flowCell("最近连续流入",
                                  s.consecutiveInflow > 0 ? "\(s.consecutiveInflow) 天" : "—",
-                                 s.consecutiveInflow > 0)
+                                 s.consecutiveInflow > 0 ? Sem.up : Tok.labelSecondary)
                     }
                     CaliberTip(text: "主力净额 = 超大单 + 大单（新浪 r0_net），单位元",
                                title: "资金流口径")
@@ -71,7 +71,7 @@ extension StockDetailSheet {
         return HStack(alignment: .bottom, spacing: 2) {
             ForEach(pts, id: \.date) { p in
                 Capsule()
-                    .fill(p.mainNet >= 0 ? Tok.tint(Sem.up, .strong) : Tok.tint(Sem.down, .strong))
+                    .fill(Tok.tint(Sem.pnl(p.mainNet), .strong))
                     .frame(width: 5, height: max(2, 30 * abs(p.mainNet) / peak))
             }
         }
@@ -80,9 +80,9 @@ extension StockDetailSheet {
         .help("从左到右：由早到晚")
     }
 
-    /// ⚠ 收敛到 `MetricCell`：`positive` 就是它的 `valueColor`。
-    func flowCell(_ label: String, _ value: String, _ positive: Bool) -> some View {
-        MetricCell(label: label, value: value, valueColor: positive ? Sem.up : Sem.down)
+    /// 颜色由调用点按原始可选值决定，避免把 nil 先折成 0 再染成红色。
+    func flowCell(_ label: String, _ value: String, _ color: Color) -> some View {
+        MetricCell(label: label, value: value, valueColor: color)
     }
 
     private var fundFlowSubtitle: String {

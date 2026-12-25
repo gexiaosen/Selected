@@ -226,6 +226,7 @@ struct WindowTitleHider: NSViewRepresentable {
         if window.title != target { window.title = target }
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(200))
+            guard titledWindows.contains(key) else { return }
             if window.title != target { window.title = target }
         }
     }
@@ -333,6 +334,8 @@ struct WindowTitleHider: NSViewRepresentable {
         Task { @MainActor in
             if delay > .zero { try? await Task.sleep(for: delay) }
             pinScheduled.remove(key)
+            // willClose 已清理观察器时，延迟任务不再触碰旧窗口。
+            guard trafficObservers[key] != nil else { return }
             pinTrafficLights(window)
         }
     }
@@ -370,6 +373,11 @@ struct WindowTitleHider: NSViewRepresentable {
                 }
             })
         }
+        tokens.append(nc.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                cleanupTrafficLightPinning(for: key)
+            }
+        })
         trafficObservers[key] = tokens
         hideThenRevealOpeningTrafficLights(window)
     }
@@ -388,6 +396,7 @@ struct WindowTitleHider: NSViewRepresentable {
         for t in types { window.standardWindowButton(t)?.alphaValue = 0 }
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(300))
+            guard trafficObservers[ObjectIdentifier(window)] != nil else { return }
             let buttons = types.compactMap { window.standardWindowButton($0) }
             NSAnimationContext.beginGrouping()
             NSAnimationContext.current.duration = 0.1
@@ -397,12 +406,24 @@ struct WindowTitleHider: NSViewRepresentable {
         }
     }
 
+    @MainActor
+    private static func cleanupTrafficLightPinning(for key: ObjectIdentifier) {
+        if let tokens = trafficObservers.removeValue(forKey: key) {
+            let nc = NotificationCenter.default
+            tokens.forEach(nc.removeObserver)
+        }
+        pinScheduled.remove(key)
+        titledWindows.remove(key)
+    }
+
     /// 退出时统一移除红绿灯自愈观察器（`applicationWillTerminate` 调用）。
     @MainActor
     static func removeAllTrafficLightObservers() {
         let nc = NotificationCenter.default
         for tokens in trafficObservers.values { tokens.forEach(nc.removeObserver) }
         trafficObservers.removeAll()
+        pinScheduled.removeAll()
+        titledWindows.removeAll()
     }
 }
 

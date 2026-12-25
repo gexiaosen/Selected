@@ -246,6 +246,7 @@ fi
 # ⚠ 必须 grep -v 掉注释行：上面说明里原样出现了那两个字符串，不过滤会被自己的注释喂饱。
 # ⚠ 空转检测：build_app.sh 必须存在（路径漂了 → 静默通过）。
 INSTALL_SRC="$ROOT/SelectedApp/build_app.sh"
+RELEASE_SRC="$ROOT/.github/workflows/release.yml"
 if [ ! -f "$INSTALL_SRC" ]; then
     echo "❌ install_signed  找不到 ${INSTALL_SRC}（路径漂了 → 护栏会静默失效）"
     FAILED+=("install_signed")
@@ -257,8 +258,23 @@ else
     elif ! printf '%s\n' "$inst_seg" | grep -c 'codesign --verify' >/dev/null; then
         echo "❌ install_signed  安装段缺**落盘后**的 codesign --verify（只在 /tmp 验过 = 静默失效）"
         FAILED+=("install_signed")
+    elif [ ! -f "$RELEASE_SRC" ]; then
+        echo "❌ install_signed  找不到 Release 工作流（公开发布门禁失去检查对象）"
+        FAILED+=("install_signed")
+    elif grep -q '回退 ad-hoc' "$RELEASE_SRC"; then
+        echo "❌ install_signed  正式 Release 仍允许回退 ad-hoc"
+        FAILED+=("install_signed")
+    elif ! grep -q '公开 Release 必须配置 Developer ID Application 证书' "$RELEASE_SRC"; then
+        echo "❌ install_signed  缺证书时未明确终止正式 Release"
+        FAILED+=("install_signed")
+    elif [ "$(grep -cE '^[[:space:]]*xcrun notarytool submit ' "$RELEASE_SRC")" -ne 2 ]; then
+        echo "❌ install_signed  App 与 DMG 必须各有一次公证提交"
+        FAILED+=("install_signed")
+    elif [ "$(grep -cE '^[[:space:]]*xcrun stapler validate ' "$RELEASE_SRC")" -ne 2 ]; then
+        echo "❌ install_signed  App 与 DMG 必须各有一次 stapler validate"
+        FAILED+=("install_signed")
     else
-        echo "✅ install_signed  安装段清 xattr ＋ 落盘后验签都在"
+        echo "✅ install_signed  落盘验签 + Release 双证门禁（Developer ID / App 与 DMG 公证）"
     fi
 fi
 

@@ -796,8 +796,7 @@ struct IndicatorScreenerView: View {
     }
 
     private func changeColor(_ v: Double?) -> Color {
-        guard let v, v != 0 else { return Color.secondary }
-        return v > 0 ? Sem.up : Sem.down
+        Sem.pnl(v)
     }
 
     static func formattedValue(_ v: Double?) -> String {

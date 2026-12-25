@@ -21,9 +21,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.1.1</string>
+	<string>2.1.2</string>
 	<key>CFBundleVersion</key>
-	<string>20261224</string>
+	<string>20261225</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.finance</string>
 	<key>LSMinimumSystemVersion</key>
@@ -31,7 +31,7 @@
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright (C) 2026 gexiaosen. Licensed under the GNU General Public License v3.0 (GPL-3.0). Third-party components: see THIRD_PARTY_NOTICES.txt.</string>
 	<key>NSUserNotificationsUsageDescription</key>
-	<string>用于推送选股结果、卖出窗口提醒与风险预警</string>
+	<string>用于推送 ETF 轮动、价格提醒、盘中异动与定时任务结果</string>
 	<key>SUAutomaticallyUpdate</key>
 	<false/>
 	<key>SUEnableAutomaticChecks</key>

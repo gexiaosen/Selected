@@ -10,14 +10,12 @@ import SelectedCore
 //     「调度任务」popover（`AppShellView.scheduleTaskList`）已经列出
 //     **时刻 + 今日状态 + 失败原因**，设置页这份只有时刻，是它的弱化副本。
 //     于是这一页只剩"要不要让它自己跑"这一件事 —— 分类名随之改成「自动化」。
-//   ⚠ 要改时刻：改 `SelectedCore.ScheduleCatalog` 的出厂表 —— 每个时点为什么选在那里
-//     （15:15 涨停统计等收盘定稿、15:25 指标快照等收盘行情定稿…）注释就写在那一行旁边。
-//   ⚠ 存量自定义仍然生效：`ScheduleTimes.load()` 按 `key` 合并 UserDefaults，
-//     撤掉写入入口不等于重置任何人已改过的时刻（本机现存 `compare` 14:53，出厂 15:02）。
-//     要连"能被覆盖"这件事一起删，得再删 `ScheduleTimes.update/reset` 与其持久化 —— 未做，待拍。
+//   ⚠ 时刻默认只改 `SelectedCore.ScheduleCatalog` 的出厂表。旧版自定义继续生效，
+//     但只在存在覆盖时显示「当前 / 出厂」差异和恢复入口；没有覆盖时不重复侧栏清单。
 
 struct ScheduleSettingsPage: View {
     private let scheduler = Scheduler.shared
+    private let times = ScheduleTimes.shared
 
     /// 登录项开关的**本地镜像**（初值取系统真相；写入后再回读，见 `launchToggle`）
     @State private var launchEnabled: Bool = LaunchAtLogin.isEnabled
@@ -28,6 +26,10 @@ struct ScheduleSettingsPage: View {
         Card("自动化") {
             VStack(alignment: .leading, spacing: 16) {
                 toggles
+                if !times.customEntries.isEmpty {
+                    Divider()
+                    legacyOverrides
+                }
                 HStack(spacing: 6) {
                     Text("运行口径")
                         .font(.caption)
@@ -36,6 +38,29 @@ struct ScheduleSettingsPage: View {
                     Spacer(minLength: 0)
                 }
             }
+        }
+    }
+
+    // MARK: 旧版时间覆盖（只显示差异，不复制完整调度清单）
+
+    private var legacyOverrides: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("当前仍在使用旧版自定义时间", systemImage: "clock.arrow.circlepath")
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(Sem.warn)
+            ForEach(times.customEntries, id: \.key) { entry in
+                if let task = ScheduleCatalog.task(entry.key) {
+                    HStack(spacing: 6) {
+                        Text(entry.label)
+                        Spacer()
+                        Text("\(times.clock(entry.key)) · 出厂 \(String(format: "%02d:%02d", task.hour, task.minute))")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Button("恢复出厂时间") { times.reset() }
+                .btnSecondary()
         }
     }
 

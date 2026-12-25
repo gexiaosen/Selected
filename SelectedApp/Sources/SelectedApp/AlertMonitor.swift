@@ -63,6 +63,8 @@ final class AlertMonitor {
 
     /// 交易日判定缓存。⚠ **只把 `true` 缓存一整天**，见 `isTradingDay(day:now:)`。
     private var tradingDayCache: (day: String, value: Bool, checkedAt: Date)?
+    /// 已提示过「市场时段未接入」的代码，避免 5 秒轮询反复刷同一条日志。
+    private var unsupportedMarketCodes: Set<String> = []
 
     // MARK: - 生命周期
 
@@ -109,20 +111,17 @@ final class AlertMonitor {
         return NSApp?.isActive == true ? .seconds(5) : .seconds(60)
     }
 
-    /// 自选 / 提醒里是否含有「美股 / 港股 ETF」且对应市场正在开盘（用于前台提速）。
+    /// 自选 / 提醒里是否含有美股或港股标的，且对应市场正在开盘（用于前台提速）。
+    /// 与提醒评估共用 `AlertMarketResolver`，避免港股个股在这里和评估端走出两套市场。
     private func hasFastGlobalSymbols(now: Date) -> Bool {
         let codes = Store.shared.watchItems.map(\.code) + Array(Store.shared.alertRulesByCode.keys)
         var hasUS = false
         var hasHK = false
         for code in codes {
-            guard let inst = GlobalMarketCatalog.instrument(forWatchCode: code) else { continue }
-            switch inst.tab {
-            case .usStocks, .usETFs: hasUS = true
-            case .hkETFs: hasHK = true
-            case .futures: break
-            case .globalIndices:
-                if inst.alertMarket == .us { hasUS = true }
-                else if inst.alertMarket == .hk { hasHK = true }
+            switch AlertMarketResolver.market(forWatchCode: code) {
+            case .us: hasUS = true
+            case .hk: hasHK = true
+            default: break
             }
             if hasUS && hasHK { break }
         }
@@ -248,8 +247,13 @@ final class AlertMonitor {
         var grouped: [AlertMarket: [AlertSubject]] = [:]
         for (code, rules) in rulesByCode {
             guard let q = quotes[code] else { continue }
-            let inst = GlobalMarketCatalog.instrument(forWatchCode: code)
-            let market = inst?.alertMarket ?? .cn
+            guard let market = AlertMarketResolver.market(forWatchCode: code) else {
+                if unsupportedMarketCodes.insert(code).inserted {
+                    NSLog("[NOTICE] %@ 的市场时段尚未接入，已有提醒保持停用；可在编辑弹窗清空",
+                          code)
+                }
+                continue
+            }
             let subject = AlertSubject(code: code,
                                        name: names[code] ?? q.name,
                                        price: q.currentPrice,

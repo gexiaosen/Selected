@@ -452,7 +452,7 @@ struct EtfAnalysisPanel: View {
                 EtfMetricTile(label: "窗口净额",
                               value: row.window.netYi.map { String(format: "%+.2f 亿", $0) } ?? "—",
                               hint: "窗口内净额",
-                              valueColor: (row.window.netYi ?? 0) >= 0 ? Sem.up : Sem.down,
+                              valueColor: Sem.pnl(row.window.netYi),
                               compact: true)
                 EtfMetricTile(label: "今日累计",
                               value: row.cumulativeRatio.map { String(format: "%.2f×", $0) } ?? "—",
@@ -474,11 +474,11 @@ struct EtfAnalysisPanel: View {
                     EtfMetricTile(label: "日内涨跌",
                                   value: row.quote.map { String(format: "%+.2f%%", $0.pct) } ?? "—",
                                   hint: "收盘价对比昨收",
-                                  valueColor: (row.quote?.pct ?? 0) >= 0 ? Sem.up : Sem.down)
+                                  valueColor: Sem.pnl(row.quote?.pct))
                     EtfMetricTile(label: "五档失衡",
                                   value: row.quote?.book?.imbalance.map { String(format: "%+.0f%%", $0 * 100) } ?? "—",
                                   hint: "盘口买卖挂单",
-                                  valueColor: (row.quote?.book?.imbalance ?? 0) >= 0 ? Sem.up : Sem.down)
+                                  valueColor: Sem.pnl(row.quote?.book?.imbalance))
                 }
             }
             block("累计与末窗") {
@@ -490,7 +490,7 @@ struct EtfAnalysisPanel: View {
                     EtfMetricTile(label: "末窗涨跌",
                                   value: row.window.returnPct.map { String(format: "%+.3f%%", $0) } ?? "—",
                                   hint: "最后一个完整窗口",
-                                  valueColor: (row.window.returnPct ?? 0) >= 0 ? Sem.up : Sem.down)
+                                  valueColor: Sem.pnl(row.window.returnPct))
                     EtfMetricTile(label: "末窗成交额",
                                   value: row.window.amountYi.map { String(format: "%.2f 亿", $0) } ?? "—",
                                   hint: "最后一个完整窗口")
@@ -851,13 +851,76 @@ struct EtfGroupPanel: View {
 // MARK: - 完整详情弹窗
 //
 // 比分析卡多出来的：更大的分布轴/逐分钟图 + 今天这只的完整信号时间轴。
+private struct EtfTimelineItem: Sendable {
+    let ts: Date
+    let kind: String
+    let label: String
+    let ratio: Double
+}
+
+private struct EtfFundSheetSnapshot: Sendable {
+    let timeline: [EtfTimelineItem]
+    let window: EtfWindowResult?
+    let error: String?
+}
+
+nonisolated private func loadEtfFundSheet(row: EtfRow, settings: EtfSettings) -> EtfFundSheetSnapshot {
+    let eventsResult = EtfStore.eventsDetailed(day: ChinaTime.day(), limit: 800)
+    if let error = eventsResult.error {
+        return EtfFundSheetSnapshot(timeline: [], window: nil, error: error)
+    }
+    var timeline: [EtfTimelineItem] = []
+    let decoder = JSONDecoder()
+    for event in eventsResult.value {
+        guard let data = event.payload.data(using: .utf8),
+              let observation = try? decoder.decode(EtfObservation.self, from: data),
+              observation.code == row.fund.code else { continue }
+        timeline.append(EtfTimelineItem(ts: event.ts, kind: event.kind,
+                                        label: observation.label, ratio: observation.ratio))
+    }
+    timeline.sort { $0.ts > $1.ts }
+
+    let day = row.quote.map { ChinaTime.day($0.ts) } ?? ChinaTime.day()
+    let quotesResult = EtfStore.dayQuotesDetailed(symbol: row.fund.symbol, day: day)
+    if let error = quotesResult.error {
+        return EtfFundSheetSnapshot(timeline: [], window: nil, error: error)
+    }
+    let quotes = quotesResult.value
+    let end = row.quote?.ts ?? quotes.last?.ts ?? Date()
+    let baseline = EtfStore.baseline(symbol: row.fund.symbol)
+    var window = EtfRules.detailWindow(quotes: quotes, baseline: baseline, settings: settings, end: end)
+    let live = row.window
+    if live.amountYi != nil {
+        window.amountYi = live.amountYi
+        window.returnPct = live.returnPct
+        window.ratio = live.ratio
+        window.percentile = live.percentile
+        window.imbalance = live.imbalance
+        window.netYi = live.netYi
+    }
+    if live.baselineDays > 0 {
+        window.baselineDays = live.baselineDays
+        window.baselineP10Yi = live.baselineP10Yi
+        window.baselineP50Yi = live.baselineP50Yi
+        window.baselineP90Yi = live.baselineP90Yi
+        window.baselineMaxYi = live.baselineMaxYi
+    }
+    if let minutes = live.minuteAmountsYi, !minutes.isEmpty {
+        window.minuteAmountsYi = minutes
+        window.minuteLabels = live.minuteLabels
+        window.minutePartial = live.minutePartial
+    }
+    return EtfFundSheetSnapshot(timeline: timeline, window: window, error: nil)
+}
+
 struct EtfFundSheetView: View {
     let row: EtfRow
     let settings: EtfSettings
     let verdict: String
     let onClose: () -> Void
 
-    @State private var timeline: [(ts: Date, kind: String, label: String, ratio: Double)] = []
+    @State private var timeline: [EtfTimelineItem] = []
+    @State private var loadError: String?
     /// 展示窗口：判定窗口未就绪（午休 / 刚开盘 / 刚重启）时，用当日已落库行情 + 基线补出
     /// 窗口额、逐分钟柱、基线分布 —— 只供展示，不参与判据。
     @State private var shownWindow: EtfWindowResult?
@@ -877,11 +940,11 @@ struct EtfFundSheetView: View {
                 EtfMetricTile(label: "日内涨跌",
                               value: row.quote.map { String(format: "%+.2f%%", $0.pct) } ?? "—",
                               hint: "对比昨收",
-                              valueColor: (row.quote?.pct ?? 0) >= 0 ? Sem.up : Sem.down)
+                              valueColor: Sem.pnl(row.quote?.pct))
                 EtfMetricTile(label: "窗口涨跌",
                               value: w.returnPct.map { String(format: "%+.3f%%", $0) } ?? "—",
                               hint: "窗口起止价差",
-                              valueColor: (w.returnPct ?? 0) >= 0 ? Sem.up : Sem.down)
+                              valueColor: Sem.pnl(w.returnPct))
             }
             HStack(spacing: 9) {
                 EtfMetricTile(label: "窗口成交额",
@@ -904,7 +967,7 @@ struct EtfFundSheetView: View {
                 EtfMetricTile(label: "窗口净额",
                               value: w.netYi.map { String(format: "%+.2f 亿", $0) } ?? "—",
                               hint: "窗口内净额",
-                              valueColor: (w.netYi ?? 0) >= 0 ? Sem.up : Sem.down)
+                              valueColor: Sem.pnl(w.netYi))
                 EtfMetricTile(label: "今日累计",
                               value: row.cumulativeRatio.map { String(format: "%.2f×", $0) } ?? "—",
                               hint: "对比同时段历史")
@@ -941,9 +1004,14 @@ struct EtfFundSheetView: View {
                 Text("今日信号")
                     .font(AppFont.detailSmall.weight(.medium))
                     .foregroundStyle(.tertiary)
-                if timeline.isEmpty {
+                if let loadError {
+                    Label("信号或行情读取失败，请稍后重试", systemImage: "exclamationmark.triangle.fill")
+                        .font(AppFont.detail)
+                        .foregroundStyle(Sem.down)
+                        .help(loadError)
+                } else if timeline.isEmpty {
                     Text("这只今天还没有落库信号。命中门槛的那一分钟才会写一条。")
-                        .font(AppFont.detailSmall)
+                        .font(AppFont.detail)
                         .foregroundStyle(.secondary)
                 } else {
                     VStack(spacing: 0) {
@@ -956,7 +1024,7 @@ struct EtfFundSheetView: View {
                                     .fill(item.kind == "early" ? Sem.warn : Sem.brand)
                                     .frame(width: 6, height: 6)
                                 Text(item.kind == "early" ? "早期" : "确认")
-                                    .font(AppFont.detailSmall.weight(.medium))
+                                    .font(AppFont.detail.weight(.medium))
                                     .foregroundStyle(item.kind == "early" ? Sem.warn : Sem.brand)
                                     .frame(width: 30, alignment: .leading)
                                 Text(item.label)
@@ -988,7 +1056,7 @@ struct EtfFundSheetView: View {
         .frame(width: 640, alignment: .leading)
         }
         .frame(width: 640, height: 660)
-        .task { loadTimeline() }
+        .task { await loadTimeline() }
     }
 
     private var header: some View {
@@ -1030,48 +1098,17 @@ struct EtfFundSheetView: View {
         }
     }
 
-    private func loadTimeline() {
-        let events = EtfStore.events(day: ChinaTime.day(), limit: 800)
-        var out: [(Date, String, String, Double)] = []
-        for e in events {
-            guard let data = e.payload.data(using: .utf8),
-                  let o = try? JSONDecoder().decode(EtfObservation.self, from: data),
-                  o.code == row.fund.code else { continue }
-            out.append((e.ts, e.kind, o.label, o.ratio))
+    private func loadTimeline() async {
+        let snapshot = await Task.detached(priority: .userInitiated) {
+            loadEtfFundSheet(row: row, settings: settings)
+        }.value
+        guard !Task.isCancelled else { return }
+        if let error = snapshot.error {
+            loadError = error
+            return
         }
-        timeline = out.sorted { $0.0 > $1.0 }
-        loadShownWindow()
-    }
-
-    /// 用当日已落库的分钟行情 + 基线，补出展示口径的窗口（不要求判定窗口就绪）
-    private func loadShownWindow() {
-        let day = row.quote.map { ChinaTime.day($0.ts) } ?? ChinaTime.day()
-        let quotes = EtfStore.dayQuotes(symbol: row.fund.symbol, day: day)
-        let end = row.quote?.ts ?? quotes.last?.ts ?? Date()
-        let baseline = EtfStore.baseline(symbol: row.fund.symbol)
-        var m = EtfRules.detailWindow(quotes: quotes, baseline: baseline, settings: settings, end: end)
-        // 判定窗口里已经算出的字段优先（它们带完整校验）；缺失的字段才用展示口径补
-        let live = row.window
-        if live.amountYi != nil {
-            m.amountYi = live.amountYi
-            m.returnPct = live.returnPct
-            m.ratio = live.ratio
-            m.percentile = live.percentile
-            m.imbalance = live.imbalance
-            m.netYi = live.netYi
-        }
-        if live.baselineDays > 0 {
-            m.baselineDays = live.baselineDays
-            m.baselineP10Yi = live.baselineP10Yi
-            m.baselineP50Yi = live.baselineP50Yi
-            m.baselineP90Yi = live.baselineP90Yi
-            m.baselineMaxYi = live.baselineMaxYi
-        }
-        if let mins = live.minuteAmountsYi, !mins.isEmpty {
-            m.minuteAmountsYi = mins
-            m.minuteLabels = live.minuteLabels
-            m.minutePartial = live.minutePartial
-        }
-        shownWindow = m
+        loadError = nil
+        timeline = snapshot.timeline
+        shownWindow = snapshot.window
     }
 }

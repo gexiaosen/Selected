@@ -40,7 +40,9 @@ public struct LhbStock: Sendable, Identifiable, Hashable {
 }
 
 /// 龙虎榜买卖席位（前五买入 / 前五卖出）。
-public struct LhbSeat: Sendable, Hashable {
+public struct LhbSeat: Sendable, Hashable, Identifiable {
+    /// 业务身份跟席位走，不跟名次或数组下标走；买卖额刷新时仍是同一行。
+    public var id: String { branchID.isEmpty ? (fullName.isEmpty ? name : fullName) : branchID }
     public let rank: Int
     /// 展示名（优先同花顺简称）
     public let name: String

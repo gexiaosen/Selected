@@ -689,17 +689,17 @@ struct StockDetailSheet: View {
                         // `motionAware` 顺带满足减弱动态：开关打开时 animation 传 nil → 数字瞬时到位。
                         .contentTransition(.numericText(value: q.currentPrice))
                         .motionAware(Mot.value, value: q.currentPrice)
-                        .foregroundStyle(q.isRising ? Sem.up : Sem.down)
+                        .foregroundStyle(Sem.pnl(q.change))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(StockFmt.signedPrice(q.change, code: code))
                         Text(Self.fmtSigned(q.changePercent) + "%")
                             .padding(.horizontal, 6).padding(.vertical, 1)
-                            .background(Tok.tint(q.isRising ? Sem.up : Sem.down),
+                            .background(Tok.tint(Sem.pnl(q.change)),
                                         in: RoundedRectangle(cornerRadius: 5))
                     }
                     .font(AppFont.displayNumeric(13))
                     .monospacedDigit()
-                    .foregroundStyle(q.isRising ? Sem.up : Sem.down)
+                    .foregroundStyle(Sem.pnl(q.change))
                     Spacer(minLength: 8)
                     VStack(alignment: .trailing, spacing: 3) {
                         HStack(spacing: 12) {

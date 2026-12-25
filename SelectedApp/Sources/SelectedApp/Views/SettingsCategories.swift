@@ -66,7 +66,8 @@ extension SettingsView {
     var settingsCategoryList: some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(SettingsCategory.allCases) { c in
-                SidebarTab(title: c.title, icon: c.icon, isSelected: c == category, iconTile: true) {
+                SidebarTab(title: c.title, icon: c.icon, isSelected: c == category,
+                           iconTile: true, selectionNamespace: settingsSelection) {
                     categoryRaw = c.rawValue
                 }
             }
@@ -77,6 +78,7 @@ extension SettingsView {
         .padding(.leading, 6)
         .padding(.trailing, 2)
         .padding(.bottom, 18)
+        .motionAware(Mot.expand, value: category)
     }
 
     /// 当前分类的卡片（每页 1~4 张）。

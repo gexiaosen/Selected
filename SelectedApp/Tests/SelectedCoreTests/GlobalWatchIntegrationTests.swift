@@ -35,6 +35,20 @@ final class GlobalWatchIntegrationTests: XCTestCase {
         XCTAssertNil(GlobalMarketCatalog.instrument(forWatchCode: "300750"))
     }
 
+    func testAlertMarketResolverCoversHKStocksAndRejectsUnsupportedIndices() {
+        XCTAssertEqual(AlertMarketResolver.market(forWatchCode: "00700"), .hk)
+        XCTAssertEqual(AlertMarketResolver.market(forWatchCode: "hk00100"), .hk)
+        XCTAssertEqual(AlertMarketResolver.market(forWatchCode: "02800"), .hk)
+        XCTAssertEqual(AlertMarketResolver.market(forWatchCode: "600276"), .cn)
+        XCTAssertEqual(AlertMarketResolver.market(forWatchCode: "105.AAPL"), .us)
+        XCTAssertEqual(AlertMarketResolver.market(forWatchCode: "103.NQ00Y"), .futures)
+        XCTAssertEqual(AlertMarketResolver.market(forWatchCode: "100.HSI"), .hk)
+        XCTAssertEqual(AlertMarketResolver.market(forWatchCode: "100.SPX"), .us)
+        XCTAssertNil(AlertMarketResolver.market(forWatchCode: "100.N225"))
+        XCTAssertNotNil(AlertMarketResolver.unsupportedMessage(forWatchCode: "100.N225"))
+        XCTAssertNil(AlertMarketResolver.unsupportedMessage(forWatchCode: "00700"))
+    }
+
     func testPriceDigitsAndMarketLabelsForGlobalSymbols() {
         XCTAssertEqual(StockFmt.priceDigits(code: "105.AAPL"), 2)
         XCTAssertEqual(StockFmt.priceDigits(code: "107.SPY"), 2)

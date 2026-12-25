@@ -212,6 +212,8 @@ struct AppShellView: View {
     /// ⚠ 存 `rawValue` 字符串而不是 `Page?`：值域简单、坏值（枚举改名 / 存储被手改）能回落
     ///   —— 见 `currentPage` 的 `?? .dashboard`。
     @AppStorage(Page.storageKey) var pageRaw = Page.dashboard.rawValue
+    /// 主窗口侧栏选中胶囊的共享坐标系；与设置窗口隔离。
+    @Namespace var sidebarSelection
 
     /// 当前页（默认看板）
     var currentPage: Page { Page(rawValue: pageRaw) ?? .dashboard }

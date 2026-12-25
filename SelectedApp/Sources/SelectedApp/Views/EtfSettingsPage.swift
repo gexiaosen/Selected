@@ -6,8 +6,8 @@ import SelectedCore
 /// 页面只保留开关与最常调的 4 个阈值；其余细项折叠在「高级参数」里。
 /// 布局固定两列，避免设置窗口默认宽度下多列数字输入框互相挤压或截断标签。
 struct EtfSettingsPage: View {
-    /// 展开状态由 `SettingsView` 持有：FitScrollView 的离屏测高副本与可见内容共用同一份状态，
-    /// 否则展开后测高副本仍按折叠高度计算，页面会误判为「一屏放得下」而不出现滚动。
+    /// 展开状态由 `SettingsView` 持有：切换设置分类后返回仍保留现场；
+    /// `FitScrollView` 的单视图树会随展开状态重新查询自然高度。
     @Binding var showAdvanced: Bool
     @State private var draft = EtfSettings()
     @State private var holidayText = ""
@@ -29,9 +29,15 @@ struct EtfSettingsPage: View {
     }
 
     private func load() {
-        draft = EtfStore.settings()
-        holidayText = draft.holidays.joined(separator: ", ")
-        saved = false
+        Task {
+            let value = await Task.detached(priority: .userInitiated) {
+                EtfStore.settings()
+            }.value
+            guard !Task.isCancelled else { return }
+            draft = value
+            holidayText = value.holidays.joined(separator: ", ")
+            saved = false
+        }
     }
 
     // MARK: - 开关
@@ -164,12 +170,17 @@ struct EtfSettingsPage: View {
             .split(whereSeparator: { $0 == "," || $0 == "，" || $0 == " " })
             .map(String.init)
             .filter { $0.count == 10 }
-        EtfStore.saveSettings(draft)
-        EtfMonitor.shared.reloadConfig()
-        draft = EtfStore.settings()
-        holidayText = draft.holidays.joined(separator: ", ")
-        saved = true
+        let value = draft
+        saved = false
         Task {
+            await Task.detached(priority: .userInitiated) {
+                EtfStore.saveSettings(value)
+            }.value
+            guard !Task.isCancelled else { return }
+            draft = value.validated()
+            holidayText = draft.holidays.joined(separator: ", ")
+            saved = true
+            await EtfMonitor.shared.reloadConfig()
             try? await Task.sleep(for: .seconds(2))
             saved = false
         }

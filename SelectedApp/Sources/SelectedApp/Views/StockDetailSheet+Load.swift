@@ -43,14 +43,18 @@ extension StockDetailSheet {
             async let m = KLineService.fetchMinute(fullCode: fullCode)
             let (quoteResult, minuteResult) = await (q, m)
             if let q = quoteResult {
-                quote = q
-                quoteFailed = false
-            } else if quote == nil {
+                // 源侧快照未变化时不发布新状态，避免 1s 轮询把整份详情与图表重新求值。
+                if quote != q { quote = q }
+                if quoteFailed { quoteFailed = false }
+            } else if quote == nil, !quoteFailed {
                 quoteFailed = true
             }
             if let res = minuteResult, !res.points.isEmpty {
-                minute = res.points   // 增量到达：固定槽数组按时间归位，折线自动生长
-                chartMinuteFallback = res.usedFallback
+                // 固定槽数组仍是图表输入；只有点值实际变化才替换，未变化的轮询不再重算 240 槽。
+                if minute != res.points { minute = res.points }
+                if chartMinuteFallback != res.usedFallback {
+                    chartMinuteFallback = res.usedFallback
+                }
             }
         } else {
             await refreshQuote()
@@ -59,9 +63,9 @@ extension StockDetailSheet {
 
     private func refreshQuote() async {
         if let q = await QuoteAPI.single(code) {
-            quote = q
-            quoteFailed = false
-        } else if quote == nil {
+            if quote != q { quote = q }
+            if quoteFailed { quoteFailed = false }
+        } else if quote == nil, !quoteFailed {
             quoteFailed = true
         }
     }

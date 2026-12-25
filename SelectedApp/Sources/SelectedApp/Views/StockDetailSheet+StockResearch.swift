@@ -157,10 +157,13 @@ extension StockDetailSheet {
            let r = s.range(of: "连续[0-9]+日净(?:流入|流出)", options: .regularExpression) {
             return String(s[r])
         }
-        guard let last = days.last?.mainNetIn else { return nil }
-        let positive = last >= 0
+        guard let last = days.last?.mainNetIn, last != 0 else { return nil }
+        let positive = last > 0
         var count = 0
-        for d in days.reversed() where (d.mainNetIn >= 0) == positive { count += 1 }
+        for d in days.reversed() {
+            guard d.mainNetIn != 0, (d.mainNetIn > 0) == positive else { break }
+            count += 1
+        }
         guard count > 0 else { return nil }
         return "连续 \(count) 日净\(positive ? "流入" : "流出")"
     }
@@ -233,8 +236,7 @@ extension StockDetailSheet {
     }
 
     private func intradayMainColor(_ points: [StockFundFlowIntradayPoint]) -> Color {
-        let last = points.last?.mainNetIn ?? 0
-        return last >= 0 ? Sem.up : Sem.down
+        Sem.pnl(points.last?.mainNetIn)
     }
 
     private func researchLegend(_ text: String, color: Color) -> some View {
@@ -1141,7 +1143,7 @@ private struct IntradayFlowChart: View {
                     retailPath.addLine(to: rp)
                 }
             }
-            let mainColor = (points.last?.mainNetIn ?? 0) >= 0 ? Sem.up : Sem.down
+            let mainColor = Sem.pnl(points.last?.mainNetIn)
             context.stroke(mainPath, with: .color(mainColor), lineWidth: 1.4)
             context.stroke(retailPath, with: .color(Tok.labelSecondary),
                            style: StrokeStyle(lineWidth: 1.1, dash: [3, 3]))
@@ -1422,7 +1424,7 @@ private struct ComboBarsLineCanvas: View {
                 let rect = v >= 0
                     ? CGRect(x: x, y: mid - h, width: barW, height: h)
                     : CGRect(x: x, y: mid, width: barW, height: h)
-                let color = v >= 0 ? Tok.tint(Sem.up, .strong) : Tok.tint(Sem.down, .strong)
+                let color = Tok.tint(Sem.pnl(v), .strong)
                 context.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .color(color))
             }
             var zero = Path()

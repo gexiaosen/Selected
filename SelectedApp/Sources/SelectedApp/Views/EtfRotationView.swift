@@ -478,8 +478,7 @@ struct EtfRotationView: View {
     }
 
     private func momentumColor(_ m: Double?) -> Color {
-        guard let m else { return Color.secondary }
-        return m >= 0 ? Sem.up : Sem.down
+        Sem.pnl(m)
     }
 
     @ViewBuilder
@@ -525,7 +524,7 @@ struct EtfRotationView: View {
                 statusCell("沪深300ETF", StockFmt.price(s.shClose, code: EtfRotationPool.benchmark.code))
                 statusCell("MA120", StockFmt.price(s.shMA, code: EtfRotationPool.benchmark.code))
                 statusCell("偏离", RotationFmt.pct(s.shGapPct, digits: 2),
-                           color: s.shGapPct >= 0 ? Sem.up : Sem.down)
+                           color: Sem.pnl(s.shGapPct))
                 statusCell("波动 σ", sigmaText)
                 statusCell("股票仓位", RotationFmt.weight(s.equityWeight))
                 statusCell("国债仓位", RotationFmt.weight(s.defenseWeight))
@@ -562,13 +561,13 @@ struct EtfRotationView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 8) {
                         statusCell("年化收益", RotationFmt.pct(m.cagrPct),
-                                   color: m.cagrPct >= 0 ? Sem.up : Sem.down)
+                                   color: Sem.pnl(m.cagrPct))
                         statusCell("最大回撤", RotationFmt.pct(m.mddPct), color: Sem.down)
                         statusCell("年化波动", String(format: "%.1f%%", m.volPct))
                         statusCell("夏普", String(format: "%.2f", m.sharpe))
                         statusCell("换手/年", String(format: "%.1f", m.turnoverPerYear))
                         statusCell("累计收益", RotationFmt.pct(m.totalReturnPct),
-                                   color: m.totalReturnPct >= 0 ? Sem.up : Sem.down)
+                                   color: Sem.pnl(m.totalReturnPct))
                     }
                     RotationSparkline(points: bt.curve)
                         .frame(height: 92)
@@ -594,7 +593,7 @@ struct EtfRotationView: View {
                                 Text(RotationFmt.pct(y.pct))
                                     .font(AppFont.detailSmall.weight(.semibold))
                                     .monospacedDigit()
-                                    .foregroundStyle(y.pct >= 0 ? Sem.up : Sem.down)
+                                    .foregroundStyle(Sem.pnl(y.pct))
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.7)
                             }

@@ -2,6 +2,13 @@ import SwiftUI
 import AppKit
 import SelectedCore
 
+private struct EtfDaySummary: Sendable {
+    let day: String
+    let early: Int
+    let single: Int
+    let pool: Int
+}
+
 // MARK: - ETF 异动
 
 /// 盘中 ETF 集中成交观察页。
@@ -45,6 +52,7 @@ struct EtfView: View {
     @State private var search = ""
     @State private var feedLimit = 300
     @State private var feedEvents: [EtfStore.Event] = []
+    @State private var feedError: String?
     @State private var expanded: Set<String> = []
     /// 单击时刻（按 code 记）：双击判定不再走 SwiftUI 单/双手势互等，避免单击被双击延迟卡住
     @State private var lastTapAt: [String: Date] = [:]
@@ -128,14 +136,13 @@ struct EtfView: View {
             }
         }
         .onAppear {
-            monitor.reloadConfig()
-            if selected == nil || !monitor.pool.contains(where: { $0.code == selected }) {
-                selected = (monitor.pool.first { $0.group == .core } ?? monitor.pool.first)?.code
-            }
+            monitor.scheduleReload()
+            ensureSelection()
         }
-        .task(id: feedTaskKey) { reloadFeed() }
+        .onChange(of: monitor.pool) { _, _ in ensureSelection() }
+        .task(id: feedTaskKey) { await reloadFeed() }
         .onChange(of: monitor.dayEvents.count) { _, _ in
-            if activeDay == today { reloadFeed() }
+            if activeDay == today { Task { await reloadFeed() } }
         }
         .onChange(of: feedEvents) { _, events in
             feedEntries = events.compactMap(makeFeedEntry)
@@ -152,6 +159,10 @@ struct EtfView: View {
                  dotColor: monitor.settings.enabled ? Sem.brand : Tok.dim,
                  help: "连续交易时段内每 \(monitor.settings.sampleSeconds) 秒采样一轮；其余时段不请求行情"
                     + (monitor.lastQuoteAt.map { " · 最近行情 \(ChinaTime.hhmmss($0))" } ?? ""))
+            if let readError = monitor.readError {
+                chip("存储读取失败", dot: true, dotColor: Sem.down, textColor: Sem.down,
+                     help: readError)
+            }
         }
     }
 
@@ -216,6 +227,12 @@ struct EtfView: View {
 
     /// 当前选中的行：整页 body 只查一次，详情卡与面包屑共用
     private var selectedRow: EtfRow? { rows.first { $0.fund.code == selected } }
+
+    private func ensureSelection() {
+        if selected == nil || !monitor.pool.contains(where: { $0.code == selected }) {
+            selected = (monitor.pool.first { $0.group == .core } ?? monitor.pool.first)?.code
+        }
+    }
 
     /// 点指数卡：选中 → 清单只留该指数并把选中行切到组内第一只；再点同一张 → 回全池。
     private func applyIndex(_ picked: String?) {
@@ -517,7 +534,7 @@ struct EtfView: View {
                 EtfMetricTile(label: "当日涨跌",
                               value: row.quote.map { String(format: "%+.2f%%", $0.pct) } ?? "—",
                               hint: "对比昨收",
-                              valueColor: (row.quote?.pct ?? 0) >= 0 ? Sem.up : Sem.down)
+                              valueColor: Sem.pnl(row.quote?.pct))
                 EtfMetricTile(label: "当日成交额",
                               value: row.quote.map { String(format: "%.1f 亿", $0.amountYuan / 1e8) } ?? "—",
                               hint: "今日累计")
@@ -566,8 +583,17 @@ struct EtfView: View {
     private var today: String { ChinaTime.day() }
     private var feedTaskKey: String { "\(activeDay)-\(feedLimit)" }
 
-    private func reloadFeed() {
-        feedEvents = EtfStore.events(day: activeDay, limit: feedLimit)
+    private func reloadFeed() async {
+        let day = activeDay
+        let limit = feedLimit
+        let result = await Task.detached(priority: .userInitiated) {
+            EtfStore.eventsDetailed(day: day, limit: limit)
+        }.value
+        guard !Task.isCancelled, day == activeDay, limit == feedLimit else { return }
+        feedError = result.error
+        if result.error == nil {
+            feedEvents = result.value
+        }
     }
 
     private func feedCard(height: CGFloat) -> some View {
@@ -608,8 +634,17 @@ struct EtfView: View {
             // 2026-12-16 老板：信号流卡片限高，超出部分在卡内滚动（带触底停顿）
             HoldScrollView(axes: .vertical, holdDistance: 44) {
                 VStack(alignment: .leading, spacing: 0) {
+                if let feedError {
+                    Label("信号流读取失败，当前保留上次成功结果", systemImage: "exclamationmark.triangle.fill")
+                        .font(AppFont.detail)
+                        .foregroundStyle(Sem.down)
+                        .help(feedError)
+                        .padding(.vertical, 8)
+                }
                 if filteredEntries.isEmpty {
-                    Text(feedEvents.isEmpty
+                    Text(feedError != nil
+                         ? "暂无可用历史快照，请稍后重试。"
+                         : feedEvents.isEmpty
                          ? "该交易日尚无记录。开盘后每 \(monitor.settings.sampleSeconds) 秒一轮采样，命中门控的观察才会写入。"
                          : "当前筛选下没有信号。放宽阶段或方向族再试。")
                         .font(AppFont.bodySmall)
@@ -652,7 +687,7 @@ struct EtfView: View {
             Image(systemName: "magnifyingglass").font(AppFont.detailSmall).foregroundStyle(.tertiary)
             TextField("代码或名称", text: $search)
                 .textFieldStyle(.plain)
-                .font(AppFont.detailSmall)
+                .font(AppFont.bodySmall)
                 .frame(width: 84)
         }
         .padding(.horizontal, 9)
@@ -695,12 +730,12 @@ struct EtfView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Text("有记录的交易日")
-                    .font(AppFont.detailSmall.weight(.semibold))
+                    .font(AppFont.detail.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 Text("早期 · 确认 · 全池")
-                    .font(AppFont.micro)
-                    .foregroundStyle(.tertiary)
+                    .font(AppFont.detail)
+                    .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 14)
             .padding(.top, 10)
@@ -722,7 +757,7 @@ struct EtfView: View {
                                     .fixedSize()
                                 Spacer(minLength: 8)
                                 Text(row.detail)
-                                    .font(AppFont.micro)
+                                    .font(AppFont.detail)
                                     .foregroundStyle(.secondary)
                                     .monospacedDigit()
                                     .lineLimit(1)
@@ -754,17 +789,27 @@ struct EtfView: View {
     }
 
     private func loadDayRows() {
-        var days = EtfStore.dates()
-        if !days.contains(today) { days.insert(today, at: 0) }
-        var out: [EtfDayRow] = []
-        for d in days.prefix(60) {
-            let c = EtfStore.dayCounts(day: d)
-            let total = c.early + c.single + c.pool
-            if total == 0, d != today { continue }
-            out.append(EtfDayRow(day: d, title: dayTitle(d),
-                                 detail: "早期 \(c.early) · 确认 \(c.single) · 全池 \(c.pool)"))
+        let currentDay = today
+        Task {
+            let summaries = await Task.detached(priority: .userInitiated) { () -> [EtfDaySummary] in
+                var days = EtfStore.dates()
+                if !days.contains(currentDay) { days.insert(currentDay, at: 0) }
+                var out: [EtfDaySummary] = []
+                for day in days.prefix(60) {
+                    let counts = EtfStore.dayCounts(day: day)
+                    let total = counts.early + counts.single + counts.pool
+                    if total == 0, day != currentDay { continue }
+                    out.append(EtfDaySummary(day: day, early: counts.early,
+                                             single: counts.single, pool: counts.pool))
+                }
+                return out
+            }.value
+            guard !Task.isCancelled else { return }
+            dayRows = summaries.map {
+                EtfDayRow(day: $0.day, title: dayTitle($0.day),
+                          detail: "\($0.early) / \($0.single) / \($0.pool)")
+            }
         }
-        dayRows = out
     }
 
     private func dayTitle(_ day: String) -> String {
@@ -1308,23 +1353,23 @@ private struct EtfRowView: View, Equatable {
 
             numeric(q?.price, format: "%.3f", width: cols.price)
             numeric(q?.pct, format: "%+.2f%%", width: cols.pct,
-                    color: (q?.pct ?? 0) >= 0 ? Sem.up : Sem.down)
+                    color: Sem.pnl(q?.pct))
             numeric(q.map { $0.amountYuan / 1e8 }, format: "%.1f 亿", width: cols.turnover)
             numeric(row.window.ratio, format: "%.2f×", width: cols.ratio,
                     color: ratioPass ? Sem.warn : .primary, bold: hit)
             numeric(row.window.percentile.map { $0 * 100 }, format: "%.0f%%", width: cols.percentile,
                     color: pctHigh ? .primary : .secondary, bold: pctHigh)
             numeric(row.window.returnPct, format: "%+.2f%%", width: cols.ret,
-                    color: (row.window.returnPct ?? 0) >= 0 ? Sem.up : Sem.down)
+                    color: Sem.pnl(row.window.returnPct))
             numeric(row.window.imbalance.map { $0 * 100 }, format: "%+.0f%%", width: cols.imbalance,
-                    color: (row.window.imbalance ?? 0) >= 0 ? Sem.up : Sem.down)
+                    color: Sem.pnl(row.window.imbalance))
             numeric(row.window.netYi, format: "%+.2f 亿", width: cols.net,
-                    color: (row.window.netYi ?? 0) >= 0 ? Sem.up : Sem.down)
+                    color: Sem.pnl(row.window.netYi))
             numeric(row.cumulativeRatio, format: "%.2f×", width: cols.cumulative,
                     color: (row.cumulativeRatio ?? 0) >= settings.volumeRatio ? Sem.warn : .primary)
             // 五档买卖失衡：收盘后盘口为空，显示「—」
             numeric(q?.book?.imbalance.map { $0 * 100 }, format: "%+.0f%%", width: cols.book,
-                    color: (q?.book?.imbalance ?? 0) >= 0 ? Sem.up : Sem.down)
+                    color: Sem.pnl(q?.book?.imbalance))
 
             signalCell
                 .frame(width: cols.signal, alignment: .trailing)

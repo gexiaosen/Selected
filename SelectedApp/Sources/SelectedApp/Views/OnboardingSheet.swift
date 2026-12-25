@@ -95,7 +95,7 @@ struct OnboardingSheet: View {
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("周频 ETF 动量轮动").font(.callout.bold())
-                        Text("每周按收盘信号给出目标持仓，按手里的钱无脑买入或调仓即可")
+                        Text("每周按收盘信号给出目标持仓，核对后再按可用资金同步到自选持仓")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 } icon: {
@@ -103,7 +103,7 @@ struct OnboardingSheet: View {
                 }
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("本地运行 · 数据不出机器").font(.callout.bold())
+                        Text("本地存储 · 无云端账号").font(.callout.bold())
                         Text("行情直连公开数据源，数据保存在本机，无云端依赖")
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -129,7 +129,7 @@ struct OnboardingSheet: View {
     // MARK: 第 2 页 · 每日节奏
 
     private var schedulePage: some View {
-        onboardingPage("每天自动做什么", subtitle: "全部由调度器到点执行，时间可在设置中调整") {
+        onboardingPage("每天自动做什么", subtitle: "全部由调度器到点执行，生效时刻以侧栏「调度任务」为准") {
             VStack(alignment: .leading, spacing: 10) {
                ForEach(Array(Self.timeline.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .top, spacing: 12) {
@@ -165,7 +165,7 @@ struct OnboardingSheet: View {
             VStack(alignment: .leading, spacing: 12) {
                 ruleRow("市场闸门", "沪深300ETF 收盘在 MA120 上方才开闸；否则 100% 国债ETF")
                 Divider()
-                ruleRow("动量排序", "39 只股票 ETF 按 60 日动量排名，取前 3 名等权")
+                ruleRow("动量排序", "动态股票 ETF 池按 60 日动量排名，取前 3 名等权")
                 Divider()
                 ruleRow("波动控仓", "股票仓位 = min(100%, 20% ÷ 近 20 日年化波动)，其余配国债ETF")
                 Divider()

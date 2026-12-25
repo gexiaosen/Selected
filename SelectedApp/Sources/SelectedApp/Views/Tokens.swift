@@ -260,7 +260,8 @@ enum Tok {
     // 规范：空气底不是一块纯灰，是「冷灰 + 冰蓝 + 暖银 + 淡薄荷」四色极淡混合。
     // ⚠ 只画在 `WindowGlass` 的底衬**之上**、玻璃**之下**，且彩度压到肉眼几乎读不出色相 ——
     //   它的作用是让"白"有温度、让白卡能浮起来，不是让界面变彩色。
-    //   任何一档 alpha 上调前先看 `sample-dashboard.png` 的观感，别当成调色盘。
+    //   任何一档 alpha 上调前先看 `sample-dashboard.png` 的历史观感，别当成调色盘。
+    //   该图是旧蓝色版本参考，不是当前版本视觉基线；当前对外预览以 docs/assets/social-preview.png 为准。
     // ⚠ 2026-12-15 老板实机反馈「背景一块一块发绿」：初版 alpha 0.85–0.95 + 半径 0.55×窗宽，
     //   在 1900pt 宽窗里直接把色相铺成色斑。这里一律压到 0.30–0.40，半径收到 0.35×宽 ——
     //   目标是"看不出颜色、只觉得白得不一样"，色相任何一处读得出来就是过头。
@@ -489,17 +490,24 @@ enum AppFont {
 
 // MARK: - 圆角体系（同心）
 //
-// 公式：内圆角 = 外圆角 − 内边距。桌面窗口比手机小一档，外卡取 22（样张口径），
-// 内嵌块 12（14pt 内边距）、小图标井 9（12pt 内边距）。一律 .continuous。
+// 公式：内圆角 = 外圆角 − 实际嵌套距离。外卡 22；Hero 内边距 10，所以指数块为 12。
+// 一律 .continuous；新增嵌套表面必须传真实 inset，不另抄一组相近半径。
 enum Radius {
     /// 内容卡片
     static let card: CGFloat = 22
-    /// 卡内嵌块 / 表格容器
-    static let tile: CGFloat = 12
-    /// 图标井 / 小徽章底
-    static let well: CGFloat = 9
+    /// 标准卡与 Hero 卡的实际内容内边距，由 Card 唯一消费。
+    static let cardInset: CGFloat = 14
+    static let heroInset: CGFloat = 10
+    /// 卡内嵌块 / 表格容器：22 − 10 = 12。
+    static let tile = concentric(outer: card, inset: heroInset)
+    /// 图标井 / 小徽章底：在 12 半径嵌块中再内缩 3。
+    static let well = concentric(outer: tile, inset: 3)
     /// 浮层（搜索面板、提示块）
     static let panel: CGFloat = 16
+
+    static func concentric(outer: CGFloat, inset: CGFloat) -> CGFloat {
+        max(0, outer - inset)
+    }
 }
 
 // MARK: - 弹窗尺寸

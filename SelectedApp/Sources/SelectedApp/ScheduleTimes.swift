@@ -19,12 +19,23 @@ final public class ScheduleTimes {
     /// 调度项（**按时刻升序**，与设置页展示顺序一致）。
     public private(set) var entries: [Entry] = []
 
+    /// 旧版本留下的非出厂时刻。设置页只在有覆盖时显示，避免与侧栏调度清单重复。
+    public var customEntries: [Entry] {
+        entries.filter { entry in
+            guard let task = ScheduleCatalog.task(entry.key) else { return false }
+            return entry.hour != task.hour || entry.minute != task.minute
+        }
+    }
+
     /// 调度项变化回调（Scheduler 重载任务表用）。
     @ObservationIgnored public var onReload: (() -> Void)?
 
     private let defaultsKey = "scheduleTimes"
+    private let defaults: UserDefaults
 
-    private init() {
+    /// 默认参数仅供 `shared` 使用；测试注入独立偏好域，绝不写用户真实设置。
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         load()
     }
 
@@ -34,7 +45,7 @@ final public class ScheduleTimes {
 
     private func load() {
         // 按 key 合并：存量无该 key 的新任务用默认时间；已移除任务的旧键直接跳过。
-        if let raw = UserDefaults.standard.array(forKey: defaultsKey) as? [[String: Any]] {
+        if let raw = defaults.array(forKey: defaultsKey) as? [[String: Any]] {
             var list = Self.defaults
             for d in raw {
                 guard let h = d["hour"] as? Int, let m = d["minute"] as? Int,
@@ -58,7 +69,7 @@ final public class ScheduleTimes {
         let raw: [[String: Any]] = entries.map {
             ["key": $0.key, "label": $0.label, "hour": $0.hour, "minute": $0.minute]
         }
-        UserDefaults.standard.set(raw, forKey: defaultsKey)
+        defaults.set(raw, forKey: defaultsKey)
     }
 
     /// 修改某个任务的时间（**即时生效**：`Scheduler` 每 tick 动态读取）。

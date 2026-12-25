@@ -295,20 +295,20 @@ private struct HotRankChart: View {
         let p = points[idx]
         VStack(alignment: .leading, spacing: 2) {
             Text(p.date)
-                .font(AppFont.micro)
+                .font(AppFont.detail)
                 .foregroundStyle(Tok.labelSecondary)
             Text("排名：第 \(p.rank) 名")
-                .font(AppFont.detailSmall.weight(.semibold))
+                .font(AppFont.bodySmall.weight(.semibold))
                 .foregroundStyle(Tok.label)
             if let d = prevDelta {
                 let text = d > 0 ? "较前一交易日升 \(d) 名"
                     : (d < 0 ? "较前一交易日降 \(abs(d)) 名" : "与前一交易日持平")
                 Text(text)
-                    .font(AppFont.micro)
+                    .font(AppFont.detail)
                     .foregroundStyle(d > 0 ? Sem.up : (d < 0 ? Sem.down : Tok.labelSecondary))
             } else {
                 Text("区间首个交易日")
-                    .font(AppFont.micro)
+                    .font(AppFont.detail)
                     .foregroundStyle(Tok.labelSecondary)
             }
         }

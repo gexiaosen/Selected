@@ -31,11 +31,17 @@ struct AlertEditSheet: View {
     private let store = Store.shared
     @Environment(\.dismiss) private var dismiss
 
-    /// 全球标的（美股 / 美股 ETF / 港股 ETF / 期货）：无涨跌停价，按各自市场时段评估。
-    private var globalInstrument: GlobalInstrument? {
-        GlobalMarketCatalog.instrument(forWatchCode: code)
+    /// 市场归属与提醒评估共用同一路由；`nil` 表示该市场的独立交易时段尚未接入。
+    private var alertMarket: AlertMarket? {
+        AlertMarketResolver.market(forWatchCode: code)
     }
-    private var isGlobal: Bool { globalInstrument != nil }
+    private var supportsLimitRules: Bool { alertMarket == .cn }
+    private var unsupportedMessage: String? {
+        AlertMarketResolver.unsupportedMessage(forWatchCode: code)
+    }
+    private var hasDraftInput: Bool {
+        texts.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
 
     /// 八行的输入文本（多值逗号分隔；涨跌停用 "1" / "" 表示开关）
     @State private var texts: [AlertKind: String]
@@ -63,6 +69,12 @@ struct AlertEditSheet: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    if let unsupportedMessage {
+                        Label(unsupportedMessage, systemImage: "exclamationmark.triangle")
+                            .font(.callout)
+                            .foregroundStyle(Sem.warn)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     ForEach(AlertKind.allCases, id: \.self) { kind in
                         ruleRow(kind)
                     }
@@ -155,8 +167,8 @@ struct AlertEditSheet: View {
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .controlSize(.small)
-                        .disabled(isGlobal)
-                    Text(isGlobal ? "全球标的无涨跌停价，不适用" : kind.placeholder)
+                        .disabled(!supportsLimitRules)
+                    Text(supportsLimitRules ? kind.placeholder : "该市场无涨跌停价，不适用")
                         .font(.caption)
                         .foregroundStyle(Tok.labelSecondary)
                         .lineLimit(1)
@@ -240,14 +252,25 @@ struct AlertEditSheet: View {
                 .frame(width: 140)
                 Spacer(minLength: 0)
             }
-            // 「口径写在界面上」：窗口与交易日 / 市场时段的关系必须让用户看得见
-            Text(isGlobal
-                 ? "全球标的按所在市场时段评估：美股按美东交易时段（开盘 / 尾盘按美东时间），"
-                    + "港股 ETF 按港股时段，期货按北京时间全天；周末不评估，涨跌停提醒不适用"
-                 : "三种时间都只在交易日评估 —— 否则「每日重复」会在周末拿周五收盘价重复提醒")
+            Text(windowExplanation)
                 .font(.caption).foregroundStyle(.secondary)
                 .padding(.leading, 96)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var windowExplanation: String {
+        switch alertMarket {
+        case .us:
+            return "按美东交易时段评估（开盘 / 尾盘也按美东时间）；周末不评估，涨跌停提醒不适用"
+        case .hk:
+            return "按港股 09:30–12:00、13:00–16:00 评估；周末不评估，涨跌停提醒不适用"
+        case .futures:
+            return "期货按北京时间全天评估；周末不评估，涨跌停提醒不适用"
+        case .cn:
+            return "三种时间都只在交易日评估 —— 否则「每日重复」会在周末拿周五收盘价重复提醒"
+        case nil:
+            return "该市场的独立交易时段尚未接入，只能清空已有提醒，不能新增"
         }
     }
 
@@ -263,6 +286,7 @@ struct AlertEditSheet: View {
                 Button("确认") { confirm() }
                     .keyboardShortcut(.defaultAction)
                     .btnPrimary()
+                    .disabled(unsupportedMessage != nil && hasDraftInput)
             }
             Text("提示：多个值可以用英文逗号（,）隔开，中文逗号也认；留空 = 取消该条")
                 .font(.caption).foregroundStyle(.secondary)

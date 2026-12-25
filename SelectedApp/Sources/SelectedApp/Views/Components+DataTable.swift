@@ -20,10 +20,13 @@ enum TableMetrics {
 }
 
 struct TableRule: View {
+    @Environment(\.displayScale) private var displayScale
+
     var body: some View {
         Rectangle()
             .fill(Tok.hairline)
-            .frame(height: 1)
+            // Retina 与非 Retina 都只占一个物理像素，不把 1pt 误当 1px。
+            .frame(height: 1 / displayScale)
     }
 }
 
@@ -153,11 +156,11 @@ struct DataTableColumn: Identifiable {
 /// ⚠ **没有斑马纹，也不给开关**（老板 2026-10-23 看完判"很丑"，护栏 `no_zebra` 钉住）：
 ///   行的分界只由 `TableRule` 那条 1px hairline 给。要加隔行底色得先过他。
 /// 用法：列定义固定宽度 / 弹性宽度；单元格内容由调用方给，数字列自动等宽并右对齐。
-struct SharedDataTable<Row, Cell: View>: View {
+struct SharedDataTable<Row: Identifiable, Cell: View>: View {
     let columns: [DataTableColumn]
     let rows: [Row]
     let cell: (Row, DataTableColumn) -> Cell
-    @State private var hoveredRow: Int?
+    @State private var hoveredRow: Row.ID?
     /// 表宽实测（间隙与回摊都要它）；列宽算法本身在 `ColumnLayout`
     @State private var tableWidth: CGFloat = 0
 
@@ -199,8 +202,8 @@ struct SharedDataTable<Row, Cell: View>: View {
             TableRule()
 
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(rows.indices, id: \.self) { i in
-                    let row = rows[i]
+                // 行身份跟业务 ID 走：排序、筛选或刷新后，悬停和动画不会串到另一行。
+                ForEach(rows) { row in
                     VStack(spacing: 0) {
                         HStack(spacing: L.gap) {
                             ForEach(columns.indices, id: \.self) { j in
@@ -217,12 +220,12 @@ struct SharedDataTable<Row, Cell: View>: View {
                         // ⚠ 行必须与表头一样铺满表宽并靠左摆列：否则列宽总和 < 表宽时，
                         //   外层 VStack 会把行居中 ⇒ 数据整体相对表头右移（2026-12-23 截图确认）。
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(hoveredRow == i ? Tok.row : Color.clear)
+                        .background(hoveredRow == row.id ? Tok.row : Color.clear)
                         .onHover { inside in
-                            if inside { hoveredRow = i }
-                            else if hoveredRow == i { hoveredRow = nil }
+                            if inside { hoveredRow = row.id }
+                            else if hoveredRow == row.id { hoveredRow = nil }
                         }
-                        if i < rows.count - 1 {
+                        if row.id != rows.last?.id {
                             TableRule()
                         }
                     }

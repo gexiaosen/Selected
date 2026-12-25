@@ -240,12 +240,27 @@ struct SidebarTab: View {
     var glyph: SidebarGlyph? = nil
     /// 行高：主窗口 14 页用 30 紧凑行高，设置窗口保持 36
     var rowHeight: CGFloat = 36
+    /// 同一扇窗口共享的选中胶囊命名空间；nil 时保持独立行背景的兼容行为。
+    var selectionNamespace: Namespace.ID? = nil
     let action: () -> Void
 
     @State private var hovering = false
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: 11, style: .continuous)
+    }
+
+    @ViewBuilder
+    private var selectedBackground: some View {
+        let pill = shape
+            .fill(Tok.cardFill)
+            .overlay(shape.strokeBorder(Tok.hairline, lineWidth: 0.5))
+        if let selectionNamespace {
+            // 同一窗口只有一个选中项，共用固定 ID 才能把旧位置与新位置连成一次移动。
+            pill.matchedGeometryEffect(id: "active-sidebar-tab", in: selectionNamespace)
+        } else {
+            pill
+        }
     }
 
     var body: some View {
@@ -281,9 +296,13 @@ struct SidebarTab: View {
             .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .background(isSelected ? Tok.cardFill : (hovering ? Tok.chip : Color.clear), in: shape)
-        .overlay(shape.strokeBorder(isSelected ? Tok.hairline : Color.clear, lineWidth: 0.5))
-
+        .background {
+            if isSelected {
+                selectedBackground
+            } else if hovering {
+                shape.fill(Tok.chip)
+            }
+        }
         .onHover { hovering = $0 }
         .animation(Mot.hover, value: hovering)
     }
@@ -521,8 +540,8 @@ struct Card<Content: View>: View {
 
     private var paddingFor: CGFloat {
         switch prominence {
-        case .hero: return 18
-        case .standard: return 14
+        case .hero: return Radius.heroInset
+        case .standard: return Radius.cardInset
         case .subtle: return 12
         }
     }
@@ -534,7 +553,8 @@ struct Card<Content: View>: View {
 ///
 /// 为什么自绘：系统 `.pickerStyle(.segmented)` 的选中块是系统灰蓝、轨道是实底，
 /// 在"白卡 + 空气底"这套语言里像一块贴上去的塑料片。这里的口径是
-/// **玻璃轨道（ultraThinMaterial + 发丝边）+ 墨色胶囊选中**，与顶栏圆钮、侧栏 pill 同族。
+/// **原生交互玻璃轨道 + 品牌色胶囊选中**，与顶栏圆钮、侧栏 pill 同族。
+/// 玻璃只在这层控制件出现，内容卡仍保持近白不透明。
 ///
 /// ⚠ 只用在这类「互斥、2–5 项、就地切换」的位置；凡是需要键盘全量导航/系统语义的地方
 ///   仍用原生 `Picker`（本组件补了 `.isSelected` 无障碍标记，但不复制 segmented 的全部键位）。
@@ -545,14 +565,19 @@ struct GlassSegmented<T: Hashable>: View {
     /// 原先选中底是"旧的无、新的凭空出现"，切选项时像闪了一下；同一锚点下新旧胶囊
     /// 在同一事务里插拔 → 系统把它当成同一块从旧位置滑到新位置（open-ui 的滑动胶囊）。
     @Namespace private var pill
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(options.indices, id: \.self) { i in
+            ForEach(0..<options.count, id: \.self) { i in
                 let option = options[i]
                 let on = option.value == selection
                 Button {
-                    withAnimation(Mot.expand) { selection = option.value }
+                    if reduceMotion {
+                        selection = option.value
+                    } else {
+                        withAnimation(Mot.expand) { selection = option.value }
+                    }
                 } label: {
                     Text(option.label)
                         .font(AppFont.body.weight(on ? .semibold : .regular))
@@ -560,20 +585,26 @@ struct GlassSegmented<T: Hashable>: View {
                         .lineLimit(1)
                         .padding(.horizontal, 12)
                         .frame(height: 24)
-                        .background {
-                            if on {
-                                Capsule().fill(Sem.brand)
-                                    .matchedGeometryEffect(id: "glassSeg.pill", in: pill)
-                            }
-                        }
+                        .background { selectedPill(isSelected: on) }
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(3)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(Tok.hairline, lineWidth: 0.5))
+        .glassEffect(.regular.interactive(), in: Capsule())
+    }
+
+    @ViewBuilder
+    private func selectedPill(isSelected: Bool) -> some View {
+        if isSelected {
+            if reduceMotion {
+                Capsule().fill(Sem.brand)
+            } else {
+                Capsule().fill(Sem.brand)
+                    .matchedGeometryEffect(id: "glassSeg.pill", in: pill)
+            }
+        }
     }
 }
 
@@ -597,6 +628,71 @@ struct LightBadge: View {
             .foregroundStyle(color)
             .padding(.horizontal, 10).padding(.vertical, 5)
             .background(Tok.tint(color), in: Capsule())
+    }
+}
+
+// MARK: - 可点击数据块 / 报价到达反馈（只用于主动交互，不铺到静态卡片）
+
+/// 可点击指数块：悬浮上移、顶缘提亮、按下轻微回缩；静态内容卡不使用这一档。
+struct ClickableTileButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        BodyView(configuration: configuration)
+    }
+
+    private struct BodyView: View {
+        let configuration: Configuration
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .offset(y: reduceMotion ? 0 : (hovering ? -2 : 0))
+                .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.98 : 1))
+                .overlay {
+                    RoundedRectangle(cornerRadius: Radius.tile, style: .continuous)
+                        .stroke(Tok.rim.opacity(hovering ? 1 : 0), lineWidth: 1)
+                }
+                .motionAware(Mot.hover, value: hovering)
+                .motionAware(Mot.press, value: configuration.isPressed)
+                .onHover { hovering = $0 }
+        }
+    }
+}
+
+private struct QuotePulseModifier: ViewModifier {
+    let value: Double
+    let color: Color
+    let isEnabled: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var flashing = false
+    @State private var flashTask: Task<Void, Never>?
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                RoundedRectangle(cornerRadius: Radius.tile, style: .continuous)
+                    .fill(Tok.tint(color, .chip))
+                    .opacity(flashing ? 1 : 0)
+                    .allowsHitTesting(false)
+            }
+            .motionAware(Mot.value, value: flashing)
+            .onChange(of: value) { oldValue, newValue in
+                guard isEnabled, !reduceMotion, oldValue > 0, newValue > 0 else { return }
+                flashing = true
+                flashTask?.cancel()
+                flashTask = Task {
+                    try? await Task.sleep(for: .milliseconds(220))
+                    guard !Task.isCancelled else { return }
+                    flashing = false
+                }
+            }
+            .onDisappear { flashTask?.cancel() }
+    }
+}
+
+extension View {
+    func quotePulse(value: Double, color: Color, isEnabled: Bool = true) -> some View {
+        modifier(QuotePulseModifier(value: value, color: color, isEnabled: isEnabled))
     }
 }
 
@@ -754,8 +850,8 @@ struct CaliberTip: View {
     var body: some View {
         HStack(spacing: 3) {
             Text("口径")
-                .font(AppFont.detailSmall)
-                .foregroundStyle(Tok.dim)
+                .font(AppFont.detail)
+                .foregroundStyle(.secondary)
             InfoTip(text: text, title: title, width: width)
         }
         // ⚠ `.help` 挂在整行上：鼠标停在「口径」两个字上也能出提示，

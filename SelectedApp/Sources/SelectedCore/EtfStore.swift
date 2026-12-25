@@ -14,6 +14,17 @@ import Foundation
 
 public enum EtfStore {
 
+    /// 关键读取的统一结果：正常零行与读取失败不再共用一个空数组。
+    public struct ReadResult<Value: Sendable>: Sendable {
+        public let value: Value
+        public let error: String?
+
+        public init(value: Value, error: String?) {
+            self.value = value
+            self.error = error
+        }
+    }
+
     public static let settingsKey = "etf_settings"
     /// ⚠ 带版本：2026-12-16 清理掉不可用标的（153 → 86），旧清单不再生效
     public static let poolKey = "etf_pool_v3"
@@ -212,17 +223,24 @@ public enum EtfStore {
 
     /// 某只标的某个交易日的分钟报价（按分钟升序；详情弹窗画逐分钟柱用）
     public static func dayQuotes(symbol: String, day: String) -> [EtfQuote] {
+        dayQuotesDetailed(symbol: symbol, day: day).value
+    }
+
+    public static func dayQuotesDetailed(symbol: String, day: String) -> ReadResult<[EtfQuote]> {
         ensureTables()
-        let rows = reader.query(
+        let result = reader.queryDetailed(
             "SELECT payload FROM etf_quotes WHERE symbol=? AND minute LIKE ? ORDER BY minute",
             [symbol, day + "%"])
+        guard result.error == nil else {
+            return ReadResult(value: [], error: result.error)
+        }
         var out: [EtfQuote] = []
-        for row in rows {
+        for row in result.rows {
             guard let text = row["payload"] as? String, let data = text.data(using: .utf8),
                   let q = try? decoder.decode(EtfQuote.self, from: data) else { continue }
             out.append(q)
         }
-        return out
+        return ReadResult(value: out, error: nil)
     }
 
     public static func baseline(symbol: String) -> EtfBaseline? {
@@ -317,17 +335,25 @@ public enum EtfStore {
     }
 
     public static func events(day: String, limit: Int = 200, offset: Int = 0) -> [Event] {
+        eventsDetailed(day: day, limit: limit, offset: offset).value
+    }
+
+    public static func eventsDetailed(day: String, limit: Int = 200, offset: Int = 0) -> ReadResult<[Event]> {
         ensureTables()
-        let rows = reader.query(
+        let result = reader.queryDetailed(
             "SELECT id, ts, day, kind, symbol, payload FROM etf_events WHERE day=? ORDER BY ts DESC LIMIT ? OFFSET ?",
             [day, limit, offset])
-        return rows.compactMap { row in
+        guard result.error == nil else {
+            return ReadResult(value: [], error: result.error)
+        }
+        let events = result.rows.compactMap { row -> Event? in
             guard let id = row["id"] as? Int, let ts = row["ts"] as? Double,
                   let day = row["day"] as? String, let kind = row["kind"] as? String,
                   let symbol = row["symbol"] as? String, let payload = row["payload"] as? String else { return nil }
             return Event(id: id, ts: Date(timeIntervalSince1970: ts), day: day,
                          kind: kind, symbol: symbol, payload: payload)
         }
+        return ReadResult(value: events, error: nil)
     }
 
     public static func dates() -> [String] {
@@ -426,5 +452,9 @@ private final class EtfReader: @unchecked Sendable {
 
     func query(_ sql: String, _ params: [Any?] = []) -> [[String: Any]] {
         conn.queryRows(sql, params)
+    }
+
+    func queryDetailed(_ sql: String, _ params: [Any?] = []) -> ReadOnlyQueryResult {
+        conn.queryRowsDetailed(sql, params)
     }
 }

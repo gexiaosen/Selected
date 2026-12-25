@@ -2,6 +2,113 @@ import Foundation
 import Observation
 import SelectedCore
 
+private struct EtfSignalPrevious: Sendable {
+    let at: Date
+    let rulesHash: String
+    let activities: [EtfObservation]
+
+    nonisolated init(_ value: EtfEvaluation, rulesHash: String) {
+        at = value.at
+        self.rulesHash = rulesHash
+        activities = value.activities
+    }
+
+    nonisolated init(_ value: EtfStore.LastEvaluation) {
+        at = value.at
+        rulesHash = value.rulesHash
+        activities = value.activities
+    }
+}
+
+private struct EtfConfigSnapshot: Sendable {
+    let settings: EtfSettings
+    let pool: [EtfFund]
+    let baselines: [String: EtfBaseline]
+    let feed: EtfFeedSnapshot
+    let evaluation: EtfEvaluation?
+    let previous: EtfSignalPrevious?
+    let rulesHash: String
+}
+
+private struct EtfFeedSnapshot: Sendable {
+    let day: String
+    let events: [EtfStore.Event]
+    let early: Int
+    let single: Int
+    let pool: Int
+    let error: String?
+}
+
+private struct EtfTickSnapshot: Sendable {
+    let accepted: [EtfQuote]
+    let history: [String: [EtfQuote]]
+    let evaluation: EtfEvaluation
+    let rulesHash: String
+}
+
+private struct EtfPendingEvent: Sendable {
+    let kind: String
+    let symbol: String
+    let payload: String
+    let at: Date
+}
+
+nonisolated private func loadEtfFeed(day: String) -> EtfFeedSnapshot {
+    let result = EtfStore.eventsDetailed(day: day, limit: 300)
+    let counts = EtfStore.dayCounts(day: day)
+    return EtfFeedSnapshot(day: day, events: result.value,
+                           early: counts.early, single: counts.single, pool: counts.pool,
+                           error: result.error)
+}
+
+nonisolated private func loadEtfConfig(previous: EtfSignalPrevious?, currentEvaluation: EtfEvaluation?,
+                           day: String) -> EtfConfigSnapshot {
+    EtfStore.ensureTables()
+    let settings = EtfStore.settings()
+    let pool = EtfStore.pool()
+    let baselines = EtfStore.baselines()
+    let feed = loadEtfFeed(day: day)
+    var evaluation = currentEvaluation
+    if evaluation == nil {
+        let latest = EtfStore.latestQuotes()
+        if !latest.isEmpty {
+            evaluation = EtfRules.evaluate(pool: pool, quotes: latest, histories: [:],
+                                           baselines: baselines, settings: settings, now: Date())
+        }
+    }
+    let restored = previous ?? EtfStore.lastEvaluation().map(EtfSignalPrevious.init)
+    return EtfConfigSnapshot(settings: settings, pool: pool, baselines: baselines,
+                             feed: feed, evaluation: evaluation, previous: restored,
+                             rulesHash: EtfStore.rulesHash(settings: settings, pool: pool))
+}
+
+nonisolated private func computeEtfTick(funds: [EtfFund], quotes: [String: EtfQuote],
+                            history: [String: [EtfQuote]], baselines: [String: EtfBaseline],
+                            settings: EtfSettings, now: Date) -> EtfTickSnapshot {
+    var nextHistory = history
+    let accepted = quotes.values.filter { q in
+        guard q.ts != .distantPast else { return false }
+        if q.ts.timeIntervalSince(now) > 30 { return false }
+        if let last = nextHistory[q.symbol]?.last, q.ts < last.ts { return false }
+        return true
+    }
+    for q in accepted {
+        var list = nextHistory[q.symbol] ?? []
+        list.append(q)
+        let cutoff = now.addingTimeInterval(-20 * 60)
+        if let last = list.last {
+            let sessionStart = EtfClock.sessionStart(forMinute: last.minuteOfDay)
+            list = list.filter { $0.ts >= cutoff && $0.ts <= now && $0.minuteOfDay >= sessionStart }
+        }
+        nextHistory[q.symbol] = list
+    }
+    let current = Dictionary(uniqueKeysWithValues: accepted.map { ($0.symbol, $0) })
+    let evaluation = EtfRules.evaluate(pool: funds, quotes: current, histories: nextHistory,
+                                       baselines: baselines, settings: settings, now: now)
+    return EtfTickSnapshot(accepted: accepted, history: nextHistory, evaluation: evaluation,
+                           rulesHash: EtfStore.rulesHash(settings: settings, pool: funds))
+}
+
 /// ETF 异动监控的**采样与判定循环**（App 层，常驻）。
 ///
 /// ## 节奏
@@ -32,6 +139,8 @@ final class EtfMonitor {
     var baselines: [String: EtfBaseline] = [:]
     var lastQuoteAt: Date?
     var warnings: [String] = []
+    /// 事件库读取失败；正常零行时保持 nil。
+    var readError: String?
     var baselineLoading = false
     var dayEvents: [EtfStore.Event] = []
     var dayCounts: (early: Int, single: Int, pool: Int) = (0, 0, 0)
@@ -55,7 +164,12 @@ final class EtfMonitor {
     private var poolConfirm = 0
     private var poolRecorded = false
     private var lastBaselineAttempt: Date?
-
+    private var persistedPrevious: EtfSignalPrevious?
+    private var lastEvaluationHash = ""
+    private var feedLoading = false
+    private var reloadTask: Task<Void, Never>?
+    private var signalWriteTask: Task<Void, Never>?
+    private var configGeneration = 0
     /// 采样间隔：与自选轮询同一节奏（老板 2026-12-14 拍板 5 秒）。
     static let tickSeconds: TimeInterval = 5
 
@@ -63,9 +177,6 @@ final class EtfMonitor {
 
     func start() {
         guard loop == nil else { return }
-        EtfStore.ensureTables()
-        reloadConfig()
-        loaded = true
         // 基线抓取推迟 15 秒：启动瞬间已有自选/板块/看板三路请求，30 只 ETF 的
         // 5 分钟 K（10 批 × 3 并发）挤在一起会互相拖慢首屏。
         Task { [weak self] in
@@ -73,6 +184,9 @@ final class EtfMonitor {
             self?.refreshBaselines(force: false)
         }
         loop = Task { [weak self] in
+            await self?.reloadConfig()
+            guard !Task.isCancelled else { return }
+            self?.loaded = true
             while !Task.isCancelled {
                 await self?.tick()
                 guard !Task.isCancelled else { break }
@@ -84,24 +198,39 @@ final class EtfMonitor {
     func stop() {
         loop?.cancel()
         loop = nil
+        reloadTask?.cancel()
+        reloadTask = nil
+        signalWriteTask?.cancel()
+        signalWriteTask = nil
     }
 
-    /// 从库重载设置与清单（页面改完参数时调用）
-    func reloadConfig() {
-        settings = EtfStore.settings()
-        pool = EtfStore.pool()
-        baselines = EtfStore.baselines()
-        dayEvents = EtfStore.events(day: eventsDay)
-        dayCounts = EtfStore.dayCounts(day: eventsDay)
-        // 没有本轮评估时（启动即收盘、或刚装好），把库里最近一次行情摆出来：
-        // 表里有价格可看，窗口会如实标「行情延迟」，比整页空着更接近现场。
-        if evaluation == nil {
-            let latest = EtfStore.latestQuotes()
-            if !latest.isEmpty {
-                evaluation = EtfRules.evaluate(pool: pool, quotes: latest, histories: [:],
-                                               baselines: baselines, settings: settings,
-                                               now: Date())
-            }
+    /// 从库重载设置与清单。数据库读取、JSON 解码和首次评估都在后台完成。
+    func reloadConfig() async {
+        configGeneration += 1
+        let generation = configGeneration
+        let day = eventsDay
+        let previous = persistedPrevious ?? evaluation.map {
+            EtfSignalPrevious($0, rulesHash: lastEvaluationHash)
+        }
+        let current = evaluation
+        let snapshot = await Task.detached(priority: .userInitiated) {
+            loadEtfConfig(previous: previous, currentEvaluation: current, day: day)
+        }.value
+        guard generation == configGeneration, !Task.isCancelled else { return }
+        settings = snapshot.settings
+        pool = snapshot.pool
+        baselines = snapshot.baselines
+        evaluation = snapshot.evaluation
+        persistedPrevious = snapshot.previous
+        lastEvaluationHash = snapshot.rulesHash
+        applyFeed(snapshot.feed)
+    }
+
+    /// 非 async 页面入口；快速连续保存只保留最后一次重载。
+    func scheduleReload() {
+        reloadTask?.cancel()
+        reloadTask = Task { [weak self] in
+            await self?.reloadConfig()
         }
     }
 
@@ -120,6 +249,7 @@ final class EtfMonitor {
         defer { ticking = false }
 
         let now = Date()
+        let generation = configGeneration
         let session = EtfClock.session(now: now, holidays: settings.holidays)
         let force = forceOnce
         forceOnce = false
@@ -146,25 +276,22 @@ final class EtfMonitor {
         let outcome = await EtfQuoteSource.fetch(funds)
         warnings = outcome.warnings
 
-        // 拒绝未来行情与时间倒退（同一 symbol 的逐笔必须单调）
-        let accepted = outcome.quotes.values.filter { q in
-            guard q.ts != .distantPast else { return false }
-            if q.ts.timeIntervalSince(now) > 30 { return false }
-            if let last = history[q.symbol]?.last, q.ts < last.ts { return false }
-            return true
+        // 逐笔校验、窗口整理和规则评估统一在后台执行；主 Actor 只发布结果。
+        let historySnapshot = history
+        let baselineSnapshot = baselines
+        let settingsSnapshot = settings
+        let quotesSnapshot = outcome.quotes
+        let computed = await Task.detached(priority: .userInitiated) {
+            computeEtfTick(funds: funds, quotes: quotesSnapshot, history: historySnapshot,
+                           baselines: baselineSnapshot, settings: settingsSnapshot, now: now)
+        }.value
+        guard generation == configGeneration, !Task.isCancelled else {
+            refreshing = false
+            return
         }
+        let accepted = computed.accepted
+        history = computed.history
         if !accepted.isEmpty {
-            for q in accepted {
-                var list = history[q.symbol] ?? []
-                list.append(q)
-                // 只留当前交易时段内、最近 20 分钟的逐笔
-                let cutoff = now.addingTimeInterval(-20 * 60)
-                if let last = list.last {
-                    let sessionStart = EtfClock.sessionStart(forMinute: last.minuteOfDay)
-                    list = list.filter { $0.ts >= cutoff && $0.ts <= now && $0.minuteOfDay >= sessionStart }
-                }
-                history[q.symbol] = list
-            }
             lastQuoteAt = accepted.map(\.ts).max()
             // 落库（后台串行；不挡界面）
             let snapshot = Array(accepted)
@@ -180,23 +307,25 @@ final class EtfMonitor {
             }
         }
 
-        // 评估：只用本轮取到的行情 + 已落库的基线
-        let quotes = Dictionary(uniqueKeysWithValues: accepted.map { ($0.symbol, $0) })
-        let ev = EtfRules.evaluate(pool: funds, quotes: quotes, histories: history,
-                                   baselines: baselines, settings: settings, now: now)
+        let ev = computed.evaluation
+        let previous = persistedPrevious ?? evaluation.map {
+            EtfSignalPrevious($0, rulesHash: lastEvaluationHash)
+        }
+        persistedPrevious = nil
         evaluation = ev
+        lastEvaluationHash = computed.rulesHash
         refreshing = false
 
-        handleSignal(ev, now: now)
+        handleSignal(ev, previous: previous, hash: computed.rulesHash, now: now)
         refreshEventFeed(now: now)
         maybeRefreshBaselines(now: now)
     }
 
     // MARK: - 信号落库与通知
 
-    private func handleSignal(_ ev: EtfEvaluation, now: Date) {
-        let hash = EtfStore.rulesHash(settings: settings, pool: pool)
-        let previous = EtfStore.lastEvaluation()
+    private func handleSignal(_ ev: EtfEvaluation, previous: EtfSignalPrevious?,
+                              hash: String, now: Date) {
+        var pendingEvents: [EtfPendingEvent] = []
         let sameRules = previous?.rulesHash == hash
             && (previous.map { now.timeIntervalSince($0.at) < 120 } ?? false)
 
@@ -209,7 +338,8 @@ final class EtfMonitor {
             .map { "\($0.symbol)|\($0.family)|\(minuteKey($0.end))" })
         // 当日事件只在**本轮开头读一次**：早期预警可能一次命中 10 只以上，
         // 逐条回库查冷却会把一次 tick 变成几十次小查询。
-        let todayEvents = EtfStore.events(day: ChinaTime.day(now), limit: 300)
+        let today = ChinaTime.day(now)
+        let todayEvents = eventsDay == today ? dayEvents : []
         var notifiedSingles = 0
         for hit in confirmedActivities where hit.confirmed {
             guard notifiedSingles < settings.notifyMaxSingle else { break }
@@ -218,7 +348,9 @@ final class EtfMonitor {
             // 冷却：同标的同方向族 10 分钟内只报一次
             guard !hasRecent(todayEvents, kind: "single", symbol: hit.symbol,
                              family: hit.family, minutes: settings.cooldownMinutes, now: now) else { continue }
-            recordJSON(kind: "single", symbol: hit.symbol, value: hit, at: hit.end)
+            if let event = makeJSONEvent(kind: "single", symbol: hit.symbol, value: hit, at: hit.end) {
+                pendingEvents.append(event)
+            }
             notifiedSingles += 1
             notify(title: "ETF 异动 · \(hit.name)",
                    body: "\(hit.label)：\(String(format: "窗口 %.2f 亿、同时段 %.2f 倍、价格 %+.2f%%", hit.amountYi, hit.ratio, hit.returnPct))",
@@ -238,7 +370,9 @@ final class EtfMonitor {
             guard !hasRecent(todayEvents, kind: "early", symbol: hit.symbol,
                              family: nil, minutes: settings.earlyDedupMinutes, minuteStamp: minuteKey(hit.end),
                              now: now) else { continue }
-            recordJSON(kind: "early", symbol: hit.symbol, value: hit, at: hit.end)
+            if let event = makeJSONEvent(kind: "early", symbol: hit.symbol, value: hit, at: hit.end) {
+                pendingEvents.append(event)
+            }
             notifiedEarly += 1
             notify(title: "ETF 早期预警 · \(hit.name)",
                    body: "\(hit.label)：\(String(format: "%.2f 亿、同时段 %.2f 倍、价格 %+.2f%%", hit.amountYi, hit.ratio, hit.returnPct))",
@@ -261,7 +395,7 @@ final class EtfMonitor {
             if poolConfirm >= settings.confirmMinutes, !poolRecorded {
                 poolRecorded = true
                 let payload = poolPayload(ev)
-                recordJSONString(kind: "pool", symbol: "", payload: payload, at: ev.at)
+                pendingEvents.append(EtfPendingEvent(kind: "pool", symbol: "", payload: payload, at: ev.at))
                 notify(title: "ETF 全池 · \(ev.candidate.label)",
                        body: ev.reasons.prefix(2).joined(separator: "；"),
                        id: "etf-pool-\(ev.candidate.rawValue)-\(minuteKey(ev.at))")
@@ -272,8 +406,8 @@ final class EtfMonitor {
             poolRecorded = false
         }
 
-        EtfStore.saveLastEvaluation(at: now, candidate: ev.candidate, rulesHash: hash,
-                                    activities: confirmedActivities)
+        persistSignal(events: pendingEvents, at: now, candidate: ev.candidate,
+                      rulesHash: hash, activities: confirmedActivities, feedDay: today)
         // 页面拿到的是确认后的计数
         evaluation?.activities = confirmedActivities
     }
@@ -282,14 +416,32 @@ final class EtfMonitor {
         String(ChinaTime.stamp(date).prefix(16))
     }
 
-    private func recordJSON<T: Encodable>(kind: String, symbol: String, value: T, at date: Date) {
+    private func makeJSONEvent<T: Encodable>(kind: String, symbol: String,
+                                             value: T, at date: Date) -> EtfPendingEvent? {
         guard let data = try? JSONEncoder().encode(value),
-              let text = String(data: data, encoding: .utf8) else { return }
-        EtfStore.recordEvent(kind: kind, symbol: symbol, payload: text, at: date)
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        return EtfPendingEvent(kind: kind, symbol: symbol, payload: text, at: date)
     }
 
-    private func recordJSONString(kind: String, symbol: String, payload: String, at date: Date) {
-        EtfStore.recordEvent(kind: kind, symbol: symbol, payload: payload, at: date)
+    private func persistSignal(events: [EtfPendingEvent], at: Date, candidate: EtfDirection,
+                               rulesHash: String, activities: [EtfObservation], feedDay: String) {
+        let previous = signalWriteTask
+        signalWriteTask = Task { [weak self] in
+            await previous?.value
+            let feed = await Task.detached(priority: .utility) { () -> EtfFeedSnapshot? in
+                EtfStore.saveLastEvaluation(at: at, candidate: candidate,
+                                            rulesHash: rulesHash, activities: activities)
+                for event in events {
+                    EtfStore.recordEvent(kind: event.kind, symbol: event.symbol,
+                                         payload: event.payload, at: event.at)
+                }
+                return events.isEmpty ? nil : loadEtfFeed(day: feedDay)
+            }.value
+            guard !Task.isCancelled else { return }
+            if let feed {
+                self?.applyFeed(feed)
+            }
+        }
     }
 
     private func poolPayload(_ ev: EtfEvaluation) -> String {
@@ -340,10 +492,28 @@ final class EtfMonitor {
         if day != eventsDay {
             eventsDay = day
             dayEvents = []
+            readError = nil
         }
-        dayEvents = EtfStore.events(day: day, limit: 200)
-        dayCounts = EtfStore.dayCounts(day: day)
-        eventsRefreshedAt = now
+        guard !feedLoading else { return }
+        feedLoading = true
+        Task { [weak self] in
+            let feed = await Task.detached(priority: .utility) {
+                loadEtfFeed(day: day)
+            }.value
+            self?.feedLoading = false
+            self?.applyFeed(feed)
+        }
+    }
+
+    private func applyFeed(_ feed: EtfFeedSnapshot) {
+        guard feed.day == eventsDay else { return }
+        readError = feed.error
+        // 读取失败时保留上一份快照，绝不把故障画成「今日无信号」。
+        if feed.error == nil {
+            dayEvents = feed.events
+            dayCounts = (feed.early, feed.single, feed.pool)
+        }
+        eventsRefreshedAt = Date()
     }
 
     // MARK: - 基线维护
@@ -375,7 +545,9 @@ final class EtfMonitor {
                     }
                     for await (symbol, baseline) in group {
                         if let baseline {
-                            EtfStore.saveBaseline(baseline)
+                            await Task.detached(priority: .utility) {
+                                EtfStore.saveBaseline(baseline)
+                            }.value
                             await MainActor.run { self?.baselines[symbol] = baseline }
                         } else {
                             errors.append(symbol)

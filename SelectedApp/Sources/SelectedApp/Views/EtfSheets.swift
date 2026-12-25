@@ -134,9 +134,15 @@ struct EtfPoolSheet: View {
     }
 
     private func persist() {
-        EtfStore.savePool(funds)
-        monitor.reloadConfig()
-        monitor.refreshBaselines(force: false)
+        let snapshot = funds
+        Task {
+            await Task.detached(priority: .userInitiated) {
+                EtfStore.savePool(snapshot)
+            }.value
+            guard !Task.isCancelled else { return }
+            await monitor.reloadConfig()
+            monitor.refreshBaselines(force: false)
+        }
     }
 
     private func add() {

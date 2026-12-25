@@ -9,7 +9,7 @@
 #
 # 用法（两种）：
 #   ./Scripts/upload-signing-cert.sh
-#       直接从登录钥匙串导出 Apple Development 身份，不需要图形界面。
+#       直接从登录钥匙串导出 Developer ID Application 身份，不需要图形界面。
 #       macOS 26 的「钥匙串访问」藏在 /System/Library/CoreServices/Applications，
 #       界面还常是半残的（窗口开在屏幕外、列表加载不出来），这条路更省事。
 #
@@ -30,7 +30,7 @@ if [ -x /opt/homebrew/bin/openssl ]; then
 fi
 
 REPO_SLUG="${SELECTED_REPO:-gexiaosen/Selected}"
-SIGNING_CN="${SELECTED_SIGNING_CN:-Apple Development: }"
+SIGNING_CN="${SELECTED_SIGNING_CN:-Developer ID Application: }"
 
 die() { echo "✗ $*" >&2; exit 1; }
 
@@ -80,8 +80,9 @@ echo
 echo "✓ 已写入："
 gh secret list --repo "$REPO_SLUG" | grep -E "SELECTED_SIGNING_CERT" || true
 echo
-echo "下一步：打 tag 发一版，CI 会用这个身份签名（工作流里专门有一步核对 DR，"
-echo "        签成 ad-hoc 会直接失败，不会静默退回）。"
+echo "下一步：配置 SELECTED_NOTARIZATION_APPLE_ID / SELECTED_NOTARIZATION_PASSWORD /"
+echo "        SELECTED_NOTARIZATION_TEAM_ID，然后打 tag；CI 会核对 Developer ID、"
+echo "        完成 App 与 DMG 公证，任何一步失败都不会创建 Release。"
 echo "  · 换身份那一次，文件夹权限与钥匙串授权会**再问一轮**，点「始终允许」；"
 echo "  · 之后任何版本都不再问。"
-echo "  · 证书一年到期：过期后新签的包身份又变了，重跑本脚本上传新证书即可。"
+echo "  · 证书到期前重跑本脚本上传新证书；公证密码使用 Apple ID 的 App 专用密码。"

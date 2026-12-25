@@ -34,6 +34,7 @@
 
 - **单窗口策略**：关闭主窗口等于最小化，不销毁；菜单栏常驻和调度不能因为关窗而停。
 - **信息密度优先**：表格、分组和参数编辑都以一屏内可扫读为目标，不追求移动端式留白。
+- **品牌资产以当前 AppIcon 与 `docs/assets/social-preview.png` 为准**：`docs/design/` 的旧蓝色样张只作历史参考，不代表当前版本视觉基线。
 
 ## 功能吸收（爱盯盘）
 
@@ -47,7 +48,7 @@
 ## 分发
 
 - **仅 macOS 26+、Apple Silicon**：换取删除旧系统分支和统一工具链，代价是放弃 Intel 与旧系统用户。
-- **DMG + Sparkle 自动更新**：更新包用 EdDSA 签名校验，不依赖 Apple Developer ID；应用本身未公证，首次打开需右键确认。
+- **DMG + Sparkle 自动更新**：正式 Release 必须通过 Developer ID Application 签名、App 与 DMG 苹果公证及 stapler 校验；Sparkle EdDSA 另负责更新包完整性。本机 dev 包仍可 ad-hoc，不得进入 Release。
 - **tag 触发发布**：只有 `v*.*.*` tag 才出包，普通提交只跑回归，避免 Release 列表被日常构建污染。
 
 ## 边界

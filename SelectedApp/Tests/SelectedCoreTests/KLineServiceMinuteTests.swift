@@ -49,6 +49,18 @@ final class KLineServiceMinuteTests: XCTestCase {
         XCTAssertEqual(points.map(\.amount), [68683720, 164351870, 204532397])
     }
 
+    func testMinutePointEqualitySkipsIdenticalPollingSnapshots() {
+        let first = MinutePoint(time: "09:30", price: 10.2, volume: 100,
+                                amount: 1020, avgPrice: 10.1, date: nil)
+        let same = MinutePoint(time: "09:30", price: 10.2, volume: 100,
+                               amount: 1020, avgPrice: 10.1, date: nil)
+        let changed = MinutePoint(time: "09:30", price: 10.3, volume: 120,
+                                  amount: 1230, avgPrice: 10.1, date: nil)
+        XCTAssertEqual(first, same)
+        XCTAssertEqual([first], [same], "相同轮询快照应可直接比较并跳过 UI 发布")
+        XCTAssertNotEqual(first, changed)
+    }
+
     func testEastmoneyMinuteURLUsesMarketPrefixAndSkipsHK() {
         XCTAssertTrue(KLineService.eastmoneyMinuteURL(fullCode: "sh600519")?
             .contains("secid=1.600519") == true)

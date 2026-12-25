@@ -178,22 +178,22 @@ struct GlobalStockDetailSheet: View {
             }
             if let at = detail?.updatedAt {
                 Text("行情时间 \(Self.timeFormatter.string(from: at))（北京时间）· 延迟行情")
-                    .font(AppFont.detailSmall)
+                    .font(AppFont.detail)
                     .foregroundStyle(Tok.labelSecondary)
             } else if quoteLoading, quote == nil {
                 HStack(spacing: 6) {
                     ThinkingDot(design: .connecting, diameter: 14)
                     Text("正在获取全球行情…")
-                        .font(AppFont.detailSmall)
+                        .font(AppFont.detail)
                         .foregroundStyle(Tok.labelSecondary)
                 }
             } else if quoteFailed, quote == nil, liveQuote == nil {
                 Text("行情未取到，点右上角刷新重试")
-                    .font(AppFont.detailSmall)
+                    .font(AppFont.detail)
                     .foregroundStyle(Tok.labelSecondary)
             } else {
                 Text("延迟行情 · 无涨跌停价")
-                    .font(AppFont.detailSmall)
+                    .font(AppFont.detail)
                     .foregroundStyle(Tok.labelSecondary)
             }
         }
@@ -325,7 +325,7 @@ struct GlobalStockDetailSheet: View {
     private var footer: some View {
         HStack(spacing: 8) {
             Text("全球行情延迟展示，不参与 A 股评分与大盘灯；可在自选列表中设置提醒")
-                .font(AppFont.detailSmall)
+                .font(AppFont.detail)
                 .foregroundStyle(Tok.labelSecondary)
                 .lineLimit(1)
             Spacer(minLength: 8)

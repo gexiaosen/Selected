@@ -77,4 +77,18 @@ final class QueryRowsDecodeTests: XCTestCase {
         // 表不存在 → prepare 失败：必须 `false` 而不是崩（与"真的没有行"同形，靠日志分辨）
         XCTAssertFalse(conn.hasRows("SELECT x FROM no_such_table"))
     }
+
+    func testDetailedReadDistinguishesNormalEmptyFromQueryFailure() throws {
+        let (dir, label) = try makeFixtureDB()
+        let conn = ReadOnlyConnection(label: label, pathProvider: { dir })
+        defer { conn.close() }
+
+        let empty = conn.queryRowsDetailed("SELECT id FROM t WHERE id = 999", [])
+        XCTAssertTrue(empty.rows.isEmpty)
+        XCTAssertNil(empty.error, "正常零行不是故障")
+
+        let failed = conn.queryRowsDetailed("SELECT x FROM no_such_table", [])
+        XCTAssertTrue(failed.rows.isEmpty)
+        XCTAssertNotNil(failed.error, "prepare 失败必须作为错误返回，不能伪装成空数据")
+    }
 }

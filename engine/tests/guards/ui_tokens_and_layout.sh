@@ -158,8 +158,16 @@ elif ! grep -q "refPrice = p.price" "$CHART_SRC"; then
 elif grep -nE "open: p\.price, close: p\.price" "$CHART_SRC" | strip_comments | grep -c . >/dev/null; then
     echo "❌ minute_volume_open  分时的 open 又写成现价（open == close ⇒ 成交量柱全红）"
     FAILED+=("minute_volume_open")
+elif [ ! -f "$SRC_VIEWS/StockDetailSheet+Load.swift" ] \
+     || ! grep -q 'if minute != res.points { minute = res.points }' "$SRC_VIEWS/StockDetailSheet+Load.swift" \
+     || [ "$(grep -c 'if quote != q { quote = q }' "$SRC_VIEWS/StockDetailSheet+Load.swift")" -lt 2 ]; then
+    echo "❌ minute_volume_open  分时轮询不再抑制相同快照（无变化也会重算详情与 240 槽）"
+    FAILED+=("minute_volume_open")
+elif ! grep -q 'public struct MinutePoint: Equatable, Sendable' "$SRC_CORE/KLineService.swift"; then
+    echo "❌ minute_volume_open  MinutePoint 失去 Equatable，分时快照无法做值比较"
+    FAILED+=("minute_volume_open")
 else
-    echo "✅ minute_volume_open  分时成交量柱按「相对上一分钟/昨收」着色（open 不再写成现价）"
+    echo "✅ minute_volume_open  分时着色正确，且相同行情/分时快照不重复发布"
 fi
 
 # 静态护栏：涨跌数字**恒带 `+/-`**（设计文档 D2-5，"现状已对，不许回退"那类）。
@@ -366,6 +374,18 @@ if [ -z "$motion_fail" ]; then
         motion_fail="motionAwareTransition 丢了 reduceMotion 判断（同上）"
     fi
 fi
+# ②b GlassSegmented 是事务级 withAnimation + matchedGeometryEffect，包不进 motionAware；
+#    必须同时钉住「不启动动画」和「停用几何锚点」，否则减弱动态下仍会滑胶囊。
+if [ -z "$motion_fail" ]; then
+    if ! grep -Fq 'if reduceMotion {' "$motion_impl" || \
+       ! grep -Fq 'selection = option.value' "$motion_impl"; then
+        motion_fail="GlassSegmented 的 withAnimation 丢了 reduceMotion 分支"
+    elif ! awk '/private func selectedPill/{f=1} f{print}' "$motion_impl" | grep -c 'if reduceMotion {' >/dev/null; then
+        motion_fail="GlassSegmented 的 selectedPill 未提供减弱动态分支"
+    elif ! grep -Fq 'matchedGeometryEffect(id: "glassSeg.pill", in: pill)' "$motion_impl"; then
+        motion_fail="GlassSegmented 的正常动态分支丢了滑动几何锚点"
+    fi
+fi
 # ③ 时长口径：曲线 + duration 的字面量只许出现在 Components.swift 的 `Mot` 定义里
 #    （2026-10-28 收口：此前 20 个调用点各写各的，6 个互不相干的值散在 7 个文件，
 #    "整体利落一点"要逐处找、新增动效没人知道该填几秒 —— 和表格列宽三套算法同病）。
@@ -506,6 +526,7 @@ fi
 # ⚠ 正向断言：在册的表格页必须**真的引用** `TableMetrics` / `SharedDataTable` ——
 #   只有定义、没人引用 = 这套 token 已经名存实亡，护栏自己也空转。加表格页就往外加名字（只准变长）。
 _DT="$SRC_VIEWS/Components+DataTable.swift"
+_FIT="$SRC_VIEWS/Components+PageControls.swift"
 _TABLE_PAGES="BoardView IndicatorScreenerView"
 if [ ! -f "$_DT" ]; then
     echo "❌ table_geometry  找不到 ${_DT}（路径漂了 → 护栏会静默失效）"
@@ -550,8 +571,20 @@ else
         echo "❌ table_geometry  有表格页脱离了共享几何（定义了没人用 = 这套 token 名存实亡）："
         printf '%s' "$_TG_ORPHAN" | sed 's/^/     /'
         FAILED+=("table_geometry")
+    elif [ ! -f "$_FIT" ] || ! grep -q 'private struct FitScrollContentLayout: Layout' "$_FIT" \
+         || grep -q '@State private var naturalH' "$_FIT" \
+         || grep -q 'offset(x: -9999, y: -9999)' "$_FIT"; then
+        echo "❌ table_geometry  FitScrollView 不再是单视图树 Layout，离屏双份测量已回潮"
+        FAILED+=("table_geometry")
+    elif ! grep -q 'struct SharedDataTable<Row: Identifiable' "$_DT" \
+         || ! grep -q 'ForEach(rows)' "$_DT" \
+         || grep -q 'ForEach(rows.indices' "$_DT" \
+         || ! grep -Fq '@Environment(\.displayScale)' "$_DT" \
+         || ! grep -q 'frame(height: 1 / displayScale)' "$_DT"; then
+        echo "❌ table_geometry  表格行身份退回数组下标，或分隔线不再按 displayScale 绘制物理像素"
+        FAILED+=("table_geometry")
     else
-        echo "✅ table_geometry  表头 26 / 行 34 / hairline 只有一份定义，且在册表格页都在消费"
+        echo "✅ table_geometry  单视图树 Layout；表格业务 ID 稳定；分隔线为一个物理像素"
     fi
 fi
 
@@ -665,8 +698,15 @@ elif ! grep -q 'CommandGroup(replacing: \.sidebar)' "$_SB_APP"; then
 elif grep -qE 'final class SidebarWidthLock|columnVisibility|navigationSplitViewColumnWidth|^[[:space:]]*\.transaction \{ \$0\.animation = nil \}' "$_SB_APP"; then
     echo "❌ sidebar_notoggle 宽度锁/可见性绑定/列宽钉/硬切有回潮（骨架下这些全是死器官）"
     FAILED+=("sidebar_notoggle")
+elif ! grep -q 'matchedGeometryEffect(id: "active-sidebar-tab"' "$_SB_COMP" \
+     || ! grep -q '@Namespace var sidebarSelection' "$_SB_APP" \
+     || ! grep -q 'selectionNamespace: sidebarSelection' "$SRC_APP/AppShellView+Sidebar.swift" \
+     || ! grep -q '@Namespace var settingsSelection' "$_SB_SET" \
+     || ! grep -q 'selectionNamespace: settingsSelection' "$SRC_APP/Views/SettingsCategories.swift"; then
+    echo "❌ sidebar_notoggle 两扇窗口的共享选中胶囊命名空间或消费点缺失"
+    FAILED+=("sidebar_notoggle")
 else
-    echo "✅ sidebar_notoggle  两扇窗口都是固定两列骨架（玻璃单层且只当背景 · 内容层无面板底 · 探针死代码/三件套无回潮）"
+    echo "✅ sidebar_notoggle  固定两列骨架在位；主窗口/设置各自共享选中胶囊，内容层无面板底"
 fi
 
 # 静态护栏：页面清单三处必须数齐（枚举 / ⌘ 菜单 / 详情分派），且旧策略页面不再回来。
@@ -804,6 +844,16 @@ else
     echo "     ⇒ 背景基准：Tok.row —— **实读 Tokens.swift 的四个 α 再合成**（不再写死常量）。"
     echo "     ⇒ 改法：保持**色相**不变、再拉开一档明度（浅更深、深更亮）"
     echo "       —— 改色相会把一种语义变成另一种（例如警示橙偏红就成了「危险」）。"
+    FAILED+=("sem_contrast")
+fi
+
+# 同一语义护栏再挡一类显示错误：nil ?? 0 / 零值不能再走「非负即红」。
+# 财务涨跌色必须走 Sem.pnl（nil/零值灰、正红、负绿）；阈值状态色不在此判据内。
+_PNL_BAD=$(grep -rnE '(>=|>)[[:space:]]*0[[:space:]]*\?[[:space:]]*Sem\.up[[:space:]]*:[[:space:]]*Sem\.down|isRising[[:space:]]*\?[[:space:]]*Sem\.up' \
+           "$SRC_VIEWS" --include=*.swift | strip_comments || true)
+if [ -n "$_PNL_BAD" ]; then
+    echo "❌ sem_contrast     财务涨跌仍在用正负二分色（nil/零值会被染色，应走 Sem.pnl）："
+    printf '%s\n' "$_PNL_BAD" | head -5 | sed 's/^/     /'
     FAILED+=("sem_contrast")
 fi
 

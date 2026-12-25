@@ -33,32 +33,54 @@ snapshot_db() {
     sqlite3 -cmd ".timeout 5000" "$src" ".backup '$dst'"
 }
 
-# 统计用户配置与资产行数（即使尚未跑过选股扫描，有自选/分组/提醒/指标参数/自建参数版本也算有效资产）。
-# ⚠ watch_group_members / watch_alerts / watch_alert_settings / indicator_params /
-#   indicator_param_changes 为 Swift-only 表；未跑过 App 初始化的老库可能缺表，需先探测存在性。
+# 统计用户配置与资产行数。旧三轮表与当前 Swift 表按版本共存/缺席都允许：
+# 「表不存在」= 0；「表存在但查询失败」= -1，绝不把真实读取故障伪装成空库。
 user_asset_count() {
     local db="$1"
-    local n=0 t=0 tbl
-    n=$(sqlite3 -cmd ".timeout 5000" "$db" "
-        SELECT (SELECT COUNT(*) FROM watchlist)
-             + (SELECT COUNT(*) FROM watch_groups WHERE id <> 1 OR name <> '默认')
-             + (SELECT COUNT(*) FROM watch_judgments)
-             + (SELECT COUNT(*) FROM param_versions WHERE IFNULL(is_builtin, 0) = 0);
-    " 2>/dev/null || echo "-1")
-    if [ "$n" = "-1" ]; then
-        echo "-1"
-        return 0
-    fi
-    for tbl in watch_group_members watch_alerts watch_alert_settings indicator_params indicator_param_changes; do
-        t=$(sqlite3 -cmd ".timeout 5000" "$db" "
-            SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='${tbl}';
-        " 2>/dev/null || echo "0")
-        if [ "$t" = "1" ]; then
-            t=$(sqlite3 -cmd ".timeout 5000" "$db" "SELECT COUNT(*) FROM ${tbl};" 2>/dev/null || echo "0")
-            n=$((n + t))
+    local n=0 t=0 tbl sql
+    for tbl in watchlist watch_groups watch_judgments param_versions \
+               watch_group_members watch_extras watch_alerts watch_alert_settings \
+               indicator_params indicator_param_changes etf_meta; do
+        t=$(sqlite3 -cmd ".timeout 5000" "$db" \
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='${tbl}';" \
+            2>/dev/null || echo "-1")
+        if [ "$t" = "-1" ]; then
+            echo "-1"
+            return 0
         fi
+        [ "$t" = "1" ] || continue
+        sql="SELECT COUNT(*) FROM ${tbl}"
+        case "$tbl" in
+            watch_groups) sql="$sql WHERE id <> 1 OR name <> '默认'" ;;
+            param_versions) sql="$sql WHERE IFNULL(is_builtin, 0) = 0" ;;
+            etf_meta) sql="$sql WHERE key IN ('etf_settings', 'etf_pool_v3')" ;;
+        esac
+        t=$(sqlite3 -cmd ".timeout 5000" "$db" "${sql};" 2>/dev/null || echo "-1")
+        if ! [[ "$t" =~ ^[0-9]+$ ]]; then
+            echo "-1"
+            return 0
+        fi
+        n=$((n + t))
     done
     echo "$n"
+}
+
+# 三轮选股下线后，新库不再创建 scan_rounds。缺少这张历史表按 0 处理；
+# 表存在但读不出仍返回调用方给的负值，触发自检失败。
+scan_round_count() {
+    local db="$1" failure="$2" exists
+    exists=$(sqlite3 -cmd ".timeout 5000" "$db" \
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='scan_rounds';" \
+        2>/dev/null || echo "$failure")
+    if [ "$exists" = "0" ]; then
+        echo "0"
+        return 0
+    elif [ "$exists" != "1" ]; then
+        echo "$failure"
+        return 0
+    fi
+    sqlite3 -cmd ".timeout 5000" "$db" "SELECT COUNT(*) FROM scan_rounds" \
+        2>/dev/null || echo "$failure"
 }
 
 # 1) 选股数据库归档
@@ -90,8 +112,8 @@ if [ -d "$APPDATA" ]; then
         # 注意：变量后紧跟中文时必须用 ${} 定界 —— macOS bash 3.2 会把多字节字符
         # 的首字节算进变量名（表现为 unbound variable）
         INTG=$(sqlite3 -cmd ".timeout 5000" "$STAGE/selected.sqlite3" "PRAGMA integrity_check" 2>/dev/null || echo "ERR")
-        LIVE_N=$(sqlite3 -cmd ".timeout 5000" "$DB" "SELECT COUNT(*) FROM scan_rounds" 2>/dev/null || echo "-1")
-        BAK_N=$(sqlite3 -cmd ".timeout 5000" "$STAGE/selected.sqlite3" "SELECT COUNT(*) FROM scan_rounds" 2>/dev/null || echo "-2")
+        LIVE_N=$(scan_round_count "$DB" "-1")
+        BAK_N=$(scan_round_count "$STAGE/selected.sqlite3" "-2")
         LIVE_USER_N=$(user_asset_count "$DB")
         BAK_USER_N=$(user_asset_count "$STAGE/selected.sqlite3")
         if [ "$INTG" != "ok" ] || [ "$LIVE_N" != "$BAK_N" ] || [ "$LIVE_USER_N" != "$BAK_USER_N" ] || [ "$BAK_N" -lt 0 ] || [ "$BAK_USER_N" -lt 0 ]; then

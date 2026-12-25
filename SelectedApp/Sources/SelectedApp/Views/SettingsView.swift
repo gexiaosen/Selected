@@ -33,6 +33,8 @@ struct SettingsView: View {
     // ⚠ 老用户存过的 "params"/"tune" 坏值自动回落第一个分类（这两个分类已删；
     //   参数版本编辑与参数调优都在主窗口侧栏「参数中心」，单一入口纪律）。
     @AppStorage("settings.category") var categoryRaw = SettingsCategory.dashboard.rawValue
+    /// 设置窗口自己的选中胶囊命名空间，不与主窗口共享。
+    @Namespace var settingsSelection
 
     /// 当前分类（坏值回落第一个分类 —— 枚举改名 / 存储被手改都不会让窗口空白）
     var category: SettingsCategory { SettingsCategory(rawValue: categoryRaw) ?? .dashboard }
@@ -81,7 +83,7 @@ struct SettingsView: View {
     @State var diagTick = 0
     /// 原始日志列表默认折叠在「高级」里（自检与诊断的摘要始终可见）。
     @State var showDiagLogs = false
-    /// ETF 异动设置「高级参数」展开状态（提到这里让 FitScrollView 的测高副本同步感知）。
+    /// ETF 异动设置「高级参数」展开状态由父窗口持有，切分类后返回仍保留用户现场。
     @State var etfShowAdvanced = false
 
     /// 「清空日K缓存」的确认开关（读写方在 `SettingsReplaySection.swift`，不能 private）

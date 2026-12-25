@@ -17,6 +17,28 @@ public enum AlertMarket: String, CaseIterable, Sendable {
     case futures
 }
 
+/// 提醒所属市场的唯一路由。
+///
+/// 全球目录只覆盖精选标的；港股个股（如 `00700`）走既有港股代码体系，
+/// 不能因为不在全球目录就回落成 A 股。尚未实现独立交易时段的亚欧指数
+/// 返回 `nil`：提醒宁可明确不支持，也不能拿「期货全天」去评估闭市旧行情。
+public enum AlertMarketResolver {
+    public static func market(forWatchCode code: String) -> AlertMarket? {
+        if let instrument = GlobalMarketCatalog.instrument(forWatchCode: code) {
+            if instrument.tab == .globalIndices, instrument.alertMarket == .futures {
+                return nil
+            }
+            return instrument.alertMarket
+        }
+        return StockQuotes.inferMarket(code: code) == "hk" ? .hk : .cn
+    }
+
+    public static func unsupportedMessage(forWatchCode code: String) -> String? {
+        guard market(forWatchCode: code) == nil else { return nil }
+        return "该指数所属市场的独立交易时段尚未接入，暂不能新增提醒；可先清空已有提醒。"
+    }
+}
+
 public extension AlertWindow {
     /// 按市场取覆盖的本地分钟区间。
     ///

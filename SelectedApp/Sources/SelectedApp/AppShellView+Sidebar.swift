@@ -32,7 +32,8 @@ extension AppShellView {
                                 SidebarTab(title: p.title, icon: p.icon,
                                            isSelected: p == currentPage,
                                            glyph: SidebarGlyph(rawValue: p.rawValue),
-                                           rowHeight: 30) {
+                                           rowHeight: 30,
+                                           selectionNamespace: sidebarSelection) {
                                     pageRaw = p.rawValue
                                 }
                             }
@@ -52,6 +53,7 @@ extension AppShellView {
                 .padding(.top, 4)
                 .padding(.bottom, 18)
         }
+        .motionAware(Mot.expand, value: currentPage)
     }
 
     private var sidebarFooter: some View {

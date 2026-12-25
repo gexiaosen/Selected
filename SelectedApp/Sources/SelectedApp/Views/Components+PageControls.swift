@@ -20,69 +20,50 @@ extension View {
     }
 }
 
-// MARK: - FitScrollView（页面级混合布局容器）
+// MARK: - FitScrollView（单视图树的页面级混合布局容器）
 
-/// 顶部一条规则统一所有页面「底部留白」问题的容器：
-/// 内容**自然高度**（隐藏叠加实测）≤ 视口 − inset → **等高铺满**：
-/// 无滚动容器 ⇒ 高度提案有界 ⇒ 卡片的 `.frame(maxHeight:.infinity)` 拉伸生效，
-/// 底部留白被吸进卡片内部（不再是页面底部一片白）；
-/// 超出 → **真实滚动**（`ScrollView` + 滚动进度上报，供顶栏时间戳退让），内容不裁切。
+/// 一份内容同时满足两种状态：自然高度不足视口时，向内容发放有界高度提案，
+/// 让卡片 `maxHeight: .infinity` 吞掉留白；内容超出时，由同一个 ScrollView 滚动。
 ///
-/// ⚠ 测量叠放必须用「位移出视口」（`.offset(x:-9999,y:-9999)`）+ `allowsHitTesting(false)`，
-/// 不能用低透明度（撞 theme_tint「<0.2 裸透明度」护栏）或读屏修饰符（撞 a11y_absent 护栏）。
-///
-/// ⚠ 两条决定本容器是否生效的约束：
-///   ① 测量副本**必须** `fixedSize(horizontal: false, vertical: true)`（对子视图提案 nil 高度）——
-///      否则 overlay 把容器视口高度提案给副本，带拉伸的卡片被量成"自然高度 ≈ 视口"，
-///      `fits` 永远 false，铺满分支一次都不会跑。
-///   ② 各页根部必须是 `VStack` 而非 `LazyVStack` —— LazyVStack **不向子视图分发多余高度**，
-///      卡片上的 `.frame(maxHeight:.infinity)` 在它里面不会拉伸，底部留白吸不进卡片。
+/// ⚠ 不再用「可见内容 + 视口外测量副本」：那会让每个页面持有两棵完整视图树，
+/// 行情变化、搜索击键和高级参数展开都要付出两份 body / 布局成本。
+/// 现在自然高度由 Layout 向唯一子视图查询，测量不产生第二份渲染内容。
+/// 需要吃剩余高度的卡片继续声明 `.frame(maxHeight: .infinity)`，由放置阶段给出最终高度。
 struct FitScrollView<Content: View>: View {
     @ViewBuilder var content: Content
-    /// 判定余量：内容自然高度 ≤ 视口 − inset 即铺满。默认 0（`content` 已含页面内边距）
-    var bottomInset: CGFloat = 0
-    /// 未测量前用「无穷大」→ 先按滚动渲染（安全：绝不压缩内容），量到后再裁决
-    @State private var naturalH: CGFloat = .greatestFiniteMagnitude
-
-    init(bottomInset: CGFloat = 0, @ViewBuilder content: () -> Content) {
-        self.bottomInset = bottomInset
-        self.content = content()
-    }
 
     var body: some View {
         GeometryReader { geo in
-            let vh = geo.size.height
-            let fits = naturalH <= vh - bottomInset
-            Group {
-                if fits {
+            ScrollView {
+                FitScrollContentLayout(minimumHeight: geo.size.height) {
                     content
-                        .frame(maxHeight: .infinity, alignment: .top)
-                        // 铺满模式没有滚动容器 ⇒ `reportsScrollProgress` 不会挂上 ⇒
-                        // 手动归零，避免残留上一页的进度线
-                        .onAppear { ScrollProgress.shared.reset() }
-                } else {
-                    ScrollView {
-                        content
-                    }
-                    .reportsScrollProgress()
                 }
             }
-            .frame(maxHeight: .infinity)
-            // 自然高度测量：同一份内容放到视口外测量。
-            // ⚠ `fixedSize(horizontal: false, vertical: true)` 是**必须**的（见类型注释 ①）：
-            //   高度提案为 nil ⇒ 卡片回落自然高度 ⇒ 量到的是真·自然高度。
-            .overlay(alignment: .topLeading) {
-                content
-                    .fixedSize(horizontal: false, vertical: true)
-                    .offset(x: -9999, y: -9999)
-                    .allowsHitTesting(false)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { naturalH = $0 }
-            }
+            .reportsScrollProgress()
         }
-        // 这里**不铺任何底**：内容直接坐在骨架那层全窗玻璃上。
-        // ⚠ 别再给这一层加"面板底 + 描边 + 阴影"（2026-10-23 老板实机看完否掉：
-        //   「参数和自选页面内容侧没有白底，其他页面也全都去掉。内容直接放」）。
-        //   页面自己的 `.padding(16)` 就是内容与玻璃之间唯一的距离，与那两页同一套节奏。
+        // 内容直接坐在骨架那层全窗玻璃上，不另铺面板底、描边或阴影。
+    }
+}
+
+/// 向唯一内容查询自然高，再返回 `max(自然高, 视口高)`。
+/// 放置时使用最终尺寸作为有界提案：内容较矮可拉伸，内容较高保持自然高并滚动。
+private struct FitScrollContentLayout: Layout {
+    let minimumHeight: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews,
+                      cache: inout ()) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        let fallback = content.sizeThatFits(.unspecified)
+        let width = proposal.width ?? fallback.width
+        let natural = content.sizeThatFits(ProposedViewSize(width: width, height: nil))
+        return CGSize(width: width, height: max(natural.height, minimumHeight))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize,
+                       subviews: Subviews, cache: inout ()) {
+        guard let content = subviews.first else { return }
+        content.place(at: bounds.origin, anchor: .topLeading,
+                      proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
     }
 }
 
@@ -262,8 +243,7 @@ private struct ActionBarButtonRole: ViewModifier {
                 .foregroundStyle(Tok.label)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 5)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(Tok.hairline, lineWidth: 0.5))
+                .glassEffect(.regular.interactive(), in: Capsule())
                 .contentShape(Capsule())
         } else {
             content.btnPrimary()

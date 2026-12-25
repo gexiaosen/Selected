@@ -6,10 +6,6 @@ import SelectedCore
 extension DashboardView {
 
     var marketHero: some View {
-        let liveFetchedToday = store.liveIndexFetchedAt.map {
-            ChinaTime.day($0) == store.today
-        } ?? false
-        let live = (store.isDashboardToday && liveFetchedToday) ? store.liveIndex : nil
         let lv = store.realtimeLightLevel
         let lightText = lv.map(realtimeLightText) ?? ""
         let lightColor = Sem.light(lv)
@@ -17,11 +13,12 @@ extension DashboardView {
 
         return Card(prominence: .hero) {
             VStack(alignment: .leading, spacing: 10) {
-                // 四指数等宽横排：每个指数是**卡内嵌块**（半径 12 = 22 − 10 内边距，同心），
-                // 不再用竖分隔线 —— 白卡上画竖线会把卡面切成四块碎面。
+                // 四指数等宽横排：半径由 Radius.tile 按 22 − 10 的真实 Hero 内边距计算；
+                // 不用竖分隔线，避免白卡被切成四块碎面。
                 HStack(alignment: .top, spacing: 10) {
                     let indices = DashboardPrefs.shared.displayed
                     ForEach(indices, id: \.symbol) { item in
+                        let quote = indexQuote(item.symbol)
                         Button {
                             indexIntradayTarget = item
                         } label: {
@@ -29,9 +26,12 @@ extension DashboardView {
                                 .padding(12)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(Tok.sunken, in: RoundedRectangle(cornerRadius: Radius.tile, style: .continuous))
+                                .quotePulse(value: quote?.currentPrice ?? 0,
+                                            color: Sem.pnl(quote?.change),
+                                            isEnabled: quote != nil)
                                 .contentShape(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ClickableTileButtonStyle())
                         .help("点击查看 \(item.name) 历史分时与回放")
                     }
                 }

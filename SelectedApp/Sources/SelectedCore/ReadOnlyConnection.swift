@@ -31,6 +31,17 @@ import SQLite3
 ///
 /// `HistoryBarStore` 是**读写**连接（建表 + WAL 写入，只读类不适用）；
 /// `SQLiteReader` 是 @MainActor 共享连接 + `makeIndependent()` 的编译期分域（收敛会破坏契约）。
+public struct ReadOnlyQueryResult {
+    public let rows: [[String: Any]]
+    /// nil = 正常读取（包括正常零行）；非 nil = 连接、prepare 或 step 失败。
+    public let error: String?
+
+    public init(rows: [[String: Any]], error: String?) {
+        self.rows = rows
+        self.error = error
+    }
+}
+
 public final class ReadOnlyConnection: @unchecked Sendable {
 
     private let queue: DispatchQueue
@@ -106,25 +117,27 @@ public final class ReadOnlyConnection: @unchecked Sendable {
     // MARK: 读
 
     /// `prepare` + `bind` + `step`（**带返回码判断**）+ 逐行交给 `decode`。
-    ///
-    /// - Returns: 行数组。⚠ 连接不可用 / `prepare` 失败 / `step` 中途失败 → **`[]`**，
-    ///   但**每一种都记 `NSLog`**（这三种与"真的没有数据"在返回值上同形，日志里必须分得开）。
-    /// - Parameter decode: 一行 → 一个字典。**各 Store 自己写**（NULL 处置有意不同，见类型注释）。
+    /// 兼容旧调用：只取行数组；需要区分「正常零行 / 读取失败」时用 `queryDetailed`。
     public func query(_ sql: String, _ params: [Any?] = [],
                       decode: (OpaquePointer) -> [String: Any]) -> [[String: Any]] {
+        queryDetailed(sql, params, decode: decode).rows
+    }
+
+    /// 与 `query` 相同的执行路径，但把错误作为一等结果返回。
+    /// 失败时不返回半截数据；调用方可以保留上一份快照并展示明确故障。
+    public func queryDetailed(_ sql: String, _ params: [Any?] = [],
+                              decode: (OpaquePointer) -> [String: Any]) -> ReadOnlyQueryResult {
         queue.sync {
             guard let handle = openLocked() else {
-                NSLog("[ERROR] %@.query 连接不可用（返回空）：%@", label,
-                      lastOpenMessage ?? "未知")
-
-
-                return []
+                let why = lastOpenMessage ?? "未知"
+                NSLog("[ERROR] %@.query 连接不可用（返回空）：%@", label, why)
+                return ReadOnlyQueryResult(rows: [], error: why)
             }
             var stmt: OpaquePointer?
             guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let st = stmt else {
-                NSLog("[ERROR] %@.query prepare 失败（返回空）：%@", label,
-                      String(cString: sqlite3_errmsg(handle)))
-                return []
+                let why = String(cString: sqlite3_errmsg(handle))
+                NSLog("[ERROR] %@.query prepare 失败（返回空）：%@", label, why)
+                return ReadOnlyQueryResult(rows: [], error: why)
             }
             defer { sqlite3_finalize(st) }
             Self.bindAll(st, params, label: label)
@@ -132,17 +145,15 @@ public final class ReadOnlyConnection: @unchecked Sendable {
             var rc = SQLITE_OK
             while true {
                 rc = sqlite3_step(st)
-                if rc == SQLITE_DONE { break }        // 正常结束（没有更多行）
+                if rc == SQLITE_DONE { break }
                 if rc != SQLITE_ROW {
-                    // ⚠ step 中途失败 → **丢弃已取到的部分行**：
-                    //   把"出错"当"正常结尾"、返回半截结果且无报错，比返回空更危险。
                     NSLog("[ERROR] %@.query step 失败 rc=%d → 丢弃已取的 %d 行（不回半截）",
                           label, rc, rows.count)
-                    return []
+                    return ReadOnlyQueryResult(rows: [], error: "SQLite step 失败（rc=\(rc)）")
                 }
                 rows.append(decode(st))
             }
-            return rows
+            return ReadOnlyQueryResult(rows: rows, error: nil)
         }
     }
 
@@ -165,7 +176,11 @@ public final class ReadOnlyConnection: @unchecked Sendable {
     /// 需要别的 NULL / BLOB 语义时，用 `query(_:params:decode:)` 自带解码器 —— 本类
     /// 不强迫所有调用方共用一种解码，只是把**默认那一份**收在唯一地方。
     public func queryRows(_ sql: String, _ params: [Any?] = []) -> [[String: Any]] {
-        query(sql, params) { stmt in
+        queryRowsDetailed(sql, params).rows
+    }
+
+    public func queryRowsDetailed(_ sql: String, _ params: [Any?] = []) -> ReadOnlyQueryResult {
+        queryDetailed(sql, params) { stmt in
             var row: [String: Any] = [:]
             for i in 0..<sqlite3_column_count(stmt) {
                 let name = String(cString: sqlite3_column_name(stmt, i))

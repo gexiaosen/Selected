@@ -9,7 +9,7 @@
 # 做五件事：
 #   1) tar 结构完整（能列出内容，未被截断）
 #   2) 解出来的库 `PRAGMA quick_check` = ok
-#   3) 必需表都在，且 `scan_rounds` 非空（空归档已被产出端拦住，这里再兜一道）
+#   3) 线上当前存在的表都在归档里，且历史轮次或现存用户资产至少一项非空
 #   4) 归档里的最新交易日 ≤ 线上最新交易日（归档不可能含"未来"数据）
 #   5) 线上每个 *.sqlite3 都在归档里，且逐个 quick_check=ok（含 history.sqlite3）
 #
@@ -68,55 +68,95 @@ if [ "$INTG" != "ok" ]; then
     exit 1
 fi
 
-# 必需表（缺任一张说明归档不完整）
-MISSING=""
-for t in scan_rounds picks excluded_stocks etf_picks signal_classes \
-         stock_outcomes predicts verifies reviews iterate_reports \
-         param_versions watchlist watch_groups securities; do
-    n=$(sqlite3 -cmd ".timeout 5000" "$EX" \
-        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='${t}'" 2>/dev/null || echo 0)
-    [ "$n" = "1" ] || MISSING="${MISSING} ${t}"
-done
-if [ -n "$MISSING" ]; then
-    echo "❌ 归档缺少必需表：${MISSING}" >&2
-    exit 1
+# 必需表以线上当前 schema 为准：旧三轮表可能已下线，新表也不应因未更新硬编码清单而漏检。
+# 逐表核对快照是否完整；线上库不存在时只验归档自身完整性与用户资产。
+if [ -f "$DB" ]; then
+    if ! LIVE_TABLES=$(sqlite3 -cmd ".timeout 5000" "$DB" \
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name" \
+        2>/dev/null); then
+        echo "❌ 无法读取线上数据库表清单" >&2
+        exit 1
+    fi
+    MISSING=""
+    for t in $LIVE_TABLES; do
+        n=$(sqlite3 -cmd ".timeout 5000" "$EX" \
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='${t}'" 2>/dev/null || echo 0)
+        [ "$n" = "1" ] || MISSING="${MISSING} ${t}"
+    done
+    if [ -n "$MISSING" ]; then
+        echo "❌ 归档缺少线上必需表：${MISSING}" >&2
+        exit 1
+    fi
 fi
 
 user_asset_count() {
     local db="$1"
-    local n=0 t=0 tbl
-    n=$(sqlite3 -cmd ".timeout 5000" "$db" "
-        SELECT (SELECT COUNT(*) FROM watchlist)
-             + (SELECT COUNT(*) FROM watch_groups WHERE id <> 1 OR name <> '默认')
-             + (SELECT COUNT(*) FROM watch_judgments)
-             + (SELECT COUNT(*) FROM param_versions WHERE IFNULL(is_builtin, 0) = 0);
-    " 2>/dev/null || echo "-1")
-    if [ "$n" = "-1" ]; then
-        echo "-1"
-        return 0
-    fi
-    for tbl in watch_group_members watch_alerts watch_alert_settings indicator_params indicator_param_changes; do
-        t=$(sqlite3 -cmd ".timeout 5000" "$db" "
-            SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='${tbl}';
-        " 2>/dev/null || echo "0")
-        if [ "$t" = "1" ]; then
-            t=$(sqlite3 -cmd ".timeout 5000" "$db" "SELECT COUNT(*) FROM ${tbl};" 2>/dev/null || echo "0")
-            n=$((n + t))
+    local n=0 t=0 tbl sql
+    for tbl in watchlist watch_groups watch_judgments param_versions \
+               watch_group_members watch_extras watch_alerts watch_alert_settings \
+               indicator_params indicator_param_changes etf_meta; do
+        t=$(sqlite3 -cmd ".timeout 5000" "$db" \
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='${tbl}';" \
+            2>/dev/null || echo "-1")
+        if [ "$t" = "-1" ]; then
+            echo "-1"
+            return 0
         fi
+        [ "$t" = "1" ] || continue
+        sql="SELECT COUNT(*) FROM ${tbl}"
+        case "$tbl" in
+            watch_groups) sql="$sql WHERE id <> 1 OR name <> '默认'" ;;
+            param_versions) sql="$sql WHERE IFNULL(is_builtin, 0) = 0" ;;
+            etf_meta) sql="$sql WHERE key IN ('etf_settings', 'etf_pool_v3')" ;;
+        esac
+        t=$(sqlite3 -cmd ".timeout 5000" "$db" "${sql};" 2>/dev/null || echo "-1")
+        if ! [[ "$t" =~ ^[0-9]+$ ]]; then
+            echo "-1"
+            return 0
+        fi
+        n=$((n + t))
     done
     echo "$n"
 }
 
-ARCH_N=$(sqlite3 -cmd ".timeout 5000" "$EX" "SELECT COUNT(*) FROM scan_rounds" 2>/dev/null || echo 0)
+scan_round_value() { # $1=库；$2=count 或 max_date
+    local db="$1" mode="$2" exists sql
+    exists=$(sqlite3 -cmd ".timeout 5000" "$db" \
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='scan_rounds';" \
+        2>/dev/null || echo "ERR")
+    if [ "$exists" = "0" ]; then
+        [ "$mode" = "count" ] && echo "0" || echo ""
+        return 0
+    elif [ "$exists" != "1" ]; then
+        echo "ERR"
+        return 0
+    fi
+    if [ "$mode" = "count" ]; then
+        sql="SELECT COUNT(*) FROM scan_rounds"
+    else
+        sql="SELECT IFNULL(MAX(date),'') FROM scan_rounds"
+    fi
+    sqlite3 -cmd ".timeout 5000" "$db" "$sql" 2>/dev/null || echo "ERR"
+}
+
+ARCH_N=$(scan_round_value "$EX" count)
 ARCH_USER_N=$(user_asset_count "$EX")
-ARCH_MAX=$(sqlite3 -cmd ".timeout 5000" "$EX" "SELECT IFNULL(MAX(date),'') FROM scan_rounds" 2>/dev/null || echo "")
-if [ "${ARCH_N}" -le 0 ] && [ "${ARCH_USER_N}" -le 0 ]; then
+ARCH_MAX=$(scan_round_value "$EX" max_date)
+if ! [[ "$ARCH_N" =~ ^[0-9]+$ ]] || ! [[ "$ARCH_USER_N" =~ ^[0-9]+$ ]] || [ "$ARCH_MAX" = "ERR" ]; then
+    echo "❌ 归档关键表读取失败（轮次=${ARCH_N}，用户资产=${ARCH_USER_N}，最新交易日=${ARCH_MAX}）" >&2
+    exit 1
+fi
+if [ "$ARCH_N" -eq 0 ] && [ "$ARCH_USER_N" -eq 0 ]; then
     echo "❌ 归档里 scan_rounds 与用户资产均为空（空归档不该存在 —— 产出端应已拦住）" >&2
     exit 1
 fi
 
 if [ -f "$DB" ]; then
-    LIVE_MAX=$(sqlite3 -cmd ".timeout 5000" "$DB" "SELECT IFNULL(MAX(date),'') FROM scan_rounds" 2>/dev/null || echo "")
+    LIVE_MAX=$(scan_round_value "$DB" max_date)
+    if [ "$LIVE_MAX" = "ERR" ]; then
+        echo "❌ 线上 scan_rounds 读取失败" >&2
+        exit 1
+    fi
     # 字符串比较对 yyyy-MM-dd 即时间序
     if [ -n "${LIVE_MAX}" ] && [ -n "${ARCH_MAX}" ] && [ "${ARCH_MAX}" \> "${LIVE_MAX}" ]; then
         echo "❌ 归档最新交易日 ${ARCH_MAX} 晚于线上 ${LIVE_MAX}（归档不该含未来数据）" >&2

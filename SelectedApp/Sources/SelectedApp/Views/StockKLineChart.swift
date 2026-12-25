@@ -393,7 +393,7 @@ struct StockKLineChart: View {
         guard let prev = previousClose, prev > 0, let last = latestMinutePrice else {
             return Sem.brand
         }
-        return last >= prev ? Sem.up : Sem.down
+        return Sem.pnl(last - prev)
     }
 
     /// 图表底部图例。分时：固定时间轴刻度（半小时一档 + 午休合并标注），不随数据量自适应——

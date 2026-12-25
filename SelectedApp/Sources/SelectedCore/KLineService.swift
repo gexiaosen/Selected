@@ -29,7 +29,7 @@ public struct KLineItem: Sendable {
 }
 
 /// 分时数据点
-public struct MinutePoint: Sendable {
+public struct MinutePoint: Equatable, Sendable {
     public let time: String   // "09:30"（五日分时下带日期时仍只存时分）
     public let price: Double
     public let volume: Double // 当日分时为累计成交量（手）；五日分时为单分钟量

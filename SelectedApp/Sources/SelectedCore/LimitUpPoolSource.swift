@@ -6,7 +6,9 @@ import Foundation
 /// `push2ex` 涨停池无原因字段、同花顺 `reason_type` 实测为 `null`）
 /// → 本模块做「**涨停统计**」：连板数 / N天M板 / 首末封板时间 / 炸板次数 / 行业 / 封板资金。
 /// **结构化的"为什么涨"比一句题材文本更可核对**（题材文本无法验证，且会随时间改写）。
-public struct LimitUpRecord: Equatable, Sendable {
+public struct LimitUpRecord: Equatable, Sendable, Identifiable {
+    /// 同一天同一股票只有一条池记录；排序或刷新时保持行身份稳定。
+    public var id: String { code }
 
     /// 交易日 `yyyy-MM-dd`
     ///

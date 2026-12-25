@@ -5,7 +5,8 @@ import Foundation
 /// 炸板池的一条记录（曾涨停、收盘未封住）。
 ///
 /// 源：东财 `push2ex` 的 `getTopicZBPool`（与涨停池 `getTopicZTPool` 同一族、同一 token）。
-public struct BrokenBoardRecord: Equatable, Sendable {
+public struct BrokenBoardRecord: Equatable, Sendable, Identifiable {
+    public var id: String { code }
     /// 交易日 `yyyy-MM-dd`（由请求日期盖章，与涨停池同一纪律）
     public let date: String
     public let code: String
@@ -43,7 +44,8 @@ public struct BrokenBoardRecord: Equatable, Sendable {
 ///
 /// 源：东财 `push2ex` 的 `getTopicDTPool`。字段口径（东财池字段名）：
 /// `fund` 封单资金 · `fba` 板上成交额 · `lbt` 最后封板时间 · `days` 连续跌停 · `oc` 开板次数。
-public struct LimitDownRecord: Equatable, Sendable {
+public struct LimitDownRecord: Equatable, Sendable, Identifiable {
+    public var id: String { code }
     /// 交易日 `yyyy-MM-dd`（由请求日期盖章）
     public let date: String
     public let code: String
