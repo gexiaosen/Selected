@@ -18,7 +18,6 @@ import Foundation
 /// ## ⚠ 列**可为 NULL**（源用 `"-"` 表示"没有"）→ **一律不给 `DEFAULT`**
 /// `NULL` 才是"源没给"的正确表示。给个 `DEFAULT 0` 会让界面显示
 /// "资产负债率 0%"（那是"无负债"，与"没数据"完全不同的结论）。
-/// ⚠ 这与 `reviews.scan_mode` 的 `DEFAULT 'live'` **恰好相反** —— 那里 DEFAULT 是必须的。
 public enum FundamentalStore {
 
     /// 建表 DDL（`IF NOT EXISTS` 天然幂等，每次打开都跑一遍）。

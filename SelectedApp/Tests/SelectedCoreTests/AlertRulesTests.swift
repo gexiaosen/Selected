@@ -471,7 +471,7 @@ final class AlertRulesTests: XCTestCase {
     /// 价格已经跌穿任何价位，但只要**用户没配规则**，就不产生任何提醒。
     ///
     /// 这条是「提醒只来自手动规则」的判别性用例：证明本模块的触发**只看 `rules`**，
-    /// 不会去读引擎的 `watch_judgments.target_price` / `stop_loss_price` ——
+    /// 不会去读其它模块的价位判断（如目标价 / 止损价）——
     /// 否则用户会收到一条自己没设过的提醒，而界面上完全看不出来源。
     func testNoRulesMeansNoAlertsRegardlessOfPrice() {
         let noRules = subject([], price: 1.0, changePct: -19.9)

@@ -125,11 +125,12 @@ struct MigrationCheck {
 
     // MARK: - 造「老库」
 
-    /// 造一个 **version = N-1** 的库：23 张表里**只建 4 张关键表的旧形态**，
-    /// 塞入**真实数据**，并写入旧版本号。
+    /// 造一个 **version = N-1** 的库：只建 `meta` 与 `watchlist` 两张关键表的旧形态，
+    /// 外带一张旧尾盘策略遗留表（`scan_rounds`），塞入**真实数据**，并写入旧版本号。
     ///
-    /// 只建 4 张表是**故意的**：`schema_sql` 里有 `CREATE TABLE IF NOT EXISTS`，
-    ///   跑迁移时会补齐其余 19 张 —— 这样同时验证了「建表」与「改表」两条路径。
+    /// 只建这两张基础表是**故意的**：`schema_sql` 里有 `CREATE TABLE IF NOT EXISTS`，
+    ///   跑迁移时会补齐其余基础表 —— 这样同时验证了「建表」与「改表」两条路径；
+    ///   遗留表则验证 `dropLegacyStrategyTables` 的老库清理。
     static func seedLegacyDB(_ dir: String) -> (dbPath: String, rows: Int) {
         let path = "\(dir)/selected.sqlite3"
         try? FileManager.default.removeItem(atPath: path)
@@ -143,8 +144,9 @@ struct MigrationCheck {
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS watchlist(
   code TEXT PRIMARY KEY, name TEXT, added_at TEXT);   -- 迁移会补 group_id/is_holding/cost_price/shares
+CREATE TABLE IF NOT EXISTS scan_rounds(id INTEGER PRIMARY KEY, date TEXT);   -- 旧尾盘策略遗留表
 """)
-        rawExec(db, "INSERT INTO meta(key, value) VALUES('schema_version', '14')")
+        rawExec(db, "INSERT INTO meta(key, value) VALUES('schema_version', '\(currentVersion() - 1)')")
 
         // 塞数据：迁移后必须**一条不少、内容不变**
         rawExec(db, """
@@ -187,6 +189,8 @@ CREATE TABLE IF NOT EXISTS watchlist(
             defer { sqlite3_close(db) }
             check(!hasColumn(db, "watchlist", "cost_price"),
                   "前置：老库的 watchlist 确实缺 cost_price 列")
+            check(rawQueryInt(db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='scan_rounds'") == 1,
+                  "前置：老库确实带有旧策略遗留表 scan_rounds")
             check(rawQueryInt(db, "SELECT value FROM meta WHERE key='schema_version'") == wantVersion - 1,
                   "前置：老库版本号确实是 \(wantVersion - 1)")
         }
@@ -199,7 +203,7 @@ CREATE TABLE IF NOT EXISTS watchlist(
             defer { sqlite3_close(db) }
             eq(rawQueryInt(db, "SELECT value FROM meta WHERE key='schema_version'"),
                wantVersion, "版本号已推进")
-            // 14 条 ALTER TABLE 覆盖的关键列
+            // migration_sql 覆盖的关键列
             check(hasColumn(db, "watchlist", "cost_price"), "watchlist.cost_price 已补")
             check(hasColumn(db, "watchlist", "shares"), "watchlist.shares 已补")
             check(hasColumn(db, "watchlist", "is_holding"), "watchlist.is_holding 已补")
@@ -214,7 +218,7 @@ CREATE TABLE IF NOT EXISTS watchlist(
                                + "WHERE event='swift_only_structure_missing'"),
                0, "Swift-only 结构齐备（无 swift_only_structure_missing 留痕）")
 
-            // 老库没建的 19 张表应被 schema_sql 补齐
+            // 老库没建的基础表应被 schema_sql 补齐
             check(hasColumn(db, "trading_days", "flat_count")
                   || rawQueryInt(db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='trading_days'") == 1,
                   "未建的表被 schema_sql 补齐（trading_days 存在）")
@@ -290,10 +294,11 @@ CREATE TABLE IF NOT EXISTS watchlist(
             // 整段包在事务里、失败回滚 ⇒ 库回到迁移前的样子。
             // ⇒ 这两条是**核心判据**：只看"版本号没推进"是不够的
             //    （无事务版本也满足那条），那会让"加了事务"和"没加"测出来一样。
-            // 回滚后旧表也不该被补建
-            eq(rawQueryInt(db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='scan_rounds'"),
-               0, "回滚生效：迁移阶段建的表未残留")
-            // 老库只有 2 张表 + 迁移本该补齐其余；**回滚后应当一张都没补上**
+            // 老库只有 meta/watchlist/scan_rounds；schema_sql 本该补齐其余基础表 ——
+            // **回滚后应当一张都没补上**（scan_rounds 不走 schema_sql，另由 Swift-only 清理）
+            eq(rawQueryInt(db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
+                               + "AND name='securities'"),
+               0, "回滚生效：迁移阶段建的表未残留（securities 不存在）")
             eq(rawQueryInt(db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
                                + "AND name='trading_days'"),
                0, "回滚生效：建表也一并撤销（trading_days 不存在）")

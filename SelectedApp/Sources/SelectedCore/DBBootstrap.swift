@@ -221,9 +221,8 @@ public enum DBBootstrap {
     /// Swift-only 迁移的**总入口**：结构 + 数据补种。`ensureReady` 调这里。
     private static func ensureSwiftOnlyMigrations(_ db: OpaquePointer) {
         ensureSwiftOnlySchema(db)
-        // ⚠ 补种**单独一步**，不进 `ensureSwiftOnlySchema`：它会改写
-        //   `param_versions.params_json`，而自检驱动只需要结构对齐，
-        //   不该被改写参数版本。
+        // ⚠ 补种**单独一步**，不进 `ensureSwiftOnlySchema`：`backfillWatchGroupMembers`
+        //   会写入 `watch_group_members`，而自检驱动只需要结构对齐，不该被改写数据。
         backfillWatchGroupMembers(db)
         cleanOrphanWatchAlerts(db)
     }
@@ -237,17 +236,11 @@ public enum DBBootstrap {
     /// ## Swift-only 建表纪律（下面各 createXxx / addXxx 共用）
     /// · 这些表/列是**纯运行期**（100% Swift 展示/交互扩展）字段，**不写进** `engine/params/db_schema_export.json`
     ///   —— Core 基础 DDL 单一事实来源见 `SchemaExportData.swift` 与该导出快照（与 `MigrationCheck` 对齐）。
-    /// · **必须独立于版本水位执行**：`ensureSchema` 在 `schema_version >= 14` 时直接 return，
+    /// · **必须独立于版本水位执行**：`ensureSchema` 在 `schema_version >= 当前版本` 时直接 return，
     ///   把它们混进 `schema.migrations` 会被**永久跳过**（老库永远拿不到这些表/列）。
     /// · **无条件执行 + 幂等**（`IF NOT EXISTS` / `duplicate column` 静默跳过），每次启动跑一遍。
     /// · 建表失败只 NSLog：**不改变 `ensureReady` 的错误返回** —— 都是展示型结构，
     ///   表建不出来只是相关功能空着，不该让整个 App 判定"数据库不可用"。
-    ///
-    /// ⚠ 有意**不含** `backfillRegimeThresholds` —— 见 `ensureSwiftOnlyMigrations` 的注释。
-    /// ⚠ `effective_from` 的回填**保留**：它只写 Swift-only 列本身。
-    ///
-    /// `param_versions.effective_from` 粒度是**日期**（`yyyy-MM-dd`）：应用按交易日跑，
-    /// 日内先后激活两版无法区分，也不需要区分。
     public static func ensureSwiftOnlySchemaOnDisk() {
         let path = dataDirPath() + "/selected.sqlite3"
         guard FileManager.default.fileExists(atPath: path) else { return }
@@ -288,13 +281,8 @@ public enum DBBootstrap {
     ///   永远不会再执行它；而 `CREATE INDEX IF NOT EXISTS` 放在 Swift-only 里
     ///   每次启动都跑、幂等、对存量库立即生效。纪律同 `createBoardHeat` 一族。
     ///
-    /// 这五条都是拿开发库 `EXPLAIN QUERY PLAN` 实测过 `SCAN`（全表扫）的热点：
-    ///   · `excluded_stocks(round_id)` —— 每轮详情渲染 + 删轮都按它过滤
-    ///   · `excluded_stocks(date)`     —— 对比/调优按日期集合取
-    ///   · `etf_picks(round_id)`       —— 同上，且 `DELETE … WHERE round_id=?` 也是全表扫
-    ///   · `etf_picks(date)`
-    ///   · `data_source_logs(event)`   —— 诊断页按 `event` 分组/过滤，而该表原先只有 `ts` 索引
-    ///     （生产库累计数千条 `event='error'` + 更多 `5min_insufficient`，每次开诊断页全表扫）
+    /// `data_source_logs(event)` —— 诊断页按 `event` 分组/过滤，而该表原先只有 `ts` 索引
+    ///   （生产库累计数千条 `event='error'` + 更多 `5min_insufficient`，每次开诊断页全表扫）。
     private static func createHotPathIndexes(_ db: OpaquePointer) {
         let ddl = """
         CREATE INDEX IF NOT EXISTS idx_dsl_event ON data_source_logs(event, id DESC);
@@ -489,9 +477,10 @@ public enum DBBootstrap {
 
     /// 旧尾盘策略下线后清掉遗留表（模块已删，保留只会随归档一直空占体积）。
     /// 也一并清理旧龙虎榜表（详情龙虎榜卡与 17:30 调度已移除）。
+    /// 新库不再建这些表（见 `SchemaExportData.dbSchema`），这里只负责老库升级时清残留。
     private static func dropLegacyStrategyTables(_ db: OpaquePointer) {
         let tables = ["stock_industry", "stock_lhb_seats", "stock_lhb",
-                      "compare_reports", "etf_picks", "excluded_stocks", "iterate_reports",
+                      "compare_reports", "counters", "etf_picks", "excluded_stocks", "iterate_reports",
                       "param_versions", "picks", "predicts", "reviews", "scan_rounds",
                       "signal_classes", "stock_outcomes", "verifies", "watch_judgments"]
         for t in tables {
@@ -508,10 +497,8 @@ public enum DBBootstrap {
         }
     }
 
-    // `screen` 补键迁移已**移除**（参数中心重构）：P3 初版曾把筛选阈值塞进 A 域
-    // `param_versions`，现已撤出 schema、改走 B 域 `indicator_params` 独立表。
-    // `ParamSchema.validate` 只遍历 schema 项、**忽略未知键** —— 存量 params_json 里
-    // 残留的 `screen` 键无害（不会被读到，也不会报错），不需要清理迁移。
+    // 指标筛选阈值不走 schema 迁移：统一由 B 域 `indicator_params` 独立表承载
+    // （`createIndicatorParams` 每次启动幂等建表），缺键回落注册表默认值。
 
     // MARK: - 启动期库维护
 
@@ -551,9 +538,9 @@ public enum DBBootstrap {
         //
         // ## 为什么必须
         // 逐条执行、中途失败就停在半路 ⇒ 库里留下**建了一半**的表结构：
-        //   · 建表是**多语句整体执行**（`schema.sql` 里 23 条 CREATE TABLE），
-        //     第 12 条失败 ⇒ 前 11 条已落库且**不会回滚**；
-        //   · 迁移是 14 条独立 `ALTER TABLE`，第 7 条失败 ⇒ 前 6 条的列已加上了。
+        //   · 建表是**多语句整体执行**（`schema_sql` 里多条 CREATE TABLE/INDEX），
+        //     中间某条失败 ⇒ 前面的已落库且**不会回滚**；
+        //   · 迁移是多条独立语句（`migration_sql`），中间某条失败 ⇒ 前面的已执行。
         // 这类「半成品库」最难处理：版本号没推进（下次启动会重跑全量），
         // 但 `CREATE TABLE IF NOT EXISTS` 遇到已存在的表**什么都不做** ⇒
         // 缺失的那些表**永远补不上**，而错误只在当次启动的 `lastError` 里出现一次。

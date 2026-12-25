@@ -221,7 +221,6 @@ final class FundamentalTests: XCTestCase {
 
     /// 数值列**一律不给 `DEFAULT`** —— `NULL` 才是"源没给"的正确表示。
     /// 给了 `DEFAULT 0` 会让界面显示"资产负债率 0%"（= 无负债），与"没数据"完全不同。
-    /// （这与 `reviews.scan_mode` 的 `DEFAULT 'live'` **恰好相反** —— 那里 DEFAULT 是必须的。）
     func testNumericColumnsHaveNoDefault() {
         let lines = FundamentalStore.createSQL
             .split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }

@@ -403,7 +403,7 @@ public enum HistoryBarStore {
     ///
     /// ⚠ 与 `tradingDays()`（个股）**不可互换**：回放构造交易日历必须用**指数**日历 ——
     /// 个股停牌日在自己那行里是没有 bar 的，用它当日历会凭空少掉交易日，
-    /// 进而让 `nextTradingDay` 把 T+1 推错一格（把错误日的收益写进 `stock_outcomes`）。
+    /// 进而让 `nextTradingDay` 把 T+1 推错一格（把错误日的收益算到下一交易日头上）。
     public static func indexDays(symbol: String) -> [String] {
         guard !symbol.isEmpty else { return [] }
         return db.query("SELECT DISTINCT day FROM \(indexTable) WHERE code = ? ORDER BY day ASC",

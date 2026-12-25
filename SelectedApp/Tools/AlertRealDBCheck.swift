@@ -49,8 +49,9 @@ struct AlertRealDBCheck {
             print("❌ 副本不存在，先跑脚本拷贝"); exit(2)
         }
 
+        let before = (watchlist: tableCount("watchlist"), securities: tableCount("securities"))
         stagePreexisting()
-        stageMigrateOnRealDB()
+        stageMigrateOnRealDB(before: before)
         stageWriteOnRealDB()
 
         print("\n—— 检查 \(checks) 项，失败 \(failures.count) 项")
@@ -75,16 +76,8 @@ struct AlertRealDBCheck {
         dropAlertTables()
         check(tableColumns("watch_alerts").isEmpty, "副本已回到「迁移前」：无 watch_alerts")
         check(tableColumns("watch_alert_settings").isEmpty, "副本已回到「迁移前」：无 watch_alert_settings")
-        check(!tableColumns("watch_judgments").isEmpty,
-              "但有 watch_judgments（真实数据）")
-        let rows = must("数判定行") {
-            try SQLiteWriter.shared.write { tx in
-                try tx.query("SELECT COUNT(*) AS n, COUNT(DISTINCT date) AS d"
-                             + " FROM watch_judgments", [])
-            }
-        }?.first
-        eq(rows?["n"] as? Int, 28, "28 行判定")
-        eq(rows?["d"] as? Int, 6, "跨 6 天")
+        print("   （记录：迁移前 watchlist \(tableCount("watchlist")) 行、"
+              + "securities \(tableCount("securities")) 行）")
     }
 
     /// 在**副本**上把提醒两张表删掉，构造"迁移前"状态。
@@ -102,7 +95,7 @@ struct AlertRealDBCheck {
 
     // MARK: - [2] 在真实库上跑迁移
 
-    static func stageMigrateOnRealDB() {
+    static func stageMigrateOnRealDB(before: (watchlist: Int, securities: Int)) {
         print("\n[2] 在真实库上跑迁移（模拟 App 启动）")
         let err = DBBootstrap.ensureReady()
         check(err == nil, "ensureReady 成功（\(err ?? "ok")）")
@@ -118,13 +111,11 @@ struct AlertRealDBCheck {
         eq(AlertStore.settingsCount(), 0, "设置表也是空的")
 
         // 迁移**不该**动既有数据（`ensureReady` 顺带跑 maintenance / 补种，
-        // 但那是既有行为；这里只确认判定行没被碰）
-        let n = must("复查判定行数") {
-            try SQLiteWriter.shared.write { tx in
-                try tx.query("SELECT COUNT(*) AS n FROM watch_judgments", [])
-            }
-        }?.first?["n"] as? Int
-        eq(n, 28, "迁移后判定行数不变（28）")
+        // 但那是既有行为；这里只确认基础表行数没被碰）
+        eq(tableCount("watchlist"), before.watchlist, "迁移后 watchlist 行数不变")
+        eq(tableCount("securities"), before.securities, "迁移后 securities 行数不变")
+        // 旧尾盘策略的遗留表已从 schema 移除，老库残留由 Swift-only 启动清理
+        check(tableColumns("watch_judgments").isEmpty, "旧策略遗留表 watch_judgments 已清理")
     }
 
     // MARK: - [3] 在真实库上写读提醒
@@ -177,6 +168,16 @@ struct AlertRealDBCheck {
     }
 
     // MARK: - 工具
+
+    static func tableCount(_ table: String) -> Int {
+        guard !tableColumns(table).isEmpty else { return 0 }
+        let rows = must("数 \(table) 行") {
+            try SQLiteWriter.shared.write { tx in
+                try tx.query("SELECT COUNT(*) AS n FROM \(table)", [])
+            }
+        }
+        return rows?.first?["n"] as? Int ?? 0
+    }
 
     static func tableColumns(_ table: String) -> [String] {
         let rows = must("PRAGMA table_info(\(table))") {

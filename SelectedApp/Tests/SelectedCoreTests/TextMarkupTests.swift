@@ -21,7 +21,7 @@ final class TextMarkupTests: XCTestCase {
     /// 这条是"为什么不用 `AttributedString(markdown:)`"的证据：
     ///   引擎文案里有下划线和竖线，Markdown 解析会吃掉它们；本函数只动 `**`。
     func testLeavesOtherMarkdownCharactersAlone() {
-        let s = "缺口说明：excluded_stocks 没有那列 | 见 a_b_c"
+        let s = "缺口说明：some_table_name 没有那列 | 见 a_b_c"
         XCTAssertEqual(TextMarkup.toCJK(s), s, "没有 ** 时一个字符都不许动")
     }
 
@@ -40,8 +40,7 @@ final class TextMarkupTests: XCTestCase {
         XCTAssertEqual(TextMarkup.toCJK(""), "")
     }
 
-    /// 真实文案回归：`compare_reports` **历史落库**的 JSON 仍含 `**`，
-    ///   展示层 toCJK 负责渲染兼容。
+    /// 真实文案回归：历史落库的文案仍含 `**`，展示层 toCJK 负责渲染兼容。
     func testRealSignalsWarningsText() {
         let w = "⚠ 本轮仅有 2/3 轮数据（缺 14:50），**无法判定三轮持续性**：所有标的标记为「未验证」，"
             + "不得按持续信号对待（补跑窗口 25 分钟，超时该轮永久缺失）"

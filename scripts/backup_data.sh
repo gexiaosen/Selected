@@ -18,7 +18,7 @@ KEEP_DATA=5    # 数据归档保留份数（实测每份 ~76M，5 份 ≈ 380M�
 # `sqlite3` CLI 是**硬依赖**，缺了就直接退出（不要试图兜底）。
 #
 # 不做 Python 兜底，它**买不到任何东西**：`snapshot_db` 返回后**紧接着两行**就无条件调用
-#   `sqlite3`（`PRAGMA integrity_check` 与 `scan_rounds` 行数比对），本脚本另有 13 处 `sqlite3`，
+#   `sqlite3`（`PRAGMA integrity_check` 与行数比对），本脚本另有 13 处 `sqlite3`，
 #   `verify_backup.sh` 还有 12 处。CLI 缺失时兜底"成功"只会让失败**更晚、更难懂**。
 #   ⇒ fail-fast：**在开头就报清楚**，而不是产出半成品归档。
 if ! command -v sqlite3 >/dev/null 2>&1; then
@@ -167,33 +167,27 @@ if [ -d "$APPDATA" ]; then
         # ---- 内容去重 ----
         # build_app.sh 每次构建都调用本脚本，而数据往往没有变化 → 5 份滚动窗口里
         # 大半是内容相同的快照，真正有历史价值的那份被挤掉。
-        # 签名取"行数 + 最大自增 id/时间戳"，能同时捕获新增与就地更新；
-        # 任一表不存在（老库）时 sqlite3 会报错 → 签名为空 → 此时**不做去重**（宁可多备一份）。
-        SIGNOW=$(sqlite3 -cmd ".timeout 5000" "$STAGE/selected.sqlite3" "
-            SELECT (SELECT COUNT(*) FROM scan_rounds) || '|' ||
-                   IFNULL((SELECT MAX(id) FROM scan_rounds), 0) || '|' ||
-                   (SELECT COUNT(*) FROM picks) || '|' ||
-                   IFNULL((SELECT MAX(id) FROM picks), 0) || '|' ||
-                   (SELECT COUNT(*) FROM stock_outcomes) || '|' ||
-                   IFNULL((SELECT MAX(updated_at) FROM stock_outcomes), '') || '|' ||
-                   (SELECT COUNT(*) FROM reviews) || '|' ||
-                   IFNULL((SELECT MAX(updated_at) FROM reviews), '') || '|' ||
-                   (SELECT COUNT(*) FROM signal_classes) || '|' ||
-                   (SELECT COUNT(*) FROM param_versions) || '|' ||
-                   IFNULL((SELECT MAX(created_at) FROM param_versions), 0) || '|' ||
-                   (SELECT COUNT(*) FROM watchlist) || '|' ||
-                   IFNULL((SELECT MAX(added_at) FROM watchlist), '') || '|' ||
-                   IFNULL((SELECT TOTAL(IFNULL(group_id,0)) FROM watchlist), 0) || '|' ||
-                   IFNULL((SELECT SUM(IFNULL(is_holding,0)) FROM watchlist), 0) || '|' ||
-                   IFNULL((SELECT TOTAL(IFNULL(cost_price,0)) FROM watchlist), 0) || '|' ||
-                   IFNULL((SELECT TOTAL(IFNULL(shares,0)) FROM watchlist), 0) || '|' ||
-                   (SELECT COUNT(*) FROM watch_groups) || '|' ||
-                   IFNULL((SELECT MAX(created_at) FROM watch_groups), '') || '|' ||
-                   (SELECT COUNT(*) FROM watch_judgments) || '|' ||
-                   IFNULL((SELECT MAX(created_at) FROM watch_judgments), '') || '|' ||
-                   (SELECT COUNT(*) FROM counters) || '|' ||
-                   IFNULL((SELECT GROUP_CONCAT(hex(key) || ':' || hex(IFNULL(value,'')), ',') FROM (SELECT key, value FROM counters ORDER BY key)), '')
-        " 2>/dev/null || true)
+        # 签名取"行数 + 最大时间戳 + 关键字段合计"，能同时捕获新增与就地更新；
+        # 逐表探测存在性：缺表（新库尚未建 / 老库已清理）记为 absent，不会打空签名。
+        SIGNOW=""
+        for _tbl_expr in \
+            "watchlist|SELECT COUNT(*) || ':' || IFNULL(MAX(added_at), '') || ':' || IFNULL(TOTAL(IFNULL(group_id,0)), 0) || ':' || IFNULL(SUM(IFNULL(is_holding,0)), 0) || ':' || IFNULL(TOTAL(IFNULL(cost_price,0)), 0) || ':' || IFNULL(TOTAL(IFNULL(shares,0)), 0) FROM watchlist" \
+            "watch_groups|SELECT COUNT(*) || ':' || IFNULL(MAX(created_at), '') FROM watch_groups" \
+            "securities|SELECT COUNT(*) || ':' || IFNULL(MAX(cache_date), '') FROM securities" \
+            "funds|SELECT COUNT(*) || ':' || IFNULL(MAX(cache_date), '') FROM funds" \
+            "hk_list|SELECT COUNT(*) || ':' || IFNULL(MAX(cache_date), '') FROM hk_list"
+        do
+            _tbl="${_tbl_expr%%|*}"
+            _sql="${_tbl_expr#*|}"
+            _exists=$(sqlite3 -cmd ".timeout 5000" "$STAGE/selected.sqlite3" \
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='${_tbl}'" 2>/dev/null || echo "0")
+            if [ "$_exists" = "1" ]; then
+                _part=$(sqlite3 -cmd ".timeout 5000" "$STAGE/selected.sqlite3" "$_sql" 2>/dev/null || echo "err")
+            else
+                _part="absent"
+            fi
+            SIGNOW="${SIGNOW}|${_tbl}=${_part}"
+        done
         if [ -n "${SIGNOW}" ]; then
             # 补充 Swift-only 用户表指纹（逐表探测存在性，避免未初始化过这些表的老库把 SIGNOW 整段打空）
             for _tbl_expr in \

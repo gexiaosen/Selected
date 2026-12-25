@@ -11,7 +11,7 @@ import Foundation
 ///
 /// 这些文案是**运行时 `String`**（从 JSON 取出来的），`Text(String)` 走 **verbatim**、
 /// 不解析 Markdown → 用户看到的是**字面的星号**。要真渲染得引入
-/// `AttributedString(markdown:)`，而引擎文案里含 `_`（如 `excluded_stocks`）、
+/// `AttributedString(markdown:)`，而旧文案里含 `_`（如 `a_b_c`）、
 /// `|`、`%`、`⚠` —— Markdown 解析会误伤（把 `_x_` 吃成斜体）。
 /// 本函数**只动 `**`**，其余字符原样，零误伤风险。
 /// 「」也是本项目既有的强调写法（视图侧已统一成同一套记号），不引入第三种。
