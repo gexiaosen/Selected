@@ -20,9 +20,8 @@
 #   （原 `docs/ci-regression.yml` 那份历史留档已于 2026-10-08 删除 —— 它自陈"别照着改"，
 #     且内容已被本文件完全取代；原文在 git 历史里：`git log --all -- docs/ci-regression.yml`）
 #   ① 依赖 28 MB 行情快照的 `test_scan_determinism` 已随 Python 参考实现删除；
-#   ② 把 `engine/tests/fixtures/2026-09-14/` 下全部 1416 个 gitignored 文件挪走后，
-#      `run_all.sh` 全绿；✅ 行数**不在此写死**（护栏 `docs_no_test_count` 就是拦这个的，
-#      原先这里写过一个具体数字，早就过期了 —— 以 `run_all.sh` 输出为准）；
+#   ② 回归只依赖纳管文件（`git ls-files` 里的东西），全新 clone 就能跑；
+#      ✅ 行数**不在此写死**（护栏 `docs_no_test_count` 就是拦这个的，以 `run_all.sh` 输出为准）。
 
 #   ③ ⇒ **现在的回归只依赖纳管文件**（`git ls-files` 里的东西），全新 clone 就能跑。
 
@@ -92,9 +91,9 @@ jobs:
       # ⚠ 这里不单独跑 `swift build` / `swift test`：
       #   `run_all.sh` 的 `core_unit`（`swift test`）与 `core_lib.sh`（`swift build`）已完整覆盖编译与单测，
       #   再前置一轮只是重复等待构建。
-      # ⚠⚠ **CI 绿 ≠ 选股结果没变**，但也不要写成"什么都没有"（2026-10-16 审查 B7 校准措辞）：
+      # ⚠⚠ **CI 绿 ≠ 所有计算口径没变**，但也不要写成"什么都没有"（2026-10-16 审查 B7 校准措辞）：
       #   指标库有 `Fixtures/indicator_golden/` 的黄金 CSV **逐点比对**（改种子/平滑口径会报红），
-      #   实体层有键集 + JSON 无损往返断言，并覆盖 `Screener` 过滤/打分合成/ETF/`SignalClassifier` 与 `SelectedAppTests` 状态回归。
+      #   实体层有键集 + JSON 无损往返断言，并覆盖指标筛选 / ETF 轮动 / 自选与提醒 / `SelectedAppTests` 状态回归。
       - name: 全量回归（唯一权威）
         run: |
           set -o pipefail

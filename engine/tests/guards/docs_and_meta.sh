@@ -124,8 +124,6 @@ DOCP_DELETED_PREFIXES=(
     "SelectedApp/Tools/ParamStoreTest.swift"
     "SelectedApp/Tools/ScreenerReconcile.swift"
     "SelectedApp/Tools/watch_store_test.sh"
-    # ⚠ 27 MB 行情快照已无人读（挪走后回归仍全绿）；这一条是历史 spec 按当时状态点名过的路径。
-    "engine/tests/fixtures/2026-09-14/index_daily_kline.json"
     # ⚠ 旧 CI 配置留档已删除（内容被 .github/workflows/regression.yml 完全取代）；
     #   历史 spec 按当时状态点名的引用登记在这。原文：git log --all -- docs/ci-regression.yml
     "docs/ci-regression.yml"

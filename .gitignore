@@ -27,15 +27,10 @@ data/logs/
 
 # 回归夹具：默认全忽略，黄金夹具逐条放行
 # ⚠ git 不能"忽略目录后再放行目录内文件"，所以忽略的是目录内容（/*）而非目录本身。
-# 黄金夹具（*_outputs/ 与 expected_scan_result*.json）手工捕获、不可再生，必须纳管；
+# 黄金夹具（forecast_outputs/）手工捕获、不可再生，必须纳管；
 # 缺失时 swift test 会显式失败而非静默跳过。其余行情快照不纳管。
 engine/tests/fixtures/*
-!engine/tests/fixtures/*_outputs/
-!engine/tests/fixtures/calendar_index.json
-!engine/tests/fixtures/2026-09-14/
-engine/tests/fixtures/2026-09-14/*
-!engine/tests/fixtures/2026-09-14/expected_scan_result.json
-!engine/tests/fixtures/2026-09-14/expected_scan_result_wide.json
+!engine/tests/fixtures/forecast_outputs/
 engine/tests/.tmpdata/
 engine/tests/.tmpdata*/
 engine/analysis/.cache/
@@ -48,10 +43,6 @@ engine/analysis/.cache/
 # 临时/工具/一次性产物目录
 .temp/
 SelectedApp/.temp/
-.workbuddy/
-.workbuddy-ai/
-.trae/
-outputs/
 
 # 视觉快照输出（Tools/visual_snapshot.sh）
 SelectedApp/.visual-snapshots/
